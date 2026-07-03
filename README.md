@@ -1,21 +1,133 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# OPACLY: AI-Powered Smart Parking Ecosystem
 
-# Run and deploy your AI Studio app
+OPACLY is a production-grade, offline-first Android application designed to modernize urban parking navigation, reservation management, and automated escrow-driven space booking. Built entirely with **Kotlin**, **Jetpack Compose**, and **Material Design 3**, OPACLY leverages advanced **Google Gemini APIs** to deliver low-latency parking support, search/map grounding, and high-thinking logistical assistance.
 
-This contains everything you need to run your app locally.
+---
 
-View your app in AI Studio: https://ai.studio/apps/06c52d68-d1a2-428b-91e1-a00cce5e6327
+## 🚀 Key Architectural & Functional Highlights
 
-## Run Locally
+OPACLY delivers a complete ecosystem divided across three key real-world user roles: **Drivers**, **Parking Space Owners**, and **System Administrators**.
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+### 1. Multi-Role Ecosystem
+* **Driver Portal:**
+  * **Interactive Map Exploration:** Browse registered parking slots, see dynamic AI-estimated rates, and check live availability status.
+  * **Secure Escrow Booking:** Lock parking reservations with local escrow payment verification. Generates dual-sided entry and exit cryptographic OTPs for secure gate authorization.
+  * **Driver Wallet:** Safe local transaction register for adding money, monitoring active escrow holds, and checking transaction histories.
+  * **Driver AI Assistant:** Interactive chat powered by multiple specialized Gemini LLM routing configurations (Low-Latency, High-Thinking, Map Grounding).
+  * **Security Settings:** Instant biometric lock control and offline notification feed logs.
+* **Owner Portal:**
+  * **Smart Asset Dashboard:** Add, edit, or remove parking listings directly from the field.
+  * **Dynamic AI Pricing Engine:** Enable automated price updates that respond to spot density and peak utilization.
+  * **Real-time Metrics:** Overview of aggregate earnings, average slot occupancy rates, and active check-ins.
+* **Admin Portal:**
+  * **Global Auditing:** View system-wide transaction histories, verify security metrics, and modify platform settings.
+  * **Listing Censorship:** Manage or prune listings violating safety and usage guidelines.
 
+### 2. Sophisticated Gemini API Integration
+The app implements robust REST-level integration with the official Google Generative AI endpoints, supporting:
+* **Low-Latency Chat (`gemini-3.1-flash-lite-preview`):** Fast, conversational responses for quick queries.
+* **High-Thinking Mode (`gemini-3.1-pro-preview`):** Advanced logical reasoning utilizing the model's inner **Thinking Process** (`thinkingLevel = HIGH`) rendered inline in the UI.
+* **Maps/Search Grounding (`gemini-3.5-flash`):** Uses Google Maps & Google Search grounding tools to provide real-time location-aware assistance.
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
+---
+
+## 📂 Project Structure & Package Organization
+
+The codebase complies strictly with **Clean Architecture** principles and the standard **MVVM (Model-View-ViewModel)** design pattern.
+
+```
+/app/src/main/java/com/example
+│
+├── MainActivity.kt           # Standard entry-point, initializes edge-to-edge UI & routes
+│
+├── data/                     # Data Layer (Entities, DAOs, Repositories, APIs)
+│   ├── Database.kt           # Room DB specification, Entities, and individual DAOs
+│   ├── GeminiService.kt      # OkHttp REST client for Gemini 3.1/3.5 models
+│   └── ParkingRepository.kt  # Repository pattern mapping Local DB with initial pre-population
+│
+└── ui/                       # Presentation Layer (ViewModels, Jetpack Compose UI)
+    ├── ParkingViewModel.kt   # Unified state management, network listener, and UI Actions
+    ├── Screens.kt            # Visual screens (Welcome, Map, Booking, Portals, Scanner, Chat)
+    └── theme/
+        ├── Color.kt          # Opacly Custom Theme Colors (OpaclyPrimary, Accent, etc.)
+        └── Theme.kt          # Material 3 Theme setup supporting Light/Dark schemes
+```
+
+---
+
+## 💾 Local Persistence & Room DB Schema
+
+OPACLY implements robust **Room Database** caching to secure persistent local state and guarantee offline functionality.
+
+| Entity | Primary Key | Description |
+| :--- | :--- | :--- |
+| **`ParkingListing`** | `id` (String) | Details parking slot metadata, geographical coordinates, rates, and AI dynamic pricing states. |
+| **`Booking`** | `id` (Long, Auto) | Stores active and historic reservations, cryptographic OTPs, and escrow states. |
+| **`Vehicle`** | `licensePlate` (String)| Stores registered driver vehicle profiles and categories (SUV, Car, Bike). |
+| **`WalletTransaction`**| `id` (Long, Auto) | Detailed transaction ledger (Credit, Debit, Escrow Hold, Escrow Release). |
+| **`NotificationItem`** | `id` (Long, Auto) | Stores offline alerts, system push notifications, and transaction warnings. |
+| **`UserProfile`** | `email` (String) | User state caching wallet balances, biometric preferences, and active persona status. |
+
+---
+
+## 🎨 Visual Identity & Material 3 Styling
+
+OPACLY adheres to modern Material Design 3 guidelines:
+* **Edge-to-Edge:** Native `enableEdgeToEdge()` integration with strict safety inset mappings on dynamic bottom nav bars and action sheets.
+* **Modern Geometry:** Incorporates elegant `CircleShape` buttons, high-contrast input components, and responsive cards (`RoundedCornerShape(28.dp)`).
+* **Tone & Contrast:** Uses modern color mappings:
+  * **Primary Deep Purples (`Color(0xFF211333)`)** combined with bright, modern neon secondary triggers for high visibility.
+  * Spacious negative spacing on screen boundaries for maximum scanning and professional structure.
+
+---
+
+## 🛠️ Build and Dependency Specifications
+
+Standard library and compiler configurations are maintained in `/gradle/libs.versions.toml` and `/app/build.gradle.kts`.
+
+### Core Dependencies:
+* **Jetpack Compose:** Fully declarative, type-safe navigation, and interactive UI component framework.
+* **Room Database:** High-performance local SQL caching layer.
+* **Coroutines & Flows:** Non-blocking reactive programming handling background database streams and REST operations smoothly.
+* **OkHttp3:** Solid HTTP stack powering raw JSON calls to Google Generative APIs.
+* **Robolectric & Roborazzi:** Production-safe local JVM unit testing and screenshot-based visual regression testing.
+
+---
+
+## 🔑 Environment Configuration
+
+API keys are managed securely and must not be hardcoded in the codebase. OPACLY utilizes the **Secrets Gradle Plugin** to read environmental properties at compile time.
+
+### Configuration Steps:
+1. In your root project directory, copy the template environment file:
+   ```bash
+   cp .env.example .env
+   ```
+2. Open your new `.env` file and enter your official Gemini API Key:
+   ```env
+   GEMINI_API_KEY=AIzaSy...your_real_api_key_here...
+   ```
+3. The keys will automatically map to `BuildConfig.GEMINI_API_KEY` when compilation is triggered.
+
+---
+
+## 🧪 Testing and Verification
+
+OPACLY has a robust suite of tests located in `app/src/test/java/com/example`:
+* **Unit Tests (`ExampleUnitTest.kt`):** Standard logic verification.
+* **Robolectric integration (`ExampleRobolectricTest.kt`):** Runs complete, fast local JVM simulation of full Android framework interactions.
+* **Screenshot Tests (`GreetingScreenshotTest.kt`):** Automated screen layouts captured with **Roborazzi** for pixel-by-pixel UI regression validation.
+
+To run verification commands locally:
+* **Compile and Validate:** Runs compilation and ensures all imports are completely intact:
+  ```bash
+  gradle compileDebugSources
+  ```
+* **Run Unit & Robolectric Tests:**
+  ```bash
+  gradle :app:testDebugUnitTest
+  ```
+* **Verify Screenshot Visual Regressions:**
+  ```bash
+  gradle :app:verifyRoborazziDebug
+  ```

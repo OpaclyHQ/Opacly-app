@@ -39,6 +39,7 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     // Network connectivity monitoring state
     private val _isOnline = MutableStateFlow(true)
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     // Gemini Chat state
     private val _chatMessages = MutableStateFlow<List<ChatMessage>>(
@@ -66,7 +67,7 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
         
-        connectivityManager.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+        val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 _isOnline.value = true
             }
@@ -74,7 +75,21 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
             override fun onLost(network: Network) {
                 _isOnline.value = false
             }
-        })
+        }
+        this.networkCallback = callback
+        connectivityManager.registerNetworkCallback(request, callback)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        networkCallback?.let { callback ->
+            try {
+                val connectivityManager = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                connectivityManager.unregisterNetworkCallback(callback)
+            } catch (e: Exception) {
+                // Ignore if already unregistered or if connectivity service is unavailable
+            }
+        }
     }
 
     // --- Actions ---
