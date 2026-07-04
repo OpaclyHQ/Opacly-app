@@ -4,6 +4,13 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.3.0] - 2026-07-03 22:38:00
+
+### Added
+- **GitHub Actions Workflow**: Configured an automatic delivery pipeline at `.github/workflows/android.yml` to compile production-ready release APKs and automatically attach them to newly pushed tags using the `sangatdesai/release-apk` integration action.
+
+---
+
 ## [1.2.0] - 2026-07-03 22:24:00
 
 ### Added
