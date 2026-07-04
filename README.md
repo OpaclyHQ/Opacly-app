@@ -1,5 +1,7 @@
 # OPACLY: AI-Powered Smart Parking Ecosystem
 
+[![Android Release Pipeline](https://github.com/OpaclyHQ/Opacly-app/actions/workflows/android.yml/badge.svg)](https://github.com/OpaclyHQ/Opacly-app/actions/workflows/android.yml) [![Latest Release](https://img.shields.io/github/v/release/OpaclyHQ/Opacly-app)](https://github.com/OpaclyHQ/Opacly-app/releases) [![License](https://img.shields.io/github/license/OpaclyHQ/Opacly-app)](LICENSE.txt) ![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white) ![Min SDK](https://img.shields.io/badge/minSdk-24-blue) ![Target SDK](https://img.shields.io/badge/targetSdk-36-blue) ![Kotlin](https://img.shields.io/badge/kotlin-2.1.0-7F52FF?logo=kotlin&logoColor=white) ![Last Commit](https://img.shields.io/github/last-commit/OpaclyHQ/Opacly-app)
+
 OPACLY is a production-grade, offline-first Android application designed to modernize urban parking navigation, reservation management, and automated escrow-driven space booking. Built entirely with **Kotlin**, **Jetpack Compose**, and **Material Design 3**, OPACLY leverages advanced **Google Gemini APIs** to deliver low-latency parking support, search/map grounding, and high-thinking logistical assistance.
 
 ---
