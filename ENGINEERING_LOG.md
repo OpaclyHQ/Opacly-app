@@ -4,6 +4,15 @@ This log is the official engineering record for the **OPACLY** Android applicati
 
 ---
 
+## [1.5.4] - 2026-07-04
+* **Author:** Principal DevOps Engineer
+* **Summary:** Resolved remote GitHub Actions execution failures. Reconstituted the `debug.keystore` from tracked base64 files, added automatic Gradle wrapper bootstrapping on runners, and generated `.env` variables to prevent Secrets Gradle Plugin exceptions on clean workspace checkout.
+
+### Files Modified
+* `/.github/workflows/android.yml` (Added debug.keystore base64 decoding, gradle wrapper auto-generation, and .env template generation)
+
+---
+
 ## [1.5.3] - 2026-07-04
 * **Author:** Principal DevOps Engineer
 * **Summary:** Fixed validation error on line 5 of `.github/workflows/android.yml` caused by strict parser interpretation of single-quoted wildcards and trailing inline comments.

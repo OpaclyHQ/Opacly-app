@@ -4,6 +4,15 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.5.4] - 2026-07-04 09:22:00
+
+### Fixed
+- **Missing Gradle Wrapper Bootstrapping**: Added a `gradle wrapper` bootstrapping step in the CI/CD pipeline to generate the necessary `gradlew` executable dynamically, as it is excluded from git version control.
+- **Keystore Restoration**: Recreated the git-ignored `debug.keystore` by decoding `debug.keystore.base64` on the runner, resolving signing errors for debug fallback release builds.
+- **Environment File Generation**: Added auto-creation of `.env` from `.env.example` in CI to satisfy the Secrets Gradle Plugin requirements during remote build execution.
+
+---
+
 ## [1.5.3] - 2026-07-04 09:12:00
 
 ### Fixed

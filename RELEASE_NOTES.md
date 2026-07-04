@@ -1,3 +1,21 @@
+# OPACLY Release Notes - Version 1.5.4
+
+This major DevOps stability patch (Version 1.5.4) resolves execution-time packaging failures within the remote GitHub Actions environment. We have integrated dynamic bootstrapping steps to secure, sign, and build our Android APK artifacts on any fresh Git workspace clone.
+
+---
+
+## 🛠️ What's New in 1.5.4
+
+### 📦 Dynamic Gradle Wrapper Generation
+* **Executable Bootstrapping**: Automated the execution of `gradle wrapper` to generate standard `gradlew` scripts dynamically, preventing run errors from absent wrapper files in git.
+* **Resilient Compilation**: Standardized task invocations through the generated wrapper, keeping builds fully compliant with Gradle version configurations.
+
+### 🔑 Secure Keystore and Workspace Recovery
+* **Self-Contained Keystore Decoding**: Restored the git-ignored `debug.keystore` dynamically by decoding the securely tracked `debug.keystore.base64` on demand.
+* **Automatic Property Preparation**: Injected a clean `.env` template prior to execution, avoiding syntax or plugin errors from the Secrets Gradle Plugin.
+
+---
+
 # OPACLY Release Notes - Version 1.5.3
 
 This patch release (Version 1.5.3) addresses a strict syntax parsing issue in our GitHub Actions pipeline, cleaning up git tag triggers for validation compatibility.
