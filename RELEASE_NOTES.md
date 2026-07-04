@@ -1,3 +1,40 @@
+# OPACLY Release Notes - Version 1.6.0
+
+This release (Version 1.6.0) secures our intellectual property with the official OPACLY proprietary software license, fortifies the automated CI/CD pipeline, introduces visual metadata badges to our main documentation, and ensures strict native Android app platform definitions.
+
+---
+
+## Summary
+- **Proprietary License Integration**: Added `LICENSE.md` as the single source of truth at the repository root.
+- **Workflow Pipeline Refactoring**: Updated `.github/workflows/android.yml` with strict write permissions and wrapper validation checks.
+- **Onboarding Meta Badges**: Embedded a comprehensive row of badges in `/README.md` displaying dynamic builds, licensing, SDKs, Kotlin, and platform statuses.
+- **Glossary and Wording Audit**: Verified that OPACLY is consistently defined as a native offline-first Android application.
+
+## Motivation
+To protect OPACLY ownership rights, align remote pipeline validation checks, improve visual onboarding parameters, and eliminate terminology confusion between web apps and native Android systems.
+
+## Technical Details
+- Implemented `/LICENSE.md` detailing exclusive ownership, retention of rights, confidentiality, and legal compliance.
+- Refactored `.github/workflows/android.yml` to specify explicit write permissions for actions contents, integrated official Gradle wrapper validation checks, and optimized tag-triggered release artifact deployment.
+- Embedded a standardized, professional, single-row sequence of badges into `README.md` containing dynamic workflow status, release versioning, proprietary licensing notes, platform identifiers, SDK parameters, compile-time Kotlin versions, and commit frequency.
+- Audited references to "website" and "web app" across the project configurations and codebase to prevent terminology conflicts.
+
+## Files Changed
+- `/LICENSE.md` (New - Proprietary license document)
+- `/.github/workflows/android.yml` (CI/CD release configuration)
+- `/README.md` (General landing documentation)
+
+## Risks
+Minimal risk. All modifications focus purely on documentation alignment, non-breaking workflow configuration parameters, and legal compliance.
+
+## Validation
+Successfully executed `compile_applet` with zero build blockages or syntax warnings. Run checks confirm complete repository validation.
+
+## Future Work
+Define mandatory code inspection guidelines to enforce automated file validation checks across all future releases.
+
+---
+
 # OPACLY Release Notes - Version 1.5.7
 
 This DevOps alignment patch (Version 1.5.7) resolves compatibility mismatches between our Android Gradle Plugin configuration and the remote Gradle version in the CI/CD environment by standardising the build around a local, committed Gradle 9.3.1 Wrapper and Java 21 JDK.
@@ -152,3 +189,149 @@ Our global administrators have more control than ever before:
 1. **API Key Setup**: Ensure you copy `.env.example` to `.env` and fill in your secure `GEMINI_API_KEY`.
 2. **Compile Application**: Use `./gradlew assembleDebug` or click Build inside the AI Studio console.
 3. **Run Verification Suite**: Verify code quality and visual alignment with `gradle :app:testDebugUnitTest`.
+
+---
+
+# OPACLY Release Notes - Version 1.4.1
+
+This patch release (Version 1.4.1) embeds beautifully styled LinkedIn integration triggers across our main screens, securing professional communication and networking capabilities for our drivers, operator vendors, and platform supervisors.
+
+---
+
+## 🛠️ What's New in 1.4.1
+
+### 💼 Official LinkedIn Platform Action Cards
+We have integrated a sleek social network access portal directly within the application layout:
+* **UI Integration**: Beautifully designed cards matching our Material Design 3 theme embedded across all major portal settings and profile screens.
+* **Safe Intent Dispatching**: Users can tap to instantly navigate to our official company profile (`https://www.linkedin.com/company/opacly/`) via the local browser or the native LinkedIn client, with try-catch fallback structures protecting against system-level redirect failures.
+
+---
+
+# OPACLY Release Notes - Version 1.4.0
+
+This milestone release (Version 1.4.0) performs a complete, repository-wide namespace refactoring to align our technical architecture with official OPACLY branding guidelines.
+
+---
+
+## 🏗️ What's New in 1.4.0
+
+### 📂 Brand Namespace and Application ID Alignment
+We migrated the entire repository layout to professional development conventions:
+* **Technical Identifier Updates**: Updated our build setups, changing `applicationId` and namespace structures from `com.example` to `io.opacly.app`.
+* **Package Directory Restructuring**: Safely moved all Kotlin files under `main`, `test`, and `androidTest` to follow the updated `io/opacly/app/` package trees.
+* **Code References**: Adjusted all imports, package declarations, resource IDs, and AndroidManifest structures to eliminate template references.
+
+---
+
+# OPACLY Release Notes - Version 1.3.2
+
+This version (Version 1.3.2) introduces the official repository security guidelines and reporting standards to safeguard the smart parking ecosystem.
+
+---
+
+## 🛡️ What's New in 1.3.2
+
+### 🔒 Repository Security Policy (`SECURITY.md`)
+Created our secure vulnerability disclosure and support system:
+* **Active Support Registry**: Declared active support windows for versions 1.2.x and 1.3.x.
+* **Reporting Protocol**: Outlined simple directions for researchers to securely report potential issues directly to our secure inbox (`opacly.main.1@gmail.com`), committing to a 48-hour response and 5-day triage SLA.
+
+---
+
+# OPACLY Release Notes - Version 1.3.1
+
+This release (Version 1.3.1) hardens build signing processes for debug-only environments and repairs pipeline compilation triggers under GitHub Actions.
+
+---
+
+## ⚙️ What's New in 1.3.1
+
+### 🔑 Secure Build Signing Fallback
+* **Dynamic Keystore Ingress**: Refactored the Gradle build setup to search for deployment keys and properties. If absent, it gracefully falls back to debug signing to guarantee seamless local compilations.
+
+### 🚀 Optimized Continuous Delivery Workflows
+* **Indentation and Syntax Cleanup**: Sanitized raw web artifacts (`Code language: PHP`) and incorrect spaces in `.github/workflows/android.yml`.
+* **Build Permission Management**: Configured explicit executable flags on the `gradlew` wrapper script.
+* **Artifact Passing**: Integrated robust packaging and delivery steps to bundle release-ready APK artifacts automatically on tag deployments.
+
+---
+
+# OPACLY Release Notes - Version 1.3.0
+
+This release (Version 1.3.0) delivers our initial automated build compilation pipeline on GitHub Actions.
+
+---
+
+## 🚀 What's New in 1.3.0
+
+### 📦 Automatic Continuous Integration Setup
+We established our continuous integration pipelines inside `.github/workflows/android.yml`:
+* **Release Artifact Generation**: Configured tag-triggered (`v*`) compilation jobs to run on Ubuntu environments with secure JDK 17 environments.
+* **Automated Publishing**: Bound the compilation job outputs to the `sangatdesai/release-apk` actions flow, instantly preparing and attaching production-ready APK builds to newly published repository releases.
+
+---
+
+# OPACLY Release Notes - Version 1.2.0
+
+This release (Version 1.2.0) introduces major rendering optimization parameters to secure smooth navigation and zero frame-dropping in our list-heavy portals, alongside custom-scrolling conversational panels.
+
+---
+
+## ⚡ What's New in 1.2.0
+
+### 🏎️ Smooth 60Hz+ Lazy List Keys
+* **Stable Key Mappings**: Integrated explicit, stable item keys (`key = { it.id }`) for all virtualized listing models (operator listings, booking statements, user records, wallet histories). This cuts redundant recompositions and prevents item re-instantiation lag.
+
+### 🤖 Thread-Safe Auto-Scrolling Chat Interface
+* **Lazy Virtualization**: Upgraded the chat page to utilize `LazyColumn` for high memory efficiency.
+* **Lifecycle-Aware Auto-Scroll**: Implemented a coroutine-based `LaunchedEffect` listener that automatically slides the chat window to the bottom upon receipt of user queries or Gemini thinking actions.
+
+---
+
+# OPACLY Release Notes - Version 1.1.1
+
+This patch release (Version 1.1.1) upgrades core networking engines to secure reliable platform performance.
+
+---
+
+## 🛠️ What's New in 1.1.1
+
+### 🌐 Secure Socket and Connection Enhancements
+* **Upgraded OkHttp Runtime**: Boosted `okhttp` and `logging-interceptor` dependencies from `4.10.0` to stable `4.12.0` in our version catalogs to secure better thread routing and prevent TLS layer drops.
+
+---
+
+# OPACLY Release Notes - Version 1.1.0
+
+This release (Version 1.1.0) corrects critical build compatibility errors between Kotlin and KSP compilers, declarations, deep link verification filters, and introduces robust offline logging.
+
+---
+
+## 🛠️ What's New in 1.1.0
+
+### ⚙️ Aligned KSP & Kotlin Toolchain
+* **Resolved NPE Crash**: Downgraded Kotlin compiler setup to `2.1.0` and aligned Google Devtools KSP plugin to `2.1.0-1.0.29` in our version catalog, successfully resolving NullPointerExceptions within code generation runs.
+* **Source Set Properties**: Configured `android.disallowKotlinSourceSets=false` inside `/gradle.properties`.
+
+### 🛡️ Secure Permissions and Intent Fixes
+* **Hardware Feature Decoupled**: Registered the camera feature as optional in our manifest to avoid Google Play blocking installations on devices without hardware cameras (such as Chromebooks).
+* **Intent App-Links Resolving**: Removed strict auto-verification flags from generic deep link intent filters to eliminate parser errors.
+
+### 📂 Offline Audit Logs
+* **Change and Error Logging**: Added `/change-log.md` and `/error-log.md` to guarantee systematic tracing of compiler issues and engineering milestones.
+
+---
+
+# OPACLY Release Notes - Version 1.0.1
+
+This release (Version 1.0.1) implements critical lifecycle safety checks within our state models to prevent memory leaks, and delivers our core architecture layout documentation.
+
+---
+
+## 🛠️ What's New in 1.0.1
+
+### 🧹 Lifecycle-Aware Network Observer Cleanups
+* **Resolved Memory Leaks**: Bound standard connectivity callbacks inside `ParkingViewModel` to a persistent property, overriding `onCleared()` to explicitly unregister from the platform ConnectivityManager when views are torn down.
+
+### 📘 Dynamic Ecosystem Documentation
+* **Primary Platform Guides**: Created the root `/README.md` detailing the entire multi-role smart parking environment, Room database models, and Gemini API integration patterns.
