@@ -4,6 +4,13 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.4.1] - 2026-07-04 01:43:00
+
+### Added
+- **Official LinkedIn Integration**: Created and embedded beautifully styled brand-aligned LinkedIn action cards across all primary screens (Welcome/Sign-In Screen, Driver Profile Screen, Operator Portal Settings, and Admin Panel Settings). Each card links directly to the official Opacly LinkedIn company page (`https://www.linkedin.com/company/opacly/`) via intent-based browser actions, with safe exception handling.
+
+---
+
 ## [1.4.0] - 2026-07-04 01:31:00
 
 ### Changed
