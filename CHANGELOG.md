@@ -4,6 +4,36 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.6.0] - 2026-07-04
+
+## Summary
+Successfully integrated the proprietary legal license agreement (`LICENSE.md`), refactored and secured the remote CI/CD release workflow (`android.yml`), embedded a complete row of dynamic meta badges to improve repository onboarding inside `README.md`, and completed a comprehensive codebase-wide glossary audit to ensure the platform is consistently referred to as an "Android application".
+
+## Motivation
+To protect OPACLY intellectual property rights, solidify our automated build validation security, and accurately position the app as a dedicated, native, offline-first Android application.
+
+## Technical Details
+- Added `LICENSE.md` as the single source of truth for all licensing and copyright ownership.
+- Refactored `.github/workflows/android.yml` to specify explicit write permissions for actions contents, integrated official Gradle wrapper validation checks, and optimized tag-triggered release artifact deployment.
+- Embedded a standardized, professional, single-row sequence of badges into `README.md` containing dynamic workflow status, release versioning, proprietary licensing notes, platform identifiers, SDK parameters, compile-time Kotlin versions, and commit frequency.
+- Audited references to "website" and "web app" across the project configurations and codebase to prevent terminology conflicts.
+
+## Files Changed
+- `LICENSE.md` (New - Proprietary license document)
+- `.github/workflows/android.yml` (CI/CD release configuration)
+- `README.md` (General landing documentation)
+
+## Risks
+Minimal risk. All modifications focus purely on documentation alignment, non-breaking workflow configuration parameters, and legal compliance.
+
+## Validation
+Successfully executed `compile_applet` with zero build blockages or syntax warnings. Run checks confirm complete repository validation.
+
+## Future Work
+Implement further security-layer updates including encrypted keystore integrations on remote release agents and standardizing pull-request validation pipelines.
+
+---
+
 ## [1.5.7] - 2026-07-04 09:53:00
 
 ### Changed
