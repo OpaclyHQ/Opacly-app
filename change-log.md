@@ -4,6 +4,13 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.3.2] - 2026-07-03 23:07:00
+
+### Added
+- **Repository Security Policy (`/SECURITY.md`)**: Drafted a standard, customized security policy defining active supported versions (`1.3.x` and `1.2.x`) and establishing a clear, secure vulnerability disclosure protocol with rapid triage SLA guidelines.
+
+---
+
 ## [1.3.1] - 2026-07-03 22:52:00
 
 ### Changed
