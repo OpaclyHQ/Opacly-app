@@ -4,6 +4,14 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.5.5] - 2026-07-04 09:30:00
+
+### Changed
+- **Official Gradle Action Integration**: Replaced deprecated Gradle caching configurations with the official `gradle/actions/setup-gradle@v4` action to enhance caching efficiency, security, and build speed of Android APK builds.
+- **Removed Deprecated Cache Directive**: Removed the redundant `cache: 'gradle'` directive from `actions/setup-java@v4` to let the official Gradle action fully manage build dependency lifecycle and cache invalidations natively.
+
+---
+
 ## [1.5.4] - 2026-07-04 09:22:00
 
 ### Fixed

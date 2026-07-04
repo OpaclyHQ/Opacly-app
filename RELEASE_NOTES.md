@@ -1,3 +1,17 @@
+# OPACLY Release Notes - Version 1.5.5
+
+This DevOps optimization patch (Version 1.5.5) migrates our Android build pipeline to use the official and modern Gradle GitHub Action. This integration delivers advanced and robust dependency caching mechanisms to streamline pull-request checks and tag-triggered releases.
+
+---
+
+## 🛠️ What's New in 1.5.5
+
+### ⚡ Official Gradle GitHub Action Integration
+* **Optimised Cache Management**: Switched to the official `gradle/actions/setup-gradle@v4` action, which handles full-featured, automated caching of the Gradle User Home directory (wrapper, dependencies, etc.) natively.
+* **Cleaner Pipeline Configuration**: Deprecated the redundant `cache: 'gradle'` attribute under `setup-java` to prevent conflicts and ensure a single, optimized cache provider handles the lifecycle cleanly.
+
+---
+
 # OPACLY Release Notes - Version 1.5.4
 
 This major DevOps stability patch (Version 1.5.4) resolves execution-time packaging failures within the remote GitHub Actions environment. We have integrated dynamic bootstrapping steps to secure, sign, and build our Android APK artifacts on any fresh Git workspace clone.
