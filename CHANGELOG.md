@@ -4,6 +4,13 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.5.3] - 2026-07-04 09:12:00
+
+### Fixed
+- **YAML Formatting and Quoting Refinement**: Resolved strict YAML parser validation failures on line 5 of `.github/workflows/android.yml` by using standard double-quoted tags (`"v*"`) and removing trailing inline comments.
+
+---
+
 ## [1.5.2] - 2026-07-04 09:05:00
 
 ### Fixed

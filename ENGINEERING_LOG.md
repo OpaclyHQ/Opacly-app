@@ -4,6 +4,15 @@ This log is the official engineering record for the **OPACLY** Android applicati
 
 ---
 
+## [1.5.3] - 2026-07-04
+* **Author:** Principal DevOps Engineer
+* **Summary:** Fixed validation error on line 5 of `.github/workflows/android.yml` caused by strict parser interpretation of single-quoted wildcards and trailing inline comments.
+
+### Files Modified
+* `/.github/workflows/android.yml` (Sanitized spaces, replaced single quotes with double quotes, and cleaned comments)
+
+---
+
 ## [1.5.2] - 2026-07-04
 * **Author:** Principal DevOps Engineer
 * **Summary:** Resolved a critical deployment blocker by correcting syntactical formatting, indentation, and structure in the GitHub Actions workflow pipeline, restoring validation compliance and automated packaging triggers.

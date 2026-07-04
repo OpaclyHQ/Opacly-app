@@ -1,3 +1,17 @@
+# OPACLY Release Notes - Version 1.5.3
+
+This patch release (Version 1.5.3) addresses a strict syntax parsing issue in our GitHub Actions pipeline, cleaning up git tag triggers for validation compatibility.
+
+---
+
+## 🛠️ What's New in 1.5.3
+
+### ⚙️ YAML Syntax Refinement
+* **Cleaned Tag Trigger Patterns**: Standardized version triggers using double quotes (`"v*"`) and removed inline comments to comply with highly restrictive YAML specifications.
+* **Strict Schema Verification**: Handled workspace formatting to ensure uninterrupted execution of automated release APK packaging and deployment tasks.
+
+---
+
 # OPACLY Release Notes - Version 1.5.2
 
 This deployment patch update (Version 1.5.2) resolves a critical block in our GitHub Actions build workflow. We have corrected the YAML structure and triggers to ensure reliable, continuous packaging and deployment.

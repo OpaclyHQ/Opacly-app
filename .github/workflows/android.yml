@@ -3,7 +3,7 @@ name: Android Release Pipeline
 on:
   push:
     tags:
-      - 'v*'   # Example: v1.0.0
+      - "v*"
   workflow_dispatch:
 
 jobs:
