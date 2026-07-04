@@ -4,6 +4,22 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.5.0] - 2026-07-04 08:45:00
+
+### Added
+- **Core Theme Design system (`io.opacly.app.ui.theme`)**: Created `Color.kt` and `Theme.kt` establishing official brand-aligned visual theme constants (`OpaclyPrimary`, `OpaclySecondary`, `OpaclyAccent`, `OpaclySuccess`, `OpaclyError`, `OpaclySurfaceDark`, `OpaclyDarkBlue`, and `OpaclyBackgroundLight`), successfully resolving compilation failures caused by missing UI theme styles.
+- **OkHttp-backed `GeminiService` Integration**: Re-established `GeminiService.kt` in the data layer using custom OkHttp clients with native JSON parsing. Implemented secure API key extraction via `BuildConfig.GEMINI_API_KEY`, supporting low-latency, high-thinking, and Maps search grounding configurations.
+- **Unified Entry-Point `MainActivity`**: Engineered `MainActivity.kt` to bind edge-to-edge layouts, extract deep-link parameters (`email` and `role` claims) for quick onboarding, and boot `AppNavigation` within `MyApplicationTheme`.
+
+### Changed
+- **Enhanced `AdminPortal` Supervision**: Refactored the supervisor panel to include a dynamic Feature Flag controller and a Global User Registry equipped with safety shields for protected admin profiles.
+- **Streamlined DevOps Workflow**: Updated `/.github/workflows/android.yml` to use `actions/setup-java@v4` with JDK 17 caching, ensure gradle execution permissions, and package release APK artifacts automatically.
+
+### Fixed
+- **Critical Compilation Faults**: Fixed unresolved dependencies and missing references in `/app/src/main/java/io/opacly/app/ui/Screens.kt`, such as `PasswordVisualTransformation` missing imports and unresolved `OpaclyError` / `OpaclySecondary` colors.
+
+---
+
 ## [1.4.1] - 2026-07-04 01:43:00
 
 ### Added
