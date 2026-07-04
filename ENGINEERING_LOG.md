@@ -4,6 +4,15 @@ This log is the official engineering record for the **OPACLY** Android applicati
 
 ---
 
+## [1.5.5] - 2026-07-04
+* **Author:** Principal DevOps Engineer
+* **Summary:** Integrated the official `gradle/actions/setup-gradle@v4` action to modernise and robustify the caching system, removing deprecated caching properties from the JDK setup stage.
+
+### Files Modified
+* `/.github/workflows/android.yml` (Integrated official setup-gradle action, optimized dependency caching)
+
+---
+
 ## [1.5.4] - 2026-07-04
 * **Author:** Principal DevOps Engineer
 * **Summary:** Resolved remote GitHub Actions execution failures. Reconstituted the `debug.keystore` from tracked base64 files, added automatic Gradle wrapper bootstrapping on runners, and generated `.env` variables to prevent Secrets Gradle Plugin exceptions on clean workspace checkout.
