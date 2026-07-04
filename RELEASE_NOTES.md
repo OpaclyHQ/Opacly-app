@@ -1,3 +1,20 @@
+# OPACLY Release Notes - Version 1.5.7
+
+This DevOps alignment patch (Version 1.5.7) resolves compatibility mismatches between our Android Gradle Plugin configuration and the remote Gradle version in the CI/CD environment by standardising the build around a local, committed Gradle 9.3.1 Wrapper and Java 21 JDK.
+
+---
+
+## 🛠️ What's New in 1.5.7
+
+### 📦 Committed Gradle Wrapper (Gradle 9.3.1)
+* **Unified Build Environment**: Standardised build orchestration by committing local Gradle Wrapper files (`gradlew`, `gradle/wrapper/gradle-wrapper.properties`). This guarantees that both local developers and GitHub Action runners utilize the exact same compiler context.
+* **Mismatched Version Resolution**: Fully resolved compilation blocks caused by the Android Gradle Plugin 9.1.1 requiring a minimum Gradle version of 9.3.1.
+
+### ☕ JDK 21 Runtime Upgrade
+* **AGP 9.x Toolchain Alignment**: Upgraded the remote Java build target in `.github/workflows/android.yml` from JDK 17 to JDK 21 to meet the official compilation and execution requirements of the Android Gradle Plugin 9.x framework.
+
+---
+
 # OPACLY Release Notes - Version 1.5.6
 
 This DevOps resilience release (Version 1.5.6) implements an automated, self-healing keystore generation pipeline to eliminate build crashes in fresh remote clone environments where `debug.keystore.base64` is not tracked.

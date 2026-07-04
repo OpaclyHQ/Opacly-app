@@ -4,6 +4,19 @@ This log is the official engineering record for the **OPACLY** Android applicati
 
 ---
 
+## [1.5.7] - 2026-07-04
+* **Author:** Principal DevOps Engineer
+* **Summary:** Resolved compatibility mismatch between Android Gradle Plugin (9.1.1) and Gradle version in GitHub Actions by generating and committing a local Gradle 9.3.1 Wrapper. Aligned JDK version to Java 21 to meet the runtime requirements of AGP 9.x.
+
+### Files Modified
+* `/.github/workflows/android.yml` (Upgraded JDK to 21, removed redundant wrapper generation command, relied on auto-detection of local wrapper)
+* `/gradle/wrapper/gradle-wrapper.properties` (New local Gradle wrapper configuration pointing to Gradle 9.3.1)
+* `/gradle/wrapper/gradle-wrapper.jar` (New local Gradle wrapper executor)
+* `/gradlew` (New local shell script launcher)
+* `/gradlew.bat` (New local Windows script launcher)
+
+---
+
 ## [1.5.6] - 2026-07-04
 * **Author:** Principal DevOps Engineer
 * **Summary:** Resolved a critical remote build execution failure on checkout by designing and implementing a self-healing, zero-dependency `debug.keystore` generation mechanism. This eliminates failures from missing `debug.keystore.base64` assets on fresh clean runner configurations.
