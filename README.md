@@ -36,7 +36,7 @@ The app implements robust REST-level integration with the official Google Genera
 The codebase complies strictly with **Clean Architecture** principles and the standard **MVVM (Model-View-ViewModel)** design pattern.
 
 ```
-/app/src/main/java/com/example
+/app/src/main/java/io/opacly/app
 │
 ├── MainActivity.kt           # Standard entry-point, initializes edge-to-edge UI & routes
 │
@@ -113,7 +113,7 @@ API keys are managed securely and must not be hardcoded in the codebase. OPACLY 
 
 ## 🧪 Testing and Verification
 
-OPACLY has a robust suite of tests located in `app/src/test/java/com/example`:
+OPACLY has a robust suite of tests located in `app/src/test/java/io/opacly/app`:
 * **Unit Tests (`ExampleUnitTest.kt`):** Standard logic verification.
 * **Robolectric integration (`ExampleRobolectricTest.kt`):** Runs complete, fast local JVM simulation of full Android framework interactions.
 * **Screenshot Tests (`GreetingScreenshotTest.kt`):** Automated screen layouts captured with **Roborazzi** for pixel-by-pixel UI regression validation.

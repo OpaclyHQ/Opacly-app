@@ -4,6 +4,15 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.4.0] - 2026-07-04 01:31:00
+
+### Changed
+- **Package and Application ID Renaming**: Successfully migrated the entire package namespace and Application ID from `com.example` to `io.opacly.app`.
+- **Source Directory Structure Refactoring**: Relocated all Kotlin files under the `main`, `test`, and `androidTest` folders to follow the `io/opacly/app` directory layout.
+- **Reference Updates**: Updated all package declarations, imports, build file namespaces, instrumentation test assertions, and documentations to use the clean, production-ready `io.opacly.app` reference.
+
+---
+
 ## [1.3.2] - 2026-07-03 23:07:00
 
 ### Added

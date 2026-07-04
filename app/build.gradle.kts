@@ -10,11 +10,11 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "io.opacly.app"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.opacly.pzkfsw"
+    applicationId = "io.opacly.app"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
