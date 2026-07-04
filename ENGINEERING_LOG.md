@@ -4,6 +4,15 @@ This log is the official engineering record for the **OPACLY** Android applicati
 
 ---
 
+## [1.5.6] - 2026-07-04
+* **Author:** Principal DevOps Engineer
+* **Summary:** Resolved a critical remote build execution failure on checkout by designing and implementing a self-healing, zero-dependency `debug.keystore` generation mechanism. This eliminates failures from missing `debug.keystore.base64` assets on fresh clean runner configurations.
+
+### Files Modified
+* `/.github/workflows/android.yml` (Implemented dynamic keytool fallback block for debug.keystore, robustified .env extraction)
+
+---
+
 ## [1.5.5] - 2026-07-04
 * **Author:** Principal DevOps Engineer
 * **Summary:** Integrated the official `gradle/actions/setup-gradle@v4` action to modernise and robustify the caching system, removing deprecated caching properties from the JDK setup stage.

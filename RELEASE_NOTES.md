@@ -1,3 +1,18 @@
+# OPACLY Release Notes - Version 1.5.6
+
+This DevOps resilience release (Version 1.5.6) implements an automated, self-healing keystore generation pipeline to eliminate build crashes in fresh remote clone environments where `debug.keystore.base64` is not tracked.
+
+---
+
+## 🛠️ What's New in 1.5.6
+
+### 🛡️ Self-Healing Keystore Pipeline
+* **Zero-Dependency Fallback**: Configured an intelligent, dynamic step that checks for the existence of `debug.keystore` and `debug.keystore.base64`. If neither are available, the pipeline automatically spins up JDK's `keytool` to generate a fresh, compliant debug keystore on the fly.
+* **Flawless Android Build Falling Back**: Prevents compilation crashes during the Gradle task execution, guaranteeing a successful fall back to a valid debug certificate inside the GitHub Actions runner.
+* **Robust Configuration Layer**: Fortified `.env` template synchronization with graceful path checks, maintaining standard workspace compatibility under any checkout condition.
+
+---
+
 # OPACLY Release Notes - Version 1.5.5
 
 This DevOps optimization patch (Version 1.5.5) migrates our Android build pipeline to use the official and modern Gradle GitHub Action. This integration delivers advanced and robust dependency caching mechanisms to streamline pull-request checks and tag-triggered releases.

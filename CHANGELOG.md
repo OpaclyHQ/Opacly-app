@@ -4,6 +4,14 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.5.6] - 2026-07-04 09:40:00
+
+### Fixed
+- **Self-Healing Keystore Generation**: Resolved critical CI/CD build blockages caused by missing `debug.keystore.base64` files in remote clones. Added an automated, dynamic fallback mechanism using `keytool` to generate a fresh standard debug keystore on the fly with credentials matching the project's configurations.
+- **Robust Environment Configuration**: Hardened `.env` creation to gracefully handle cases where `.env.example` might be absent, using clean shell checks to verify file existence.
+
+---
+
 ## [1.5.5] - 2026-07-04 09:30:00
 
 ### Changed
