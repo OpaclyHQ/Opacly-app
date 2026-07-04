@@ -4,6 +4,14 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.3.1] - 2026-07-03 22:52:00
+
+### Changed
+- **Robust Release Signing configuration**: Refactored `/app/build.gradle.kts` to dynamically inspect the presence of release keys. If the keystore file and passwords are not set, it gracefully falls back to the debug signing configuration instead of failing compile-time tasks.
+- **Workflow Pipeline Corrections**: Fixed several critical gaps in `/.github/workflows/android.yml`, including removing a web copy-paste syntax artifact (`Code language: PHP`), adding step execution permissions (`chmod +x gradlew`), adding automated job-to-job artifact passing via `actions/upload-artifact` and `actions/download-artifact`, and configuring automated condition blocks for secure, optional uploads to Google Play.
+
+---
+
 ## [1.3.0] - 2026-07-03 22:38:00
 
 ### Added
