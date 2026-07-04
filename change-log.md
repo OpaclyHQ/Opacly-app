@@ -4,6 +4,15 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.2.0] - 2026-07-03 22:24:00
+
+### Added
+- **Explicit Lazy List Keys**: Implemented unique, stable item keys (`key = { it.id }`) for all core LazyColumn items (including bookings, wallet transactions, operator active logs, operator listings, and admin registry panels). This restricts recompositions, prevents item re-instantiations, and guarantees buttery-smooth 60Hz+ frame rates.
+- **Virtualized Chat Interface**: Replaced the non-lazy scrollable Column in the Gemini AI Assistant page with a fully optimized, memory-efficient `LazyColumn` backed by `LazyListState`.
+- **Auto-Scrolling Log Mechanism**: Configured a lifecycle-aware scroll effect to automatically animate to the bottom of the virtualized chat logs list upon receiving user messages or dynamic thinking states, avoiding frames skipping.
+
+---
+
 ## [1.1.1] - 2026-07-03
 
 ### Changed

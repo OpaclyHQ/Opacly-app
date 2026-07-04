@@ -19,6 +19,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -1077,7 +1079,7 @@ fun DriverBookingsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                items(bookings) { booking ->
+                items(bookings, key = { it.id }) { booking ->
                     BookingCard(booking, viewModel, onScanEntry, onScanExit)
                 }
             }
@@ -1393,7 +1395,7 @@ fun DriverWalletScreen(
                         .padding(top = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(transactions) { tx ->
+                    items(transactions, key = { it.id }) { tx ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1460,7 +1462,7 @@ fun DriverAiScreen(
     var textInput by remember { mutableStateOf("") }
     var selectedAiMode by remember { mutableStateOf("low_latency") } // "low_latency", "high_thinking", "search", "maps"
     
-    val listState = rememberScrollState()
+    val lazyListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -1523,19 +1525,22 @@ fun DriverAiScreen(
         }
 
         // Chat logs
-        Column(
+        LazyColumn(
+            state = lazyListState,
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(listState)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            messages.forEach { msg ->
+            items(messages) { msg ->
                 val bubbleBg = if (msg.isUser) OpaclyPrimary else Color.LightGray.copy(alpha = 0.25f)
                 val bubbleText = if (msg.isUser) Color.White else Color.Black
                 val align = if (msg.isUser) Alignment.End else Alignment.Start
 
-                Column(modifier = Modifier.align(align)) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = if (msg.isUser) Alignment.CenterEnd else Alignment.CenterStart
+                ) {
                     Box(
                         modifier = Modifier
                             .clip(
@@ -1560,24 +1565,28 @@ fun DriverAiScreen(
             }
 
             if (isLoading) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.LightGray.copy(alpha = 0.2f))
-                        .padding(12.dp)
-                        .width(100.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = OpaclySecondary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("thinking...", fontSize = 11.sp, color = Color.Gray)
+                item {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.LightGray.copy(alpha = 0.2f))
+                            .padding(12.dp)
+                            .width(100.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = OpaclySecondary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("thinking...", fontSize = 11.sp, color = Color.Gray)
+                        }
                     }
                 }
             }
+        }
 
-            // Scroll helper
-            LaunchedEffect(messages.size, isLoading) {
-                listState.animateScrollTo(listState.maxValue)
+        // Scroll helper
+        LaunchedEffect(messages.size, isLoading) {
+            if (messages.isNotEmpty()) {
+                lazyListState.animateScrollToItem(messages.size - 1 + if (isLoading) 1 else 0)
             }
         }
 
@@ -1952,7 +1961,7 @@ fun OwnerPortal(
                                 Text("No recent check-in operations.", color = Color.Gray, modifier = Modifier.padding(vertical = 12.dp))
                             }
                         } else {
-                            items(activeBookings) { bk ->
+                            items(activeBookings, key = { it.id }) { bk ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2068,7 +2077,7 @@ fun OwnerPortal(
 
                         // Render listings with dynamic pricing controller
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            items(listings) { listing ->
+                            items(listings, key = { it.id }) { listing ->
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                                 ) {
@@ -2281,7 +2290,7 @@ fun AdminPortal(
             Text("Network Infrastructure Registry", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
 
-        items(listings) { listing ->
+        items(listings, key = { it.id }) { listing ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
