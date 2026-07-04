@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,6 +81,7 @@ fun AppNavigation(
     
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isUsingMockBackend by viewModel.isUsingMockBackend.collectAsStateWithLifecycle()
     
     var currentScreen by remember { mutableStateOf("welcome") }
     var selectedListingForBooking by remember { mutableStateOf<ParkingListing?>(null) }
@@ -87,8 +89,8 @@ fun AppNavigation(
     var activeQrBookingId by remember { mutableStateOf<Long?>(null) }
     var qrScannerMode by remember { mutableStateOf("entry") } // "entry" or "exit"
 
-    // Deep link login automation
-    LaunchedEffect(initialEmailFromDeepLink, initialRoleFromDeepLink) {
+    // Deep link and token claim routing automation
+    LaunchedEffect(initialEmailFromDeepLink, initialRoleFromDeepLink, profile) {
         if (!initialEmailFromDeepLink.isNullOrBlank()) {
             val role = initialRoleFromDeepLink ?: "DRIVER"
             viewModel.switchRole(role)
@@ -100,29 +102,31 @@ fun AppNavigation(
                 else -> "driver_main"
             }
         } else if (profile != null) {
-            // Already logged in
+            // Already logged in - Role claim auto-routing
             currentScreen = when (profile?.role) {
                 "DRIVER" -> "driver_main"
                 "OWNER" -> "owner_main"
                 "ADMIN" -> "admin_main"
                 else -> "welcome"
             }
+        } else {
+            currentScreen = "welcome"
         }
     }
 
     Scaffold(
         topBar = {
             Column {
-                // Offline banner detection
+                // Offline or Mock Fallback state banner detection
                 AnimatedVisibility(
-                    visible = !isOnline,
+                    visible = !isOnline || isUsingMockBackend,
                     enter = slideInVertically() + fadeIn(),
                     exit = slideOutVertically() + fadeOut()
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(OpaclyError)
+                            .background(if (isUsingMockBackend) Color(0xFFEAB308) else OpaclyError)
                             .padding(vertical = 4.dp, horizontal = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -131,16 +135,18 @@ fun AppNavigation(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.CloudOff,
-                                contentDescription = "Offline",
+                                imageVector = if (isUsingMockBackend) Icons.Default.CloudQueue else Icons.Default.CloudOff,
+                                contentDescription = "Network Status",
                                 tint = Color.White,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Working Offline: Saving data locally to SQLite Cache",
+                                text = if (isUsingMockBackend) 
+                                    "Offline Fallback Mode: Operating on Secure Local Cache & Seed Credentials"
+                                    else "Working Offline: Saving data locally to SQLite Cache",
                                 color = Color.White,
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -190,8 +196,8 @@ fun AppNavigation(
 
                 currentScreen == "welcome" -> {
                     WelcomeScreen(
+                        viewModel = viewModel,
                         onLoginSuccess = { email, role ->
-                            viewModel.switchRole(role)
                             currentScreen = when (role) {
                                 "DRIVER" -> "driver_main"
                                 "OWNER" -> "owner_main"
@@ -246,12 +252,116 @@ fun AppNavigation(
 // 1. WELCOME SCREEN
 // ==========================================
 @Composable
+fun LegalDialog(
+    docType: String,
+    onDismiss: () -> Unit
+) {
+    val title = when (docType) {
+        "terms" -> "Terms & Conditions"
+        "privacy" -> "Privacy & GDPR Policy"
+        "cookies" -> "Cookie & Data Policy"
+        "security" -> "Security Policy"
+        "deletion" -> "Account Deletion Policy"
+        else -> "Legal Policy"
+    }
+
+    val content = when (docType) {
+        "terms" -> """
+            Welcome to the OPACLY Smart Parking Network. By reserving or listing parking slots on our network, you agree to these Terms and Conditions:
+            
+            1. Escrow System: Booking transactions may involve an automated escrow hold. Funds are securely locked in the platform and released to the operator upon verified check-out or exit OTP confirmation.
+            2. Slot Reservations: Users are guaranteed physical access to the assigned parking slot. Failure to arrive within the booking window may result in booking cancellation or slot forfeiture.
+            3. Dynamic Pricing: Parking facility operators may utilize Gemini AI-powered dynamic pricing models. Rates fluctuate dynamically based on facility occupancy, localized demand, and regional mobility patterns.
+            4. Local SQLite Cache: For off-grid or offline scenarios, transactions, entries, and exits are securely cached in a localized SQLite database on the device, synchronizing automatically when connection resumes.
+        """.trimIndent()
+        "privacy" -> """
+            Your privacy is our top priority. OPACLY operates with strict state-of-the-art security practices:
+            
+            1. Biometric Authentication: Biometric credentials (face/fingerprint scanning) are stored and verified exclusively inside the Android KeyStore. No biometric data is ever transmitted or stored on remote servers.
+            2. Location Tracking: The app accesses localized GPS telemetry to suggest nearby parking facilities. Location queries are fully anonymized.
+            3. Cache Encryption: Local database files stored on your Android device are kept within the sandbox container of the application, ensuring other applications cannot read your booking or vehicle information.
+            4. GDPR / CCPA Compliance: Users have the absolute right to view, download, or fully erase their personal records from our databases.
+        """.trimIndent()
+        "cookies" -> """
+            OPACLY utilizes secure storage mechanisms instead of traditional browser cookies:
+            
+            1. Auth Tokens: Your authentication and authorization token claims are stored securely inside KeyStore-backed storage, which is protected by hardware-backed sandbox encryption.
+            2. SharedPreferences: Non-sensitive user settings, theme preferences, and localized configurations are saved locally for fast retrieval on startup.
+            3. SQLite Cache: Complete operational logs of your bookings, vehicles, and notifications are held in secure offline caches to allow fully offline mobility.
+        """.trimIndent()
+        "security" -> """
+            OPACLY follows strict security policies to protect both drivers and parking operators:
+            
+            1. Supported Versions: Security updates are officially supported for versions 5.1.x and 4.0.x. Unencrypted or deprecated versions are strictly rejected.
+            2. Vulnerability Reporting: Any suspected vulnerabilities can be reported directly to our security response team. We offer swift, transparent triage.
+            3. AES/GCM Cryptography: All network communication and authorization payloads are transmitted over secure TLS protocols and encrypted on-device.
+        """.trimIndent()
+        "deletion" -> """
+            You have full sovereignty over your OPACLY account.
+            
+            1. Complete Erasure: Upon requesting account deletion, all personal profiles, vehicle records, local SQLite caches, and booking histories are permanently deleted.
+            2. Wallet Cashout: Prior to deletion, users must cash out or clear any remaining digital wallet credits.
+            3. Zero Remains: No backup archives or logs of deleted accounts are preserved on our servers after the 30-day grace period, ensuring absolute right to be forgotten.
+        """.trimIndent()
+        else -> ""
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = OpaclySecondary)
+            ) {
+                Text("Dismiss")
+            }
+        },
+        title = { Text(title, fontWeight = FontWeight.Bold, color = Color.White) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = content,
+                    color = Color.LightGray,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            }
+        },
+        containerColor = OpaclySurfaceDark,
+        shape = RoundedCornerShape(24.dp)
+    )
+}
+
+@Composable
 fun WelcomeScreen(
+    viewModel: ParkingViewModel,
     onLoginSuccess: (String, String) -> Unit
 ) {
-    var email by remember { mutableStateOf("opacly.main.1@gmail.com") }
+    val context = LocalContext.current
+    var isRegisterMode by remember { mutableStateOf(false) }
+
+    // Sign In states
+    var email by remember { mutableStateOf("customer@demo.io") }
     var password by remember { mutableStateOf("••••••••") }
-    var selectedRole by remember { mutableStateOf("DRIVER") } // "DRIVER", "OWNER", "ADMIN"
+
+    // Register states
+    var regEmail by remember { mutableStateOf("") }
+    var regPassword by remember { mutableStateOf("") }
+    var regName by remember { mutableStateOf("") }
+    var regRole by remember { mutableStateOf("DRIVER") } // "DRIVER" (Customer) or "OWNER" (Operator)
+    var regVendorType by remember { mutableStateOf("Independent") } // "Independent" or "Organization"
+    var regAcceptedTerms by remember { mutableStateOf(false) }
+
+    var showLegalDialog by remember { mutableStateOf<String?>(null) }
+    var isAuthenticating by remember { mutableStateOf(false) }
+
+    if (showLegalDialog != null) {
+        LegalDialog(docType = showLegalDialog!!, onDismiss = { showLegalDialog = null })
+    }
 
     Box(
         modifier = Modifier
@@ -273,16 +383,14 @@ fun WelcomeScreen(
             // Header Branding Logo Canvas
             Box(
                 modifier = Modifier
-                    .size(100.dp)
+                    .size(90.dp)
                     .drawBehind {
-                        // Custom logo illustration representation
                         drawRoundRect(
                             color = Color(0xFF0EA5E9),
                             topLeft = Offset(0f, 0f),
                             size = size,
                             cornerRadius = CornerRadius(24f, 24f)
                         )
-                        // Dynamic parking lot grid icon
                         drawCircle(
                             color = Color.White.copy(alpha = 0.2f),
                             radius = size.width / 3f,
@@ -296,16 +404,16 @@ fun WelcomeScreen(
                     imageVector = Icons.Default.DirectionsCar,
                     contentDescription = "OPACLY Logo",
                     tint = Color.White,
-                    modifier = Modifier.size(54.dp)
+                    modifier = Modifier.size(48.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Text(
                 text = "OPACLY",
                 color = Color.White,
-                fontSize = 32.sp,
+                fontSize = 28.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.SansSerif,
                 modifier = Modifier.testTag("welcome_app_title")
@@ -314,20 +422,20 @@ fun WelcomeScreen(
             Text(
                 text = "AI-Powered Smart Parking Ecosystem",
                 color = Color.White.copy(alpha = 0.7f),
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp)
+                modifier = Modifier.padding(top = 2.dp)
             )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-            // Card container for Form
+            // Card container for tabbed forms
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = OpaclySurfaceDark.copy(alpha = 0.95f)
                 ),
-                shape = RoundedCornerShape(28.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
+                shape = RoundedCornerShape(24.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("login_card")
@@ -335,141 +443,394 @@ fun WelcomeScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
+                        .padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = "Sign In",
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.align(Alignment.Start)
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    OutlinedTextField(
-                        value = email,
-                        onValueChange = { email = it },
-                        label = { Text("Email Address", color = Color.LightGray) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = OpaclySecondary,
-                            unfocusedBorderColor = Color.Gray,
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("email_input"),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text("Password", color = Color.LightGray) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = OpaclySecondary,
-                            unfocusedBorderColor = Color.Gray,
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("password_input"),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Role Selector
-                    Text(
-                        text = "Select Portal Mode",
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.align(Alignment.Start)
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
+                    // Sign In vs Register tab selector
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF334155).copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                            .padding(4.dp)
                     ) {
-                        listOf("DRIVER", "OWNER", "ADMIN").forEach { role ->
-                            val isSelected = selectedRole == role
-                            val btnBg = if (isSelected) OpaclySecondary else Color(0xFF334155)
-                            val btnText = if (isSelected) Color.White else Color.LightGray
-                            
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .background(btnBg)
-                                    .clickable { selectedRole = role }
-                                    .padding(vertical = 10.dp)
-                                    .testTag("role_select_${role.lowercase()}"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = when(role) {
-                                        "DRIVER" -> "Driver"
-                                        "OWNER" -> "Operator"
-                                        else -> "Admin"
-                                    },
-                                    color = btnText,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (!isRegisterMode) OpaclySecondary else Color.Transparent)
+                                .clickable { isRegisterMode = false }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "Sign In",
+                                color = if (!isRegisterMode) Color.White else Color.LightGray,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isRegisterMode) OpaclySecondary else Color.Transparent)
+                                .clickable { isRegisterMode = true }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "Register",
+                                color = if (isRegisterMode) Color.White else Color.LightGray,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                    Button(
-                        onClick = {
-                            if (email.isNotBlank()) {
-                                onLoginSuccess(email, selectedRole)
+                    if (!isRegisterMode) {
+                        // SIGN IN VIEW
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = { email = it },
+                            label = { Text("Email Address", color = Color.LightGray) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = OpaclySecondary,
+                                unfocusedBorderColor = Color.Gray,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("email_input"),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            singleLine = true
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = { Text("Password", color = Color.LightGray) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = OpaclySecondary,
+                                unfocusedBorderColor = Color.Gray,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("password_input"),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        if (isAuthenticating) {
+                            CircularProgressIndicator(color = OpaclySecondary, modifier = Modifier.size(32.dp))
+                        } else {
+                            Button(
+                                onClick = {
+                                    if (email.isNotBlank() && password.isNotBlank()) {
+                                        isAuthenticating = true
+                                        viewModel.loginUser(email, password) { success, fallbackMsg ->
+                                            isAuthenticating = false
+                                            if (success) {
+                                                if (fallbackMsg != null) {
+                                                    Toast.makeText(context, fallbackMsg, Toast.LENGTH_LONG).show()
+                                                }
+                                                // Trigger navigation based on loaded role claims
+                                                val profile = viewModel.userProfile.value
+                                                if (profile != null) {
+                                                    onLoginSuccess(profile.email, profile.role)
+                                                }
+                                            } else {
+                                                Toast.makeText(context, "Login failed. Verify credentials or connection.", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    } else {
+                                        Toast.makeText(context, "Please input email and password.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = OpaclySecondary),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("login_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(imageVector = Icons.Default.Login, contentDescription = "Login")
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Secure Login", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = OpaclySecondary),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("login_button")
-                    ) {
+                        }
+                    } else {
+                        // REGISTER VIEW (CUSTOMER & VENDOR PORTALS ONLY. NO ADMIN.)
+                        OutlinedTextField(
+                            value = regEmail,
+                            onValueChange = { regEmail = it },
+                            label = { Text("Email Address", color = Color.LightGray) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = OpaclySecondary,
+                                unfocusedBorderColor = Color.Gray,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            singleLine = true
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        OutlinedTextField(
+                            value = regName,
+                            onValueChange = { regName = it },
+                            label = { Text("Display Name", color = Color.LightGray) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = OpaclySecondary,
+                                unfocusedBorderColor = Color.Gray,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        OutlinedTextField(
+                            value = regPassword,
+                            onValueChange = { regPassword = it },
+                            label = { Text("Password", color = Color.LightGray) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = OpaclySecondary,
+                                unfocusedBorderColor = Color.Gray,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Role Selector
+                        Text(
+                            text = "Register as:",
+                            color = Color.White.copy(alpha = 0.8f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.align(Alignment.Start)
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(imageVector = Icons.Default.Login, contentDescription = "Login")
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Secure Login", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            listOf("DRIVER", "OWNER").forEach { role ->
+                                val isSelected = regRole == role
+                                val btnBg = if (isSelected) OpaclySecondary else Color(0xFF334155)
+                                val btnText = if (isSelected) Color.White else Color.LightGray
+                                
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(btnBg)
+                                        .clickable { regRole = role }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (role == "DRIVER") "Driver" else "Operator",
+                                        color = btnText,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        // Vendor Specific Choices (What type of parking provider are you?)
+                        if (regRole == "OWNER") {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "What type of parking provider are you?",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.align(Alignment.Start)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("Independent", "Organization").forEach { type ->
+                                    val isSelected = regVendorType == type
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (isSelected) Color(0xFF0EA5E9).copy(alpha = 0.15f) else Color.Transparent)
+                                            .clickable { regVendorType = type }
+                                            .padding(8.dp)
+                                    ) {
+                                        RadioButton(
+                                            selected = isSelected,
+                                            onClick = { regVendorType = type },
+                                            colors = RadioButtonDefaults.colors(selectedColor = OpaclySecondary)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Column {
+                                            Text(type, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                text = if (type == "Independent") 
+                                                    "Individual property owners renting out personal spaces" 
+                                                    else "Companies, malls, apartments, offices, hotels, etc.",
+                                                color = Color.LightGray,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Legal Terms Compliance Checklist
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = regAcceptedTerms,
+                                onCheckedChange = { regAcceptedTerms = it },
+                                colors = CheckboxDefaults.colors(checkedColor = OpaclySecondary)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Column {
+                                Text("I read and accept the regulatory policies:", color = Color.White, fontSize = 11.sp)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Terms", color = OpaclyAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showLegalDialog = "terms" })
+                                    Text("•", color = Color.Gray, fontSize = 11.sp)
+                                    Text("Privacy", color = OpaclyAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showLegalDialog = "privacy" })
+                                    Text("•", color = Color.Gray, fontSize = 11.sp)
+                                    Text("Cookies", color = OpaclyAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showLegalDialog = "cookies" })
+                                    Text("•", color = Color.Gray, fontSize = 11.sp)
+                                    Text("Security", color = OpaclyAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showLegalDialog = "security" })
+                                    Text("•", color = Color.Gray, fontSize = 11.sp)
+                                    Text("Deletion", color = OpaclyAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showLegalDialog = "deletion" })
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        if (isAuthenticating) {
+                            CircularProgressIndicator(color = OpaclySecondary, modifier = Modifier.size(32.dp))
+                        } else {
+                            Button(
+                                onClick = {
+                                    if (regEmail.isBlank() || regName.isBlank() || regPassword.isBlank()) {
+                                        Toast.makeText(context, "All registration fields are required.", Toast.LENGTH_SHORT).show()
+                                        return@Button
+                                    }
+                                    isAuthenticating = true
+                                    viewModel.registerUser(regEmail, regName, regRole, if (regRole == "OWNER") regVendorType else null) { success, msg ->
+                                        isAuthenticating = false
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        if (success) {
+                                            // Auto log in after successful creation
+                                            onLoginSuccess(regEmail, regRole)
+                                        }
+                                    }
+                                },
+                                enabled = regAcceptedTerms,
+                                colors = ButtonDefaults.buttonColors(containerColor = OpaclySecondary),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                            ) {
+                                Text("Register Secure Profile", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
-            
-            // Helpful message regarding test details
-            Text(
-                text = "💡 Log in instantly with your pre-seeded test account: opacly.main.1@gmail.com",
-                color = Color.White.copy(alpha = 0.6f),
-                fontSize = 11.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
+            Spacer(modifier = Modifier.height(16.dp))
 
-            Spacer(modifier = Modifier.height(24.dp))
+            // Seed Accounts Quick-Access Panel for Auditors
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.35f)),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, Color.Gray.copy(alpha = 0.2f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("💡 Hackathon / Audit Seed Accounts Quick-Fill", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            Triple("opacly.main.1@gmail.com", "Primary Admin", "ADMIN"),
+                            Triple("demo.admin@demo.io", "Demo Admin", "ADMIN"),
+                            Triple("customer@demo.io", "Demo Customer", "DRIVER"),
+                            Triple("vendor@demo.io", "Demo Vendor", "OWNER")
+                        ).forEach { (seedEmail, label, seedRole) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .clickable {
+                                        email = seedEmail
+                                        password = "••••••••"
+                                        isRegisterMode = false
+                                        Toast.makeText(context, "Filled: $seedEmail", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text(seedEmail, color = Color.LightGray, fontSize = 9.sp)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (seedRole == "ADMIN") Color.Red.copy(alpha = 0.15f) else OpaclySecondary.copy(alpha = 0.15f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(seedRole, color = if (seedRole == "ADMIN") Color.Red else OpaclyAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             // LinkedIn Badge / Link
-            val context = LocalContext.current
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = Color(0xFF0A66C2).copy(alpha = 0.15f)
@@ -491,13 +852,13 @@ fun WelcomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(20.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(Color(0xFF0A66C2)),
                         contentAlignment = Alignment.Center
@@ -506,17 +867,17 @@ fun WelcomeScreen(
                             text = "in",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
+                            fontSize = 13.sp,
                             fontFamily = FontFamily.Serif
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
 
                     Text(
                         text = "Follow Opacly on LinkedIn",
                         color = Color.White,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -2410,7 +2771,14 @@ fun AdminPortal(
 ) {
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
     val bookings by viewModel.bookings.collectAsStateWithLifecycle()
+    val featureFlags by viewModel.featureFlags.collectAsStateWithLifecycle()
+    val adminUsers by viewModel.adminUsersList.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    LaunchedEffect(Unit) {
+        viewModel.fetchAdminUsers()
+        viewModel.fetchFeatureFlags()
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -2447,34 +2815,154 @@ fun AdminPortal(
             }
         }
 
-        // Manage Listings (Admin Approvals)
+        // --- Dynamic Feature Flag Supervisor Section ---
         item {
-            Text("Network Infrastructure Registry", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("Global Feature Flag Supervisor", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
         }
 
-        items(listings, key = { it.id }) { listing ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(12.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(listing.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text(listing.address, fontSize = 11.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (featureFlags.isEmpty()) {
+            item {
+                Text("No remote feature flags found.", fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(vertical = 8.dp))
+            }
+        } else {
+            items(featureFlags, key = { it.name }) { flag ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = OpaclySurfaceDark),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = flag.name.replace("_", " ").uppercase(),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = Color.White
+                            )
+                            Text(
+                                text = flag.description,
+                                fontSize = 11.sp,
+                                color = Color.LightGray
+                            )
+                        }
+                        Switch(
+                            checked = flag.value,
+                            onCheckedChange = { isChecked ->
+                                viewModel.updateFeatureFlag(flag.name, isChecked) { success ->
+                                    if (success) {
+                                        Toast.makeText(context, "${flag.name} updated successfully.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = OpaclyAccent)
+                        )
+                    }
                 }
-                
-                Row {
+            }
+        }
+
+        // --- Global User Registry Control Section ---
+        item {
+            Text("Network Global User Registry", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+        }
+
+        items(adminUsers, key = { it.email }) { user ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = OpaclySurfaceDark),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(user.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                            if (user.is_protected) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.Red.copy(alpha = 0.2f))
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                ) {
+                                    Text("PROTECTED", color = Color.Red, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Text(user.email, fontSize = 11.sp, color = Color.LightGray)
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(OpaclySecondary.copy(alpha = 0.2f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .align(Alignment.Start)
+                        ) {
+                            Text(user.role, color = OpaclyAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     IconButton(
                         onClick = {
-                            viewModel.deleteListing(listing.id)
-                            Toast.makeText(context, "Listing Removed by Admin.", Toast.LENGTH_SHORT).show()
+                            viewModel.deleteAdminUser(user.email) { success, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
                         }
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Remove", tint = OpaclyError)
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete Profile",
+                            tint = if (user.is_protected) Color.Gray else OpaclyError
+                        )
+                    }
+                }
+            }
+        }
+
+        // Manage Listings (Admin Approvals)
+        item {
+            Text("Network Infrastructure Registry", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+        }
+
+        if (listings.isEmpty()) {
+            item {
+                Text("No active facility registries found.", fontSize = 12.sp, color = Color.Gray)
+            }
+        } else {
+            items(listings, key = { it.id }) { listing ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(OpaclySurfaceDark)
+                        .padding(12.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(listing.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
+                        Text(listing.address, fontSize = 11.sp, color = Color.LightGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    
+                    Row {
+                        IconButton(
+                            onClick = {
+                                viewModel.deleteListing(listing.id)
+                                Toast.makeText(context, "Listing Removed by Admin.", Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Remove", tint = OpaclyError)
+                        }
                     }
                 }
             }
@@ -2484,7 +2972,11 @@ fun AdminPortal(
         item {
             Spacer(modifier = Modifier.height(16.dp))
             Button(
-                onClick = onLogOut,
+                onClick = {
+                    viewModel.logOut {
+                        onLogOut()
+                    }
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = OpaclyError),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()

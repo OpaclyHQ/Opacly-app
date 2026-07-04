@@ -1,0 +1,77 @@
+package io.opacly.app.data.network
+
+import retrofit2.Response
+import retrofit2.http.*
+
+interface OpaclyApi {
+    @POST("api/v1/auth/token")
+    @FormUrlEncoded
+    suspend fun login(
+        @Field("username") email: String,
+        @Field("password")password: String
+    ): Response<TokenResponse>
+
+    @POST("api/v1/auth/register")
+    suspend fun register(
+        @Body request: RegisterRequest
+    ): Response<RegisterResponse>
+
+    @GET("api/v1/feature-flags")
+    suspend fun getFeatureFlags(): Response<List<FeatureFlag>>
+
+    @PUT("api/v1/feature-flags/{name}")
+    suspend fun updateFeatureFlag(
+        @Path("name") name: String,
+        @Body request: FeatureFlagUpdateRequest
+    ): Response<FeatureFlag>
+
+    @GET("api/v1/admin/users")
+    suspend fun getUsers(): Response<List<AdminUserItem>>
+
+    @DELETE("api/v1/admin/users/{email}")
+    suspend fun deleteUser(
+        @Path("email") email: String
+    ): Response<Unit>
+}
+
+data class TokenResponse(
+    val access_token: String,
+    val token_type: String,
+    val email: String,
+    val name: String,
+    val role: String,
+    val wallet_balance: Double = 1000.0
+)
+
+data class RegisterRequest(
+    val email: String,
+    val password: String,
+    val name: String,
+    val role: String,
+    val vendor_type: String? = null,
+    val accepted_terms: Boolean = true
+)
+
+data class RegisterResponse(
+    val success: Boolean,
+    val message: String,
+    val email: String? = null
+)
+
+data class FeatureFlag(
+    val name: String,
+    val value: Boolean,
+    val description: String = "",
+    val is_protected: Boolean = false
+)
+
+data class FeatureFlagUpdateRequest(
+    val value: Boolean
+)
+
+data class AdminUserItem(
+    val email: String,
+    val name: String,
+    val role: String,
+    val is_protected: Boolean = false
+)

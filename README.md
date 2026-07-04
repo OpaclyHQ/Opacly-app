@@ -134,10 +134,13 @@ To run verification commands locally:
 
 ---
 
-## 📋 Auditing, Change-logs, and Error Logs
+## 📋 Documentation, Change-logs, and Technical Architecture
 
-To ensure high reliability and keep track of architectural adjustments, the repository enforces a strict, append-only logging policy across two operational registers:
+To ensure high reliability, architectural transparency, and rapid onboarding, we maintain an updated suite of official project records:
 
-1. **[Change-Log (`/change-log.md`)](./change-log.md):** Chronological, time-stamped log of all minor and major updates, including dependency alignments (Kotlin/KSP/disallowKotlinSourceSets), deep-link improvements, and hardware feature updates.
-2. **[Error Log (`/error-log.md`)](./error-log.md):** Register tracking all historic compile-time exceptions, Gradle plugins classpath conflicts, and rigorous Android Lint failures alongside detailed root cause analysis and technical resolutions.
+1. **[Architecture Overview (`/ARCHITECTURE.md`)](./ARCHITECTURE.md):** Conceptual guide detailing the Clean Architecture layout, data flows, database entity definitions, and OkHttp REST patterns.
+2. **[Engineering Log (`/ENGINEERING_LOG.md`)](./ENGINEERING_LOG.md):** Formal chronological record of code-level changes, refactor paths, bug resolutions, and technical milestones.
+3. **[Changelog (`/CHANGELOG.md`)](./CHANGELOG.md):** Append-only semantic history tracking user-facing enhancements, feature updates, and platform fixes.
+4. **[Release Notes (`/RELEASE_NOTES.md`)](./RELEASE_NOTES.md):** High-level operational summary describing the features, capabilities, and dependencies introduced in the newest release.
+5. **[Error Log (`/error-log.md`)](./error-log.md):** Register tracking all historic compile-time exceptions, Gradle build issues, and Android Lint failures along with their technical resolutions.
 
