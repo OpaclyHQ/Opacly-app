@@ -4,6 +4,15 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.5.7] - 2026-07-04 09:53:00
+
+### Changed
+- **Committed Gradle Wrapper Integration**: Generated and committed the local Gradle Wrapper files (`gradlew`, `gradlew.bat`, and `gradle/wrapper/gradle-wrapper.properties` referencing Gradle `9.3.1`) to standardise build environments across local workstations and remote CI.
+- **Upgraded Gradle in CI Pipeline**: Modified `.github/workflows/android.yml` to omit the manual Gradle bootstrapping execution step, relying on the committed Gradle wrapper configuration.
+- **Java 21 Alignment**: Configured the pipeline to set up JDK 21 to align perfectly with the Android Gradle Plugin 9.1.1 and Gradle 9.3.1 run environments.
+
+---
+
 ## [1.5.6] - 2026-07-04 09:40:00
 
 ### Fixed
