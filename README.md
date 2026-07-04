@@ -131,3 +131,13 @@ To run verification commands locally:
   ```bash
   gradle :app:verifyRoborazziDebug
   ```
+
+---
+
+## 📋 Auditing, Change-logs, and Error Logs
+
+To ensure high reliability and keep track of architectural adjustments, the repository enforces a strict, append-only logging policy across two operational registers:
+
+1. **[Change-Log (`/change-log.md`)](./change-log.md):** Chronological, time-stamped log of all minor and major updates, including dependency alignments (Kotlin/KSP/disallowKotlinSourceSets), deep-link improvements, and hardware feature updates.
+2. **[Error Log (`/error-log.md`)](./error-log.md):** Register tracking all historic compile-time exceptions, Gradle plugins classpath conflicts, and rigorous Android Lint failures alongside detailed root cause analysis and technical resolutions.
+
