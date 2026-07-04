@@ -58,7 +58,8 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
             FeatureFlag("ai_pricing_enabled", true, "Enable dynamic dynamic AI predictions"),
             FeatureFlag("escrow_system_enabled", true, "Secure third-party payment hold system"),
             FeatureFlag("announcements_enabled", true, "Operator notifications and alerts"),
-            FeatureFlag("maintenance_mode", false, "Disable non-critical booking pathways")
+            FeatureFlag("maintenance_mode", false, "Disable non-critical booking pathways"),
+            FeatureFlag("seed_accounts_quickfill_enabled", false, "Enable developer quick-fill seed panel on auth screen")
         )
     )
     val featureFlags: StateFlow<List<FeatureFlag>> = _featureFlags.asStateFlow()

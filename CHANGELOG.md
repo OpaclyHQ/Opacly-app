@@ -4,6 +4,28 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.5.2] - 2026-07-04 09:05:00
+
+### Fixed
+- **CI/CD Build Pipeline Validation**: Completely refactored and fixed all broken indentation, syntax errors, and nested mappings inside the `.github/workflows/android.yml` configuration.
+- **Workflow Triggers**: Re-established clean top-level workflow triggers, including `push.tags` for version release publishing and manual testing via `workflow_dispatch`.
+
+---
+
+## [1.5.1] - 2026-07-04 08:55:00
+
+### Added
+- **Hidden Developer Mode Gesture**: Integrated a secret gesture requiring developers/QA/auditors to tap the OPACLY branding logo seven times to unlock the hidden Seed Accounts Quick-Fill panel, presenting a toast notification upon activation.
+- **Internal Feature Flag Ingress**: Registered a new `seed_accounts_quickfill_enabled` feature flag (disabled by default) in the ViewModel feature flags system to enable remote, secure control of developer quick-fill panels.
+- **Simulated "Forgot Password" Action**: Created a "Forgot Password?" text button on the public sign-in view that validates input and dispatches simulated recovery triggers to the user's email.
+
+### Changed
+- **Secured Authentication & Quick-Fill Flow**: Wrapped the Hackathon / Audit Seed Accounts quick-fill card in a conditional `AnimatedVisibility` transition, keeping credentials fully hidden in production/release builds by default.
+- **Isolated Prefill Credentials**: Refined selection interactions inside the seed panel to strictly populate email/password fields without automatic form submission or authentication bypass.
+- **Explicit Role Selection**: Updated the public registration options to read "Customer (Driver)" and "Vendor (Operator)", while strictly enforcing the permanent exclusion of Administrator registration.
+
+---
+
 ## [1.5.0] - 2026-07-04 08:45:00
 
 ### Added

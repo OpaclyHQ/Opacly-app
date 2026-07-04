@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.opacly.app.BuildConfig
 import io.opacly.app.data.*
 import io.opacly.app.ui.theme.*
 import kotlinx.coroutines.delay
@@ -344,6 +345,10 @@ fun WelcomeScreen(
     val context = LocalContext.current
     var isRegisterMode by remember { mutableStateOf(false) }
 
+    // Developer gesture states
+    var logoTapCount by remember { mutableStateOf(0) }
+    var developerModeUnlocked by remember { mutableStateOf(false) }
+
     // Sign In states
     var email by remember { mutableStateOf("customer@demo.io") }
     var password by remember { mutableStateOf("••••••••") }
@@ -396,6 +401,18 @@ fun WelcomeScreen(
                             radius = size.width / 3f,
                             center = Offset(size.width / 2f, size.height / 2f)
                         )
+                    }
+                    .clickable {
+                        logoTapCount++
+                        if (logoTapCount >= 7 && !developerModeUnlocked) {
+                            developerModeUnlocked = true
+                            Toast.makeText(context, "Developer Mode Unlocked! Quick-fill seed panel is now active.", Toast.LENGTH_LONG).show()
+                        } else if (logoTapCount < 7) {
+                            val remaining = 7 - logoTapCount
+                            if (remaining <= 3) {
+                                Toast.makeText(context, "Tap $remaining more times to unlock developer tools.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }
                     .testTag("app_logo_canvas"),
                 contentAlignment = Alignment.Center
@@ -572,6 +589,21 @@ fun WelcomeScreen(
                                     Text("Secure Login", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            TextButton(
+                                onClick = {
+                                    if (email.isBlank() || email == "customer@demo.io") {
+                                        Toast.makeText(context, "Please enter your Email Address to receive a reset link.", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        Toast.makeText(context, "Password recovery link has been dispatched to $email (Simulated).", Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                modifier = Modifier.testTag("forgot_password_button")
+                            ) {
+                                Text("Forgot Password?", color = OpaclySecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     } else {
                         // REGISTER VIEW (CUSTOMER & VENDOR PORTALS ONLY. NO ADMIN.)
@@ -656,7 +688,7 @@ fun WelcomeScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = if (role == "DRIVER") "Driver" else "Operator",
+                                        text = if (role == "DRIVER") "Customer (Driver)" else "Vendor (Operator)",
                                         color = btnText,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
@@ -778,57 +810,69 @@ fun WelcomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Seed Accounts Quick-Access Panel for Auditors
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.35f)),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, Color.Gray.copy(alpha = 0.2f)),
-                modifier = Modifier.fillMaxWidth()
+            // Seed Accounts Quick-Access Panel for Auditors (Conditional/Developer/Feature-Flag)
+            val featureFlagsState by viewModel.featureFlags.collectAsStateWithLifecycle()
+            val isFeatureFlagEnabled = featureFlagsState.any { it.name == "seed_accounts_quickfill_enabled" && it.value }
+            val isDebugMode = BuildConfig.DEBUG
+            val shouldShowQuickFill = isDebugMode || developerModeUnlocked || isFeatureFlagEnabled
+
+            AnimatedVisibility(
+                visible = shouldShowQuickFill,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text("💡 Hackathon / Audit Seed Accounts Quick-Fill", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            Triple("opacly.main.1@gmail.com", "Primary Admin", "ADMIN"),
-                            Triple("demo.admin@demo.io", "Demo Admin", "ADMIN"),
-                            Triple("customer@demo.io", "Demo Customer", "DRIVER"),
-                            Triple("vendor@demo.io", "Demo Vendor", "OWNER")
-                        ).forEach { (seedEmail, label, seedRole) ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.05f))
-                                    .clickable {
-                                        email = seedEmail
-                                        password = "••••••••"
-                                        isRegisterMode = false
-                                        Toast.makeText(context, "Filled: $seedEmail", Toast.LENGTH_SHORT).show()
+                Column {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, Color.Gray.copy(alpha = 0.2f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("💡 Hackathon / Audit Seed Accounts Quick-Fill", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    Triple("opacly.main.1@gmail.com", "Primary Admin", "ADMIN"),
+                                    Triple("demo.admin@demo.io", "Demo Admin", "ADMIN"),
+                                    Triple("customer@demo.io", "Demo Customer", "DRIVER"),
+                                    Triple("vendor@demo.io", "Demo Vendor", "OWNER")
+                                ).forEach { (seedEmail, label, seedRole) ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color.White.copy(alpha = 0.05f))
+                                            .clickable {
+                                                email = seedEmail
+                                                password = "••••••••"
+                                                isRegisterMode = false
+                                                Toast.makeText(context, "Filled: $seedEmail", Toast.LENGTH_SHORT).show()
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            Text(seedEmail, color = Color.LightGray, fontSize = 9.sp)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (seedRole == "ADMIN") Color.Red.copy(alpha = 0.15f) else OpaclySecondary.copy(alpha = 0.15f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(seedRole, color = if (seedRole == "ADMIN") Color.Red else OpaclyAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                        }
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                    Text(seedEmail, color = Color.LightGray, fontSize = 9.sp)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (seedRole == "ADMIN") Color.Red.copy(alpha = 0.15f) else OpaclySecondary.copy(alpha = 0.15f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(seedRole, color = if (seedRole == "ADMIN") Color.Red else OpaclyAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
 
             // LinkedIn Badge / Link
             Card(

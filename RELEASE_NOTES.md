@@ -1,3 +1,40 @@
+# OPACLY Release Notes - Version 1.5.2
+
+This deployment patch update (Version 1.5.2) resolves a critical block in our GitHub Actions build workflow. We have corrected the YAML structure and triggers to ensure reliable, continuous packaging and deployment.
+
+---
+
+## 🛠️ What's New in 1.5.2
+
+### ⚙️ CI/CD Workflow Syntax Fix
+* **Corrected YAML Tree Structure**: Fixed severe indentation and structural nesting errors that broke pipeline parsing.
+* **Streamlined Triggers**: Cleanly separated standard git push version triggers (`v*`) and manual workflow dispatch configurations at the top level.
+* **Resilient APK Packaging**: Ensured automated release artifact compilation remains robust and executes with zero workflow schema exceptions.
+
+---
+
+# OPACLY Release Notes - Version 1.5.1
+
+This patch update (Version 1.5.1) focuses on enhancing **public client security boundaries** on our authentication screens. We have isolated developer tools, restricted seed credential visibility, and added recovery utilities to secure the smart parking platform.
+
+---
+
+## 🔐 What's New in 1.5.1
+
+### 🛡️ Isolated Developer Quick-Fill Tool
+We have removed the visible Hackathon / Seed Accounts panel from public authentication screens to keep client credentials private:
+* **Production Protection**: The quick-fill panel is completely hidden in production/release builds by default.
+* **Feature Flag Control**: Remotely enable or disable the quick-fill panel using the `seed_accounts_quickfill_enabled` feature flag.
+* **Secret Logo Gesture**: Developers and QA auditors can instantly reveal the hidden panel by **tapping the OPACLY branding logo seven times** on the Sign In view.
+
+### 📧 Form Prefill Protection
+Selecting a development account in the developer/audit panel strictly populates the Email and Password fields. It **never** bypasses authentication or automatically submits the form, requiring the auditor or developer to manually click the **Secure Login** button to authenticate normally.
+
+### 🔑 Simulated "Forgot Password" Recovery
+Public users can now request credentials recovery. Added a simulated "Forgot Password?" recovery utility that checks the input email and triggers mock dispatch alerts.
+
+---
+
 # OPACLY Release Notes - Version 1.5.0
 
 We are thrilled to announce the official release of **OPACLY Version 1.5.0**, a major update to our AI-Powered Smart Parking Ecosystem! This version addresses critical technical debt, resolves compilation issues, establishes our official brand identity design system, and brings interactive operator tools to the platform.
