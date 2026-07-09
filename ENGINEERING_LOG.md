@@ -4,6 +4,30 @@ This log is the official engineering record for the **OPACLY** Android applicati
 
 ---
 
+## [1.6.1] - 2026-07-04
+* **Author:** Principal Software Architect
+* **Summary:** Completed a comprehensive codebase-wide verification audit of the REST API, local database persistence layer, and authentication mechanisms to confirm seamless end-to-end integration and security.
+
+### Files Modified
+* `/CHANGELOG.md` (Modified)
+* `/ENGINEERING_LOG.md` (Modified)
+* `/RELEASE_NOTES.md` (Modified)
+
+### Major Verification & Security Milestones
+1. **API Endpoints Alignment Audit**:
+   - Confirmed the `OpaclyApi` declaration fully maps login, registration, feature-flag querying, and administrative operations.
+   - Audited the `RetrofitClient` interceptor mechanics, ensuring token authentication is seamlessly injected via `SecureStorage`.
+2. **Local Schema Caching Verification**:
+   - Audited the SQLite / Room database configurations, ensuring stable caching schemas are in place for user profiles, list records, wallet ledger logs, and bookings.
+3. **Pre-Seeded Security Validation**:
+   - Assured alignment of system credentials against the `seed_accounts.py` mapping schema.
+   - Confirmed that administrative safety shields (`is_protected = true`) are strictly applied, rejecting deletions or alterations to critical global supervisor accounts.
+
+### Validation
+- Compiled successfully with `compile_applet`. Zero build warnings or errors observed.
+
+---
+
 ## [1.6.0] - 2026-07-04
 * **Author:** Release Manager & Engineering Documentation Owner
 
