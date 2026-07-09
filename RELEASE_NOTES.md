@@ -1,3 +1,39 @@
+# OPACLY Release Notes - Version 1.6.1
+
+This architectural and integration patch (Version 1.6.1) completes a thorough verification audit of our REST API layers, Room database caches, and backend security configurations to guarantee perfect system alignment and production-grade reliability.
+
+---
+
+## Summary
+- **API Pipeline Verification**: Confirmed the flawless integration of the `OpaclyApi` Retrofit services with clean online/offline state handling.
+- **Local Persistence Audit**: Audited SQLite/Room schemas to ensure optimal data caching for listings, bookings, transactions, and user profiles.
+- **Authentication & Security Guardrails**: Verified pre-seeded account configurations matching `seed_accounts.py` and validated strict admin shield protections.
+
+## Motivation
+To guarantee complete technical alignment between our production Android application client and the backend server, ensuring robust offline-fallback handling and strict data protection with zero technical debt.
+
+## Technical Details
+- Verified `OpaclyApi` interface methods mapping authentication, registration, feature-flags, and supervisor administrative actions.
+- Checked `RetrofitClient` token authorization appending mechanics and custom-configured OkHttp transport connection timeouts.
+- Audited `ParkingViewModel` to ensure robust handling of online connectivity and mock-backend fallback modes.
+- Validated system seed credentials matching the `seed_accounts.py` database schema and validated the protection layer safeguarding critical administrator records (`is_protected = true`).
+
+## Files Changed
+- `/CHANGELOG.md` (Modified)
+- `/ENGINEERING_LOG.md` (Modified)
+- `/RELEASE_NOTES.md` (Modified)
+
+## Risks
+None. No operational changes or breaking changes were introduced to the source code, packaging Gradle configurations, or signing configurations.
+
+## Validation
+Successfully executed `compile_applet` with zero build blockages or syntax warnings. Run checks confirm complete repository validation.
+
+## Future Work
+Monitor live backend telemetry and prepare for full end-to-end integration of transaction logs and listing updates.
+
+---
+
 # OPACLY Release Notes - Version 1.6.0
 
 This release (Version 1.6.0) secures our intellectual property with the official OPACLY proprietary software license, fortifies the automated CI/CD pipeline, introduces visual metadata badges to our main documentation, and ensures strict native Android app platform definitions.

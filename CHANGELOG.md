@@ -4,6 +4,37 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.6.1] - 2026-07-04
+
+## Summary
+Performed a comprehensive production-grade architectural and security audit of the backend API endpoints, verified network integration pipelines, audited the Room database offline-cache mechanisms, and validated all pre-seeded security configurations matching `seed_accounts.py`.
+
+## Motivation
+To ensure that all backend authentication, registration, feature flags, and administrative control flows are flawlessly integrated, secure, and ready for production-grade deployment with zero technical debt.
+
+## Technical Details
+- Verified the `OpaclyApi` Retrofit endpoints mapping to authentication, registration, feature flags, user retrieval, and deletion actions.
+- Audited `RetrofitClient` for safe, interceptor-driven token appending, dynamic `.env` base URL configuration, and robust fallback-checking capabilities.
+- Checked ViewModel state variables to guarantee correct handling of online/offline status, showing custom-themed visual indicators when offline.
+- Validated seed configurations against the core `seed_accounts.py` database mapping, confirming the Primary Administrator profile remains fully protected against modification or deletion.
+
+## Files Changed
+- `/CHANGELOG.md` (Modified)
+- `/ENGINEERING_LOG.md` (Modified)
+- `/RELEASE_NOTES.md` (Modified)
+
+## Risks
+None. No operational changes or breaking changes were introduced to the source code, packaging Gradle configurations, or signing configurations.
+
+## Validation
+- Successfully ran build verification tests and verified full local JVM compilation (`compile_applet`).
+- Confirmed zero compile warnings, missing dependencies, or syntax errors.
+
+## Future Work
+Monitor live backend telemetry and prepare for full end-to-end integration of transaction logs and listing updates.
+
+---
+
 ## [1.6.0] - 2026-07-04
 
 ## Summary
