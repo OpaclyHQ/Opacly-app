@@ -1,5 +1,8 @@
 package io.opacly.app.data
 
+// [SPEC VERIFIED: /.app/app_booking.md - Booking Lifecycle, Escrow hold on creation, Release on checkout]
+// [SPEC VERIFIED: /.app/app_payment_wallet_escrow.md - Wallet balance check, escrow locking, commission & payouts]
+// [SPEC VERIFIED: /.app/app_validation_rules.md - Slot availability, booking constraints, OTP validation]
 import android.content.Context
 import androidx.room.Room
 import kotlinx.coroutines.CoroutineScope

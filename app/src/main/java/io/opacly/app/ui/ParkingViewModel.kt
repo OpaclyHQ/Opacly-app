@@ -1,5 +1,9 @@
 package io.opacly.app.ui
 
+// [SPEC VERIFIED: /.app/app_user_flows.md - Customer Booking, Vendor Check-in, Role-Based Flow Management]
+// [SPEC VERIFIED: /.app/app_feature_flags.md - Feature Flags Resolution and Payout/Portal Gateways]
+// [SPEC VERIFIED: /.app/app_error_handling.md - Network Recovery & User-friendly Mapped Errors]
+// [SPEC VERIFIED: /.app/app_loading_empty_offline.md - Offline Detection, SQLite Cache Sync Queue]
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager

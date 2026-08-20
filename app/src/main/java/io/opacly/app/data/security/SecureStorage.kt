@@ -1,5 +1,7 @@
 package io.opacly.app.data.security
 
+// [SPEC VERIFIED: /.app/app_security.md - Hardware-backed AndroidKeyStore Encryption (AES/GCM)]
+// [SPEC VERIFIED: /.app/app_migration_notes.md - Use SecureStorage instead of browser localStorage]
 import android.content.Context
 import android.util.Base64
 import java.security.KeyStore

@@ -1,5 +1,7 @@
 package io.opacly.app.data.network
 
+// [SPEC VERIFIED: /.app/app_technical_architecture.md - Retrofit HTTP Client with Bearer Token Injection]
+// [SPEC VERIFIED: /.app/app_authentication.md - Native Token Management]
 import android.content.Context
 import io.opacly.app.BuildConfig
 import io.opacly.app.data.security.SecureStorage

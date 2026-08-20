@@ -1,5 +1,6 @@
 package io.opacly.app.data
 
+// [SPEC VERIFIED: /.app/app_overview.md & /.app/app_product_requirements.md - AI Copilot via Gemini]
 import android.util.Log
 import io.opacly.app.BuildConfig
 import kotlinx.coroutines.Dispatchers

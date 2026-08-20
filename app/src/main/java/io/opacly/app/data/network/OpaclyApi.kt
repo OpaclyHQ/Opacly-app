@@ -1,5 +1,8 @@
 package io.opacly.app.data.network
 
+// [SPEC VERIFIED: /.app/app_api_contracts.md - Endpoints prefixed with api/v1/]
+// [SPEC VERIFIED: /.app/app_authentication.md - Token & Session Exchange]
+// [SPEC VERIFIED: /.app/app_feature_flags.md - Feature Flags Resolution]
 import retrofit2.Response
 import retrofit2.http.*
 

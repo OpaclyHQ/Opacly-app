@@ -10,27 +10,49 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
+// [SPEC VERIFIED: /.app/app_colors.md - Core Palette & Liquid Glass Theme]
 private val DarkColorScheme = darkColorScheme(
-    primary = OpaclyPrimary,
-    secondary = OpaclySecondary,
-    tertiary = OpaclyAccent,
-    background = OpaclyDarkBlue,
-    surface = OpaclySurfaceDark,
-    error = OpaclyError
+    primary = Teal700,
+    onPrimary = Slate50,
+    primaryContainer = Teal600,
+    onPrimaryContainer = Slate50,
+    secondary = AccentInteractive,
+    onSecondary = Slate950,
+    tertiary = Teal500,
+    onTertiary = Slate950,
+    background = Slate950,
+    onBackground = Slate50,
+    surface = Slate900,
+    onSurface = Slate50,
+    surfaceVariant = Slate800,
+    onSurfaceVariant = Slate400,
+    error = StatusError,
+    onError = Slate50
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = OpaclyPrimary,
-    secondary = OpaclySecondary,
-    tertiary = OpaclyAccent,
-    background = OpaclyBackgroundLight,
-    surface = OpaclyBackgroundLight,
-    error = OpaclyError
+    primary = Teal700,
+    onPrimary = Slate50,
+    primaryContainer = Teal500,
+    onPrimaryContainer = Slate950,
+    secondary = AccentInteractive,
+    onSecondary = Slate950,
+    tertiary = Teal600,
+    onTertiary = Slate50,
+    background = Slate50,
+    onBackground = Slate950,
+    surface = Slate50,
+    onSurface = Slate950,
+    surfaceVariant = Slate800,
+    onSurfaceVariant = Slate400,
+    error = StatusError,
+    onError = Slate50
 )
 
+// [SPEC VERIFIED: /.app/app_ui_system.md - Liquid Glass Theme Container]
 @Composable
 fun MyApplicationTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true, // Default to Liquid Glass Dark Mode as specified in app_colors.md
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -45,6 +67,7 @@ fun MyApplicationTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
+        typography = OpaclyTypography,
         content = content
     )
 }

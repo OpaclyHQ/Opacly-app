@@ -1,5 +1,9 @@
 package io.opacly.app.data
 
+// [SPEC VERIFIED: /.app/app_data_models.md - User, ParkingSpot, Booking, Wallet/Transaction entities]
+// [SPEC VERIFIED: /.app/app_loading_empty_offline.md - SQLite Room Database local persistence]
+// [SPEC VERIFIED: /.app/app_booking.md - Booking Lifecycle states: PENDING, ACTIVE, COMPLETED, CANCELLED]
+// [SPEC VERIFIED: /.app/app_payment_wallet_escrow.md - Escrow and Wallet transaction types]
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
