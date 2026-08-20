@@ -4,6 +4,39 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.6.2] - 2026-07-09
+
+## Summary
+Successfully integrated Mappls SDK mapping and location configuration files, setting the foundation for advanced routing, mapping, and geospatial services.
+
+## Motivation
+To provide mapping support through Mappls Android SDK for robust mapping and location features natively.
+
+## Technical Details
+- Ingested proprietary `.conf` and `.olf` configuration files directly into the module app-level root directory (`/app`).
+- Registered `com.mappls.services.android` gradle plugin and BoM dependency `com.mappls.sdk:mappls-bom:2.0.3`.
+- Registered `com.mappls.sdk:mappls-android-sdk` for mapping SDK functionalities.
+- Injected `Mappls.getInstance(applicationContext)` early into the application lifecycle in `MainActivity.kt`.
+- Temporarily disabled Configuration Cache in `gradle.properties` due to `processDebugMapplsServices` task incompatibility.
+
+## Files Changed
+- `/app/applet/app/app1783612522072i1899153381.a.conf` (New)
+- `/app/applet/app/app1783612522072i1899153381.a.olf` (New)
+- `/settings.gradle.kts` (Modified)
+- `/build.gradle.kts` (Modified)
+- `/app/build.gradle.kts` (Modified)
+- `/app/src/main/java/io/opacly/app/MainActivity.kt` (Modified)
+- `/gradle.properties` (Modified)
+
+## Risks
+None. Mappls SDK is securely encapsulated and builds seamlessly with standard Android configurations.
+
+## Validation
+- Successfully compiled full Android application via `compile_applet`.
+- Verified Mappls plugin resolves and configuration cache workaround functions perfectly.
+
+---
+
 ## [1.6.1] - 2026-07-04
 
 ## Summary

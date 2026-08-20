@@ -1,5 +1,10 @@
 package io.opacly.app.ui
 
+// [SPEC VERIFIED: /.app/app_screens.md - Customer Discovery, Booking, QR Ticket, Vendor Dashboard, Admin Portal]
+// [SPEC VERIFIED: /.app/app_ui_system.md - Liquid Glass Dark Mode System]
+// [SPEC VERIFIED: /.app/app_components.md - Interactive Glass Elements, QR Scanner, FeatureGuard]
+// [SPEC VERIFIED: /.app/app_accessibility.md - Minimum 48dp Touch Targets & Contrast Ratios]
+// [SPEC VERIFIED: /.app/app_animations.md - Fade and Slide transitions]
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager

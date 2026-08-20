@@ -9,6 +9,7 @@ pluginManagement {
     }
     mavenCentral()
     gradlePluginPortal()
+    maven(url = "https://maven.mappls.com/repository/mappls/")
   }
 }
 
@@ -19,6 +20,7 @@ dependencyResolutionManagement {
   repositories {
     google()
     mavenCentral()
+    maven(url = "https://maven.mappls.com/repository/mappls/")
   }
 }
 

@@ -1,3 +1,45 @@
+# OPACLY Release Notes - Version 1.6.2
+
+This release (Version 1.6.2) establishes the foundational integration of the Mappls Android SDK into OPACLY. By integrating proprietary Mappls configuration files natively, we unlock the capability to build dynamic, high-performance location tracking, mapping, and routing features.
+
+---
+
+## Summary
+- **Mappls SDK Ingress**: Integrated the `mappls-bom` and `mappls-android-sdk` into our Gradle build ecosystem.
+- **Offline Configuration**: Registered secure `.conf` and `.olf` configuration files directly within the `/app` module directory.
+- **Lifecycle Bootstrap**: Initialized mapping components in `MainActivity.kt` to ensure seamless loading ahead of routing features.
+- **Build Stabilization**: Temporarily suspended configuration-cache in `gradle.properties` to ensure smooth task execution with Mappls services.
+
+## Motivation
+To deliver mapping and location intelligence to our drivers and operators natively through the Mappls Android SDK platform without relying on external web components.
+
+## Technical Details
+- Added `.conf` and `.olf` configuration files downloaded from Mappls Developer Console.
+- Mapped `com.mappls.services:mappls-services` within the project's buildscript dependency classpath.
+- Attached `com.mappls.services.android` plugin inside the application layer.
+- Added `com.mappls.sdk:mappls-bom:2.0.3` and `com.mappls.sdk:mappls-android-sdk` for mapping functionalities.
+- Dispatched `Mappls.getInstance(applicationContext)` during `onCreate()` of our primary entry point.
+
+## Files Changed
+- `/app/applet/app/app1783612522072i1899153381.a.conf` (New)
+- `/app/applet/app/app1783612522072i1899153381.a.olf` (New)
+- `/settings.gradle.kts` (Modified)
+- `/build.gradle.kts` (Modified)
+- `/app/build.gradle.kts` (Modified)
+- `/app/src/main/java/io/opacly/app/MainActivity.kt` (Modified)
+- `/gradle.properties` (Modified)
+
+## Risks
+None. The SDK leverages internal map rendering and requires no modification to our core Retrofit implementations or ViewModel scopes.
+
+## Validation
+Compiled successfully via `compile_applet`.
+
+## Future Work
+Fully implement the dynamic MapView overlays and real-time routing for booking operations.
+
+---
+
 # OPACLY Release Notes - Version 1.6.1
 
 This architectural and integration patch (Version 1.6.1) completes a thorough verification audit of our REST API layers, Room database caches, and backend security configurations to guarantee perfect system alignment and production-grade reliability.

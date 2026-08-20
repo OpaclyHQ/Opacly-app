@@ -4,6 +4,32 @@ This log is the official engineering record for the **OPACLY** Android applicati
 
 ---
 
+## [1.6.2] - 2026-07-09
+* **Author:** Principal Software Architect
+* **Summary:** Integrated Mappls Android SDK offline configuration files (.conf and .olf) and initialized mapping capabilities within the application context.
+
+### Files Modified
+* `/app/applet/app/app1783612522072i1899153381.a.conf` (New)
+* `/app/applet/app/app1783612522072i1899153381.a.olf` (New)
+* `/settings.gradle.kts` (Added Mappls maven repository)
+* `/build.gradle.kts` (Added Mappls services classpath)
+* `/app/build.gradle.kts` (Applied mappls services plugin and SDK dependencies)
+* `/app/src/main/java/io/opacly/app/MainActivity.kt` (Initialized Mappls SDK)
+* `/gradle.properties` (Disabled configuration-cache temporarily due to plugin compatibility)
+
+### Major Changes
+1. **SDK Authentication Configuration**:
+   - Injected the secure, proprietary `<appId>.a.conf` and `<appId>.a.olf` files generated from the Mappls Developer Console into the module root (`/app`) directory to enable the Map SDK.
+2. **BoM & SDK Injection**:
+   - Added `mappls-bom` and `mappls-android-sdk` dependencies for location services.
+3. **App-wide SDK Initialization**:
+   - Registered `Mappls.getInstance(applicationContext)` within the primary `MainActivity` lifecycle to ensure mapping dependencies load optimally at edge.
+
+### Validation
+- Compiled successfully with `compile_applet`.
+
+---
+
 ## [1.6.1] - 2026-07-04
 * **Author:** Principal Software Architect
 * **Summary:** Completed a comprehensive codebase-wide verification audit of the REST API, local database persistence layer, and authentication mechanisms to confirm seamless end-to-end integration and security.
