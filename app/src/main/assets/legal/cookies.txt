@@ -1,0 +1,15 @@
+OPACLY LOCAL STORAGE & COOKIE POLICY
+Effective Date: July 2026 | Jurisdiction: Republic of India
+
+1. What We Store Locally
+On the OPACLY Android app, essential session and preference data is stored locally on your device instead of browser cookies:
+- Encrypted session tokens (JWT) and role claims in SecureStorage (EncryptedSharedPreferences).
+- Offline parking listings, bookings, and wallet ledger cache in local SQLite (Room).
+- Display theme preference (Light Editorial or Dark Graphite).
+
+2. Why We Store It
+- Keep you signed in securely across app launches.
+- Allow you to view active bookings and entry/exit OTPs even when mobile network connectivity is unavailable.
+
+3. Managing Local Data
+Signing out clears your active session tokens. You can clear cached app data at any time in Android Settings or request full account erasure under DPDP Section 12.

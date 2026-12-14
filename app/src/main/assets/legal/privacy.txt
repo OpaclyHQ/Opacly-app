@@ -1,0 +1,32 @@
+OPACLY PRIVACY POLICY
+Effective Date: July 2026 | Jurisdiction: Republic of India
+
+OPACLY is committed to protecting the privacy and security of drivers, operators, and partners.
+
+1. Information We Collect
+- Account & Identity: Full name, email address, phone number, vehicle license plates, and operator business details.
+- Wallet & Escrow Data: Wallet balances, top-up history, and escrow records. Card and UPI details are processed by PCI-DSS compliant payment partners; OPACLY does not store raw card numbers.
+- Location & Telemetry: GPS coordinates used specifically for nearby parking discovery and QR gate verification.
+- Copilot Usage: Queries sent to OPACLY Copilot are sanitized where possible.
+
+2. How We Use Information
+- Deliver parking discovery, reservations, and gate entry/exit validation.
+- Manage escrow holds and operator settlements.
+- Prevent fraud, GPS spoofing, and unauthorized access.
+
+3. Third-Party Services
+OPACLY does not sell personal data. Necessary data is shared only with:
+- Payment gateways (Razorpay) for wallet top-ups.
+- Mapping services (Mappls / OpenStreetMap) for discovery and routing.
+- Google Gemini API for OPACLY Copilot assistance.
+
+4. Data Security
+- Passwords are hashed using memory-hard scrypt with random salts.
+- Sensitive tokens on Android are stored in EncryptedSharedPreferences.
+- Strict Role-Based Access Control (RBAC) separates Driver, Operator, and Admin data.
+
+5. DPDP Act 2023 Rights
+You can review consents, request a machine-readable export, correct inaccuracies, or request permanent account deletion via Profile or by contacting our Data Protection Officer.
+
+DPO & Grievance Contact: opacly.main.1@gmail.com
+(Formal resolution within 30 days per DPDP Section 13)

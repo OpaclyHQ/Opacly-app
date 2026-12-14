@@ -42,66 +42,11 @@ import io.opacly.app.BuildConfig
 import io.opacly.app.R
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassCard
+import io.opacly.app.ui.components.LegalDocumentDialog
 import io.opacly.app.ui.components.OpaclyLogo
 import io.opacly.app.ui.components.OpaclyLogoSize
 import io.opacly.app.ui.components.ThemeToggle
 import io.opacly.app.ui.theme.*
-
-@Composable
-fun LegalDialog(docType: String, onDismiss: () -> Unit) {
-    val colors = OpaclyTheme.colors
-    val title = when (docType) {
-        "terms" -> "Terms of Service"
-        "privacy" -> "Privacy Policy"
-        "cookies" -> "Cookie Policy"
-        "security" -> "Security Policy"
-        "deletion" -> "Account Deletion"
-        else -> "Legal Notice"
-    }
-
-    val content = when (docType) {
-        "terms" -> "OPACLY connects drivers with verified parking operators in India. By using the platform, you agree to comply with entry and exit OTP verification, parking duration terms, and automated escrow settlement rules."
-        "privacy" -> "We collect only the account, vehicle, and location data required to reserve parking spaces, verify entry/exit, and process wallet transactions. Data is stored securely and never sold to third parties."
-        "cookies" -> "Essential session tokens and theme preferences are stored locally on your device to keep you signed in and preserve your display settings."
-        "security" -> "All API traffic uses TLS encryption, sensitive tokens are stored in encrypted device storage, and payments are protected by escrow verification."
-        "deletion" -> "You can request permanent deletion of your OPACLY account and transaction history at any time from your Profile or Security settings."
-        else -> ""
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colors.surfaceDefault,
-        titleContentColor = colors.textPrimary,
-        textContentColor = colors.textSecondary,
-        shape = OpaclyShapes.CardShapeLarge,
-        title = {
-            Text(
-                text = title,
-                fontFamily = GeistFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
-            )
-        },
-        text = {
-            Text(
-                text = content,
-                fontFamily = InterFontFamily,
-                fontSize = 14.sp,
-                lineHeight = 20.sp
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(
-                    text = "Close",
-                    fontFamily = InterFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.interactiveDefault
-                )
-            }
-        }
-    )
-}
 
 @Composable
 fun WelcomeScreen(
@@ -134,7 +79,7 @@ fun WelcomeScreen(
     var isAuthenticating by remember { mutableStateOf(false) }
 
     if (showLegalDialog != null) {
-        LegalDialog(docType = showLegalDialog!!, onDismiss = { showLegalDialog = null })
+        LegalDocumentDialog(docType = showLegalDialog!!, onDismiss = { showLegalDialog = null })
     }
 
     Column(
@@ -567,7 +512,7 @@ fun WelcomeScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("terms" to "Terms", "privacy" to "Privacy", "cookies" to "Cookies", "security" to "Security").forEach { (key, label) ->
+                            listOf("terms" to "Terms", "privacy" to "Privacy", "refund" to "Refunds", "cookies" to "Cookies", "security" to "Security").forEach { (key, label) ->
                                 Text(
                                     text = label,
                                     fontFamily = InterFontFamily,

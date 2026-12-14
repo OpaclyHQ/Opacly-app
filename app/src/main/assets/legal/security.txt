@@ -1,0 +1,17 @@
+OPACLY SECURITY POLICY
+Effective Date: July 2026 | Jurisdiction: Republic of India
+
+1. Device & Storage Security
+- Authentication tokens and sensitive preferences are encrypted on-device using Android EncryptedSharedPreferences (AES-256).
+- Optional biometric lock protects sensitive account and wallet actions.
+
+2. Transport & API Security
+- All communication with OPACLY APIs and AI Copilot uses HTTPS/TLS encryption.
+- Authorization is enforced server-side via verified Role-Based Access Control (DRIVER, OWNER, ADMIN).
+
+3. Credential & Ledger Protection
+- Backend passwords use memory-hard scrypt hashing with 16-byte random salts and constant-time verification.
+- Sensitive fields (OTPs, tokens, API keys) are redacted from logs.
+
+4. Responsible Disclosure
+Report security vulnerabilities to opacly.main.1@gmail.com.
