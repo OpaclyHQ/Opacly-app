@@ -50,8 +50,76 @@ class ParkingRepository private constructor(context: Context) {
     }
 
     private suspend fun seedDatabase() {
-        // App launches fully clean without default placeholder listings or user records.
-        // Operating as a production-grade container interfacing with external APIs.
+        // App launches clean; demo prototype data is seeded on offline/demo sign-in.
+    }
+
+    suspend fun seedDemoPrototypeIfEmpty() = withContext(Dispatchers.IO) {
+        val existingListings = database.parkingDao().getAll().firstOrNull() ?: emptyList()
+        if (existingListings.isEmpty()) {
+            database.parkingDao().insertAll(
+                listOf(
+                    ParkingListing(
+                        id = "cp_delhi",
+                        name = "Connaught Place Block B",
+                        address = "Inner Circle, Connaught Place, New Delhi",
+                        latitude = 28.6315,
+                        longitude = 77.2167,
+                        ratePerHour = 60.0,
+                        totalSlots = 40,
+                        availableSlots = 14,
+                        isAiPricingEnabled = true
+                    ),
+                    ParkingListing(
+                        id = "ind_blr",
+                        name = "Indiranagar 100ft Hub",
+                        address = "100 Feet Road, Indiranagar, Bengaluru",
+                        latitude = 12.9784,
+                        longitude = 77.6408,
+                        ratePerHour = 50.0,
+                        totalSlots = 30,
+                        availableSlots = 9,
+                        isAiPricingEnabled = false
+                    ),
+                    ParkingListing(
+                        id = "phoenix_mum",
+                        name = "Phoenix Palladium Deck",
+                        address = "Lower Parel, Mumbai",
+                        latitude = 18.9949,
+                        longitude = 72.8245,
+                        ratePerHour = 90.0,
+                        totalSlots = 60,
+                        availableSlots = 22,
+                        isAiPricingEnabled = true
+                    ),
+                    ParkingListing(
+                        id = "hitech_hyd",
+                        name = "Cyber Towers Smart Lot",
+                        address = "HITEC City, Hyderabad",
+                        latitude = 17.4504,
+                        longitude = 78.3812,
+                        ratePerHour = 40.0,
+                        totalSlots = 50,
+                        availableSlots = 18,
+                        isAiPricingEnabled = false
+                    ),
+                    ParkingListing(
+                        id = "apollo_chn",
+                        name = "Greams Road Plaza",
+                        address = "Thousand Lights, Chennai",
+                        latitude = 13.0630,
+                        longitude = 80.2525,
+                        ratePerHour = 45.0,
+                        totalSlots = 25,
+                        availableSlots = 7,
+                        isAiPricingEnabled = false
+                    )
+                )
+            )
+        }
+        val existingVehicles = database.vehicleDao().getAll().firstOrNull() ?: emptyList()
+        if (existingVehicles.isEmpty()) {
+            database.vehicleDao().insert(Vehicle(licensePlate = "DL01AB1234", type = "Car"))
+        }
     }
 
     // --- User Profile Functions ---
