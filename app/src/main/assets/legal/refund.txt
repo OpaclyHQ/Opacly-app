@@ -1,0 +1,22 @@
+OPACLY CANCELLATION & REFUND POLICY
+Effective Date: July 2026 | Jurisdiction: Republic of India
+
+1. Booking Cancellations
+- Free Cancellation: Cancellations made at least 1 hour before scheduled arrival qualify for a 100% refund to your OPACLY wallet.
+- Late Cancellations: Cancellations within 1 hour of arrival may incur up to a 10% processing fee to compensate the operator for held inventory.
+- No-Show: Failing to arrive within 30 minutes of scheduled arrival marks the booking as No-Show. A 1-hour parking charge is settled to the operator and the remainder is returned to your wallet.
+
+2. Escrow Release & Settlement
+- Upon confirmation, the estimated fee is held in a locked ESCROWED state.
+- Funds are released to the operator only upon verified exit scan.
+- Valid cancellations immediately release the escrow lock back to your wallet.
+
+3. Digital Wallet Top-ups
+- Wallet top-ups are generally non-refundable to bank accounts and remain available for future bookings.
+- Double-billing or gateway failures (debited from bank but not credited to wallet) are refunded to the source account within 5 to 7 working days.
+
+4. Operator-Initiated Cancellations
+If an operator cannot honor a confirmed booking, you receive an immediate 100% refund to your wallet.
+
+5. Disputes
+Raise billing or gate-entry disputes within 24 hours of scheduled exit via opacly.main.1@gmail.com.

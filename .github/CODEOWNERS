@@ -1,0 +1,15 @@
+# .github/CODEOWNERS
+# Master Codeowners file for OPACLY Android App
+
+# Global owners
+*                       @subrat-malik @divyanshu-tiwari @aditya-kumar-mishra
+
+# Android App Source & UI
+/app/                   @divyanshu-tiwari @subrat-malik
+/app/src/main/java/io/opacly/app/data/  @aditya-kumar-mishra @subrat-malik
+
+# Specs, Governance, Legal & Documentation
+/.app/                  @subrat-malik @divyanshu-tiwari @aditya-kumar-mishra
+/docs/                  @subrat-malik @divyanshu-tiwari @aditya-kumar-mishra
+/LICENSE.md             @subrat-malik
+/SECURITY.md            @subrat-malik @aditya-kumar-mishra

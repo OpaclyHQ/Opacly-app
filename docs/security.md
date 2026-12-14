@@ -1,0 +1,51 @@
+# OPACLY Security Documentation
+
+## Authentication & Authorization
+- **Authentication:** End-users (Customers, Vendors) authenticate via Firebase on the client. Admin users authenticate natively using a `scrypt` hashed password stored in the `admin_auth` table.
+- **Sessions:** The backend verifies Firebase tokens or native credentials and issues an `HttpOnly` opaque session cookie (`opacly_session`), avoiding JWT exposure in local storage.
+- **CSRF Protection:** A custom double-submit cookie (`opacly_csrf_token`) is required for all state-mutating requests.
+- **Role-Based Access Control (RBAC):** Middleware on the server strictly validates roles (e.g., `requireRole(['ADMIN'])`) before granting access to sensitive routes.
+
+## Validation & Input Sanitization
+- All API routes use `zod` for strict schema-based input validation.
+- Inputs are validated for type, format, length, and semantic constraints (e.g., positive numeric values, valid UUIDs).
+
+## API & Infrastructure Protections
+- **Rate Limiting:** IP-based rate limiting via `express-rate-limit` is enforced on all critical endpoints (e.g., login, password resets, contact forms).
+- **Helmet & CSP:** `helmet` is configured to set security headers, including Content Security Policy (CSP), to prevent XSS and clickjacking.
+- **Secret Management:** Secrets are managed via secure environment variables. API keys are shielded from the frontend using the Backend-For-Frontend (BFF) proxy pattern.
+
+## Monitoring & Audit Logs
+- **Security Audit Logs:** Sensitive actions (e.g., logins, password resets, admin tweaks) are immutably logged into `security_audit_logs` and `admin_audit_logs`.
+- **System Incidents:** Health anomalies and critical errors are logged into `system_incidents` and `security_alerts`.
+- **Active Sessions Control:** Users and administrators can revoke active sessions remotely.
+
+## Deployment & Production
+- Production environments prioritize PostgreSQL.
+- Communications between Edge Gateways (Cloudflare) and Backend Services (Railway) must occur over HTTPS.
+
+## DPDP Act 2023 Compliance, Password Security & Account Lifecycle
+*(Appended in accordance with DPDP Act 2023 and NIST SP 800-63B Guidelines)*
+
+### Password Hashing & Key Derivation Architecture
+- **Cryptographic Algorithm:** Passwords across native and admin tiers are derived using `scrypt` (memory-hard, GPU/ASIC-resistant key derivation function). Client user credentials are managed via Google Cloud Identity Platform with scrypt/bcrypt hashing.
+- **Salt Generation:** 16 bytes of cryptographically secure pseudo-random entropy generated per password hash via `crypto.randomBytes(16)`.
+- **Timing-Safe Verification:** Password verification strictly utilizes `crypto.timingSafeEqual` across byte buffers, eliminating timing side-channel vulnerabilities.
+- **Zero Plaintext:** Plaintext passwords are never logged, stored in application state, or included in telemetry/traces.
+- **Complexity Standards:** Mandatory validation requires minimum 8 characters with at least one uppercase letter, one lowercase letter, one numeric digit, and one special symbol (`[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]`).
+
+### Self-Service Password Management
+- Authenticated endpoints `/api/v1/auth/admin/change-password` and `/api/v1/auth/user/change-password` validate complexity rules, verify current credentials, derive new scrypt hashes, update `password_last_changed` timestamps, and write immutable audit records to `security_audit_logs`.
+
+### Automated Cascading Account Erasure (DPDP Act Section 12)
+- **Endpoint:** `POST /api/v1/auth/user/delete-account` with explicit `confirm: true` check.
+- **Cascading Workflow:**
+  1. **Consent Revocation:** Updates all records in `dpdp_consent_logs` for user ID to `status = 'WITHDRAWN'` with `withdrawal_timestamp = Date.now()`.
+  2. **Audit Logging:** Immutably writes resolution to `dpdp_data_rights_requests` as `RESOLVED`.
+  3. **Session Invalidation:** Deletes all active user records from `active_sessions`.
+  4. **PII Purge:** Removes nomination records, waitlist submissions, and contact messages.
+  5. **Client Auth Purge:** Invokes Firebase Auth `deleteUser` to remove Identity Platform credentials.
+  6. **Vendor Delisting:** De-lists and deactivates published parking bays.
+  7. **Cookie & Session Termination:** Clears `opacly_session` and `csrf_token` cookies.
+  8. **Statutory Retention:** Financial ledger records remain sealed strictly under RBI regulations and Section 8(7) of the DPDP Act.
+

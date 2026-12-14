@@ -1,0 +1,34 @@
+OPACLY TERMS AND CONDITIONS
+Effective Date: July 2026 | Jurisdiction: Republic of India
+
+By accessing or using the OPACLY Smart Parking app, web portals, or APIs, you agree to these Terms and Conditions.
+
+1. Platform Overview
+OPACLY connects drivers seeking parking ("Customers") with property owners listing parking spaces ("Vendors"). OPACLY provides mapping, double-ledger escrow payments, and QR/OTP gate validation, and does not own or operate physical parking facilities.
+
+2. User Accounts & Security
+- Provide accurate, current information during registration.
+- Safeguard your credentials, OTPs, and session tokens.
+- Accounts are role-based (Driver, Operator, Admin). Role spoofing or bypassing rate limits results in immediate termination.
+
+3. Digital Wallet & Escrow Payments
+- Currency: All transactions are conducted in Indian Rupees (INR).
+- Wallet Top-ups: Funds added via integrated payment gateways remain available for parking reservations.
+- Escrow Mechanism: Upon booking, the estimated fee is locked in escrow and settled to the operator only upon verified exit scan or dispute resolution.
+
+4. QR Validation & Telemetry
+- Gate entry and exit use cryptographic QR codes and 4-digit OTPs.
+- GPS telemetry is verified against facility coordinates to prevent spoofing or replay attacks.
+
+5. Operator Obligations
+- Operators must provide accurate facility rates, clearances, and slot counts.
+- Operators must honor confirmed reservations.
+
+6. Limitation of Liability
+OPACLY is provided "AS IS". OPACLY is not liable for vehicle damage, theft, or personal injury occurring at a physical parking facility.
+
+7. DPDP Act 2023 Compliance
+- Users retain the right to manage consent, request data exports, correct inaccuracies, and trigger account deletion under Section 12 of the DPDP Act 2023.
+- Financial settlement records remain sealed for statutory RBI retention under Section 8(7).
+
+Contact: opacly.main.1@gmail.com

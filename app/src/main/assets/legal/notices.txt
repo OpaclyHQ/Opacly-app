@@ -1,0 +1,13 @@
+OPACLY THIRD-PARTY NOTICES
+Copyright (c) 2026 OPACLY. All Rights Reserved.
+
+The OPACLY Android application uses the following open-source and third-party components:
+- Jetpack Compose, AndroidX Core, Lifecycle, Navigation, Room, CameraX, DataStore (Apache License 2.0)
+- Kotlin Standard Library & Coroutines (Apache License 2.0)
+- Retrofit, OkHttp, Moshi (Apache License 2.0)
+- Coil Image Loading (Apache License 2.0)
+- Mappls (MapMyIndia) Android SDK (Commercial SDK License)
+- Geist Font & Inter Font (SIL Open Font License 1.1)
+- JetBrains Mono Font (SIL Open Font License 1.1)
+
+For full license texts, see LICENSE.md in the OPACLY repository.

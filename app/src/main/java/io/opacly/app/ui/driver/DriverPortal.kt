@@ -56,6 +56,8 @@ import io.opacly.app.data.ParkingListing
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.components.GlassButton
+import io.opacly.app.ui.components.LegalDocumentDialog
+import io.opacly.app.ui.components.OPACLY_LEGAL_DOCS
 import io.opacly.app.ui.components.OpaclyLogo
 import io.opacly.app.ui.components.OpaclyLogoSize
 import io.opacly.app.ui.components.ThemeToggle
@@ -1318,6 +1320,11 @@ fun DriverProfileScreen(
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     val vehicles by viewModel.vehicles.collectAsStateWithLifecycle()
     var vehicleInput by remember { mutableStateOf("") }
+    var activeLegalDoc by remember { mutableStateOf<String?>(null) }
+
+    if (activeLegalDoc != null) {
+        LegalDocumentDialog(docType = activeLegalDoc!!, onDismiss = { activeLegalDoc = null })
+    }
 
     Column(
         modifier = Modifier
@@ -1463,6 +1470,44 @@ fun DriverProfileScreen(
             isOutlined = true,
             modifier = Modifier.fillMaxWidth()
         )
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Legal & Compliance",
+                fontFamily = GeistFontFamily,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OPACLY_LEGAL_DOCS.forEachIndexed { index, doc ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { activeLegalDoc = doc.key }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = doc.title,
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary
+                    )
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "Open ${doc.title}",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (index < OPACLY_LEGAL_DOCS.lastIndex) {
+                    HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
+                }
+            }
+        }
 
         GlassButton(
             text = "Follow OPACLY on LinkedIn",

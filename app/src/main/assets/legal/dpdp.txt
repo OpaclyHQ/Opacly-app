@@ -1,0 +1,20 @@
+OPACLY DPDP ACT 2023 DATA RIGHTS
+Jurisdiction: Republic of India
+
+In compliance with the Digital Personal Data Protection Act, 2023:
+
+1. Notice & Purpose-Specific Consent (Sections 5 & 6)
+Personal data (name, email, vehicle plate, GPS proximity for QR entry) is collected only after explicit affirmative consent.
+
+2. Right to Access & Portability (Section 11)
+You may request a structured summary and export of your personal data held across OPACLY.
+
+3. Right to Correction & Erasure (Section 12)
+You may correct profile details or request permanent account erasure. Erasure revokes active sessions, deletes profile records, and unlists operator slots. Financial ledgers remain sealed for mandatory RBI tax retention under Section 8(7).
+
+4. Right to Nominate (Section 14)
+You may designate a legal representative to exercise data rights in the event of incapacity.
+
+5. Grievance Redressal (Section 13)
+Data Protection Officer: opacly.main.1@gmail.com
+Resolution timeline: Within 30 days of receipt.
