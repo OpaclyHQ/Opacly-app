@@ -46,7 +46,7 @@ fun OwnerPortal(
     var newListingRate by remember { mutableStateOf("50") }
     var newListingSlots by remember { mutableStateOf("20") }
 
-    val totalRevenue = bookings.filter { it.status == "COMPLETED" || it.status == "ACTIVE" }.sumOf { it.totalAmount }
+    val totalRevenue = bookings.filter { it.status == "COMPLETED" || it.status == "ACTIVE" }.sumOf { it.amount }
     val activeCount = bookings.count { it.status == "ACTIVE" || it.status == "PENDING" }
 
     Scaffold(

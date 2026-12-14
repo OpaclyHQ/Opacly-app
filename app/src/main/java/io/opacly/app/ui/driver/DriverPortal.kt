@@ -859,7 +859,7 @@ fun BookingCard(
                     color = colors.textPrimary
                 )
                 Text(
-                    text = "${booking.vehicleNumber} • ${booking.fromTime} to ${booking.toTime}",
+                    text = "${booking.vehicleNo} • ${booking.fromTime} to ${booking.toTime}",
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
                     color = colors.textSecondary,
@@ -891,13 +891,13 @@ fun BookingCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "₹${booking.totalAmount.toInt()}",
+                text = "₹${booking.amount.toInt()}",
                 fontFamily = GeistFontFamily,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = colors.textPrimary
             )
-            if (booking.isEscrowLocked) {
+            if (booking.isEscrow) {
                 Surface(
                     shape = OpaclyShapes.BadgeShape,
                     color = colors.interactiveDefault.copy(alpha = 0.1f)
