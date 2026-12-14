@@ -26,7 +26,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        Mappls.getInstance(applicationContext)
+        try {
+            Mappls.getInstance(applicationContext)
+        } catch (_: Throwable) {
+            // Safe fallback when Mappls release config (.a.olf) is not bundled
+        }
 
         val intentUri = intent?.data
         var initialEmail: String? = null

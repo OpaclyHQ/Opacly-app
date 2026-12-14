@@ -110,29 +110,31 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun monitorNetwork() {
-        val connectivityManager = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        
-        // Initial check
-        val activeNetwork = connectivityManager.activeNetwork
-        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
-        _isOnline.value = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        try {
+            val connectivityManager = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
-        // Callback for updates
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-        
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                _isOnline.value = true
-            }
+            val activeNetwork = connectivityManager.activeNetwork
+            val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
+            _isOnline.value = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
 
-            override fun onLost(network: Network) {
-                _isOnline.value = false
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    _isOnline.value = true
+                }
+
+                override fun onLost(network: Network) {
+                    _isOnline.value = false
+                }
             }
+            this.networkCallback = callback
+            connectivityManager.registerNetworkCallback(request, callback)
+        } catch (_: Throwable) {
+            _isOnline.value = true
         }
-        this.networkCallback = callback
-        connectivityManager.registerNetworkCallback(request, callback)
     }
 
     override fun onCleared() {
@@ -194,6 +196,7 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
                     else -> "User"
                 }
                 SecureStorage.saveToken(getApplication(), "mock_token_${trimmedEmail}")
+                repository.seedDemoPrototypeIfEmpty()
                 repository.saveProfile(UserProfile(
                     email = trimmedEmail,
                     name = displayName,
@@ -235,6 +238,7 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
             }
 
             // Local simulation fallback
+            repository.seedDemoPrototypeIfEmpty()
             repository.saveProfile(UserProfile(
                 email = trimmedEmail,
                 name = name,
