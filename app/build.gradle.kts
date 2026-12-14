@@ -80,6 +80,12 @@ googleServices {
   missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN
 }
 
+tasks.matching { it.name == "processReleaseMapplsServices" }.configureEach {
+  val hasReleaseOlf = file("src/release").listFiles()?.any { it.name.endsWith(".a.olf") } == true
+  val hasAppOlf = projectDir.listFiles()?.any { it.name.endsWith(".a.olf") } == true
+  enabled = hasReleaseOlf || hasAppOlf
+}
+
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
