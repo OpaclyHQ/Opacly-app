@@ -758,6 +758,7 @@ fun DriverBookingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvasEditorial)
+            .imePadding()
             .padding(16.dp)
     ) {
         Text(
@@ -991,6 +992,7 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvasEditorial)
+            .imePadding()
             .padding(16.dp)
     ) {
         Text(
@@ -1164,6 +1166,7 @@ fun DriverAiScreen(viewModel: ParkingViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvasEditorial)
+            .imePadding()
             .padding(16.dp)
     ) {
         Row(

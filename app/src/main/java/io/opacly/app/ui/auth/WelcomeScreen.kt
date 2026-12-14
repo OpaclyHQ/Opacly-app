@@ -86,6 +86,7 @@ fun WelcomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvasEditorial)
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally

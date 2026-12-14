@@ -80,6 +80,7 @@ fun AppNavigation(
 
     Scaffold(
         containerColor = colors.canvasEditorial,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column {
                 AnimatedVisibility(
