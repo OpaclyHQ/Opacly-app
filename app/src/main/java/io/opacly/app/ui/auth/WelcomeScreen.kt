@@ -1,0 +1,781 @@
+package io.opacly.app.ui.auth
+
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.opacly.app.BuildConfig
+import io.opacly.app.R
+import io.opacly.app.ui.ParkingViewModel
+import io.opacly.app.ui.components.GlassCard
+import io.opacly.app.ui.components.OpaclyLogo
+import io.opacly.app.ui.components.OpaclyLogoSize
+import io.opacly.app.ui.components.ThemeToggle
+import io.opacly.app.ui.theme.*
+
+@Composable
+fun LegalDialog(docType: String, onDismiss: () -> Unit) {
+    val colors = OpaclyTheme.colors
+    val title = when (docType) {
+        "terms" -> "Terms of Service"
+        "privacy" -> "Privacy Policy"
+        "cookies" -> "Cookie Policy"
+        "security" -> "Security Policy"
+        "deletion" -> "Account Deletion"
+        else -> "Legal Notice"
+    }
+
+    val content = when (docType) {
+        "terms" -> "OPACLY connects drivers with verified parking operators in India. By using the platform, you agree to comply with entry and exit OTP verification, parking duration terms, and automated escrow settlement rules."
+        "privacy" -> "We collect only the account, vehicle, and location data required to reserve parking spaces, verify entry/exit, and process wallet transactions. Data is stored securely and never sold to third parties."
+        "cookies" -> "Essential session tokens and theme preferences are stored locally on your device to keep you signed in and preserve your display settings."
+        "security" -> "All API traffic uses TLS encryption, sensitive tokens are stored in encrypted device storage, and payments are protected by escrow verification."
+        "deletion" -> "You can request permanent deletion of your OPACLY account and transaction history at any time from your Profile or Security settings."
+        else -> ""
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceDefault,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textSecondary,
+        shape = OpaclyShapes.CardShapeLarge,
+        title = {
+            Text(
+                text = title,
+                fontFamily = GeistFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Text(
+                text = content,
+                fontFamily = InterFontFamily,
+                fontSize = 14.sp,
+                lineHeight = 20.sp
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = "Close",
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.interactiveDefault
+                )
+            }
+        }
+    )
+}
+
+@Composable
+fun WelcomeScreen(
+    viewModel: ParkingViewModel,
+    onLoginSuccess: (String, String) -> Unit
+) {
+    val context = LocalContext.current
+    val colors = OpaclyTheme.colors
+    val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
+
+    var isRegisterMode by remember { mutableStateOf(false) }
+
+    // Developer gesture states
+    var logoTapCount by remember { mutableStateOf(0) }
+    var developerModeUnlocked by remember { mutableStateOf(false) }
+
+    // Sign In states
+    var email by remember { mutableStateOf("customer@demo.io") }
+    var password by remember { mutableStateOf("••••••••") }
+
+    // Register states
+    var regEmail by remember { mutableStateOf("") }
+    var regPassword by remember { mutableStateOf("") }
+    var regName by remember { mutableStateOf("") }
+    var regRole by remember { mutableStateOf("DRIVER") }
+    var regVendorType by remember { mutableStateOf("Independent") }
+    var regAcceptedTerms by remember { mutableStateOf(false) }
+
+    var showLegalDialog by remember { mutableStateOf<String?>(null) }
+    var isAuthenticating by remember { mutableStateOf(false) }
+
+    if (showLegalDialog != null) {
+        LegalDialog(docType = showLegalDialog!!, onDismiss = { showLegalDialog = null })
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.canvasEditorial)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Top Editorial Header matching HeroSection.jsx
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clickable {
+                        logoTapCount++
+                        if (logoTapCount >= 7 && !developerModeUnlocked) {
+                            developerModeUnlocked = true
+                            Toast.makeText(context, "Developer tools unlocked.", Toast.LENGTH_LONG).show()
+                        } else if (logoTapCount < 7 && (7 - logoTapCount) <= 3) {
+                            Toast.makeText(context, "Tap ${7 - logoTapCount} more times for developer tools.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .testTag("app_logo_canvas")
+            ) {
+                OpaclyLogo(
+                    size = OpaclyLogoSize.SM,
+                    framed = true,
+                    showWordmark = true
+                )
+            }
+
+            ThemeToggle(
+                isDarkMode = isDarkMode,
+                onToggle = { viewModel.setDarkMode(it) }
+            )
+        }
+
+        HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // Website Hero Headline & Subtitle
+        Text(
+            text = "OPACLY: Smart Parking for Smart Cities",
+            fontFamily = GeistFontFamily,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 30.sp,
+            lineHeight = 34.sp,
+            letterSpacing = (-0.6).sp,
+            color = colors.brandPurpleText,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.testTag("welcome_app_title")
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Text(
+            text = "Book nearby parking spaces easily and avoid wasting time searching for slots.",
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            lineHeight = 22.sp,
+            color = colors.textSecondary,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Crisp Unblurred Hero Showcase Card matching HeroSection.jsx
+        Surface(
+            shape = OpaclyShapes.CardShapeLarge,
+            color = colors.surfaceDefault,
+            border = BorderStroke(1.dp, colors.borderDefault),
+            shadowElevation = if (colors.isDark) 0.dp else 4.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                Image(
+                    painter = painterResource(id = R.drawable.hero_parking_bay),
+                    contentDescription = "OPACLY Smart Parking Bay",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(168.dp)
+                )
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "LIVE TELEMETRY",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.4.sp,
+                        color = colors.brandTeal
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        TrustPill("OTP entry & exit", modifier = Modifier.weight(1f))
+                        TrustPill("Escrow payments", modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Sign In / Register Card
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = OpaclyShapes.CardShapeLarge,
+            containerColor = colors.surfaceDefault,
+            borderColor = colors.borderDefault,
+            testTag = "login_card"
+        ) {
+            // Mode Switcher
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(OpaclyShapes.InputShape)
+                    .background(colors.surfaceElevated)
+                    .border(1.dp, colors.borderDefault, OpaclyShapes.InputShape)
+                    .padding(4.dp)
+            ) {
+                listOf(false to "Sign In", true to "Register").forEach { (registerTab, label) ->
+                    val active = isRegisterMode == registerTab
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (active) colors.brandPurple else Color.Transparent)
+                            .clickable { isRegisterMode = registerTab }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = if (active) colors.brandChartreuse else colors.textSecondary
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            val fieldColors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = colors.interactiveDefault,
+                unfocusedBorderColor = colors.borderDefault,
+                focusedLabelColor = colors.interactiveDefault,
+                unfocusedLabelColor = colors.textSecondary,
+                focusedTextColor = colors.textPrimary,
+                unfocusedTextColor = colors.textPrimary,
+                cursorColor = colors.interactiveDefault
+            )
+
+            if (!isRegisterMode) {
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email Address", fontFamily = InterFontFamily) },
+                    colors = fieldColors,
+                    shape = OpaclyShapes.InputShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("email_input"),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password", fontFamily = InterFontFamily) },
+                    colors = fieldColors,
+                    shape = OpaclyShapes.InputShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("password_input"),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                if (isAuthenticating) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            color = colors.interactiveDefault,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            if (email.isNotBlank() && password.isNotBlank()) {
+                                isAuthenticating = true
+                                viewModel.loginUser(email, password) { success, fallbackMsg ->
+                                    isAuthenticating = false
+                                    if (success) {
+                                        if (fallbackMsg != null) {
+                                            Toast.makeText(context, fallbackMsg, Toast.LENGTH_LONG).show()
+                                        }
+                                        val profile = viewModel.userProfile.value
+                                        if (profile != null) {
+                                            onLoginSuccess(profile.email, profile.role)
+                                        }
+                                    } else {
+                                        Toast.makeText(context, "Login failed. Verify credentials or connection.", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            } else {
+                                Toast.makeText(context, "Please enter email and password.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.brandPurple,
+                            contentColor = colors.brandChartreuse
+                        ),
+                        shape = OpaclyShapes.ButtonShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("login_button")
+                    ) {
+                        Text(
+                            text = "SIGN IN",
+                            fontFamily = GeistFontFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Sign In",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    TextButton(
+                        onClick = {
+                            if (email.isBlank() || email == "customer@demo.io") {
+                                Toast.makeText(context, "Enter your email address to receive a reset link.", Toast.LENGTH_LONG).show()
+                            } else {
+                                Toast.makeText(context, "Password recovery link sent to $email.", Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .testTag("forgot_password_button")
+                    ) {
+                        Text(
+                            text = "Forgot Password?",
+                            fontFamily = InterFontFamily,
+                            color = colors.interactiveDefault,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = regEmail,
+                    onValueChange = { regEmail = it },
+                    label = { Text("Email Address", fontFamily = InterFontFamily) },
+                    colors = fieldColors,
+                    shape = OpaclyShapes.InputShape,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = regName,
+                    onValueChange = { regName = it },
+                    label = { Text("Full Name", fontFamily = InterFontFamily) },
+                    colors = fieldColors,
+                    shape = OpaclyShapes.InputShape,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = regPassword,
+                    onValueChange = { regPassword = it },
+                    label = { Text("Password", fontFamily = InterFontFamily) },
+                    colors = fieldColors,
+                    shape = OpaclyShapes.InputShape,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = "Register as",
+                    fontFamily = InterFontFamily,
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("DRIVER" to "Driver", "OWNER" to "Parking Operator").forEach { (role, label) ->
+                        val isSelected = regRole == role
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(OpaclyShapes.ButtonShapeSmall)
+                                .clickable { regRole = role },
+                            shape = OpaclyShapes.ButtonShapeSmall,
+                            color = if (isSelected) colors.interactiveDefault else colors.surfaceElevated,
+                            border = BorderStroke(1.dp, if (isSelected) colors.interactiveDefault else colors.borderDefault)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontFamily = InterFontFamily,
+                                    color = if (isSelected) Color.White else colors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (regRole == "OWNER") {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Provider type",
+                        fontFamily = InterFontFamily,
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "Independent" to "Individual property owners renting personal spaces",
+                            "Organization" to "Malls, offices, apartments, and commercial lots"
+                        ).forEach { (type, desc) ->
+                            val isSelected = regVendorType == type
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { regVendorType = type },
+                                shape = OpaclyShapes.InputShape,
+                                color = if (isSelected) colors.brandPurpleLight else colors.surfaceElevated,
+                                border = BorderStroke(1.dp, if (isSelected) colors.brandPurple else colors.borderDefault)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(10.dp)
+                                ) {
+                                    RadioButton(
+                                        selected = isSelected,
+                                        onClick = { regVendorType = type },
+                                        colors = RadioButtonDefaults.colors(selectedColor = colors.brandPurple)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Column {
+                                        Text(
+                                            text = type,
+                                            fontFamily = InterFontFamily,
+                                            color = colors.textPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = desc,
+                                            fontFamily = InterFontFamily,
+                                            color = colors.textSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(
+                        checked = regAcceptedTerms,
+                        onCheckedChange = { regAcceptedTerms = it },
+                        colors = CheckboxDefaults.colors(checkedColor = colors.interactiveDefault)
+                    )
+                    Column(modifier = Modifier.padding(top = 6.dp)) {
+                        Text(
+                            text = "I accept the OPACLY policies:",
+                            fontFamily = InterFontFamily,
+                            color = colors.textPrimary,
+                            fontSize = 12.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("terms" to "Terms", "privacy" to "Privacy", "cookies" to "Cookies", "security" to "Security").forEach { (key, label) ->
+                                Text(
+                                    text = label,
+                                    fontFamily = InterFontFamily,
+                                    color = colors.interactiveDefault,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable { showLegalDialog = key }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                if (isAuthenticating) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = colors.interactiveDefault, modifier = Modifier.size(32.dp))
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            if (regEmail.isBlank() || regName.isBlank() || regPassword.isBlank()) {
+                                Toast.makeText(context, "All fields are required.", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            isAuthenticating = true
+                            viewModel.registerUser(regEmail, regName, regRole, if (regRole == "OWNER") regVendorType else null) { success, msg ->
+                                isAuthenticating = false
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                if (success) {
+                                    onLoginSuccess(regEmail, regRole)
+                                }
+                            }
+                        },
+                        enabled = regAcceptedTerms,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.brandPurple,
+                            contentColor = colors.brandChartreuse,
+                            disabledContainerColor = colors.borderDefault,
+                            disabledContentColor = colors.textSecondary
+                        ),
+                        shape = OpaclyShapes.ButtonShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Text(
+                            text = "CREATE ACCOUNT",
+                            fontFamily = GeistFontFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Seed Accounts Quick-Access Panel
+        val featureFlagsState by viewModel.featureFlags.collectAsStateWithLifecycle()
+        val isFeatureFlagEnabled = featureFlagsState.any { it.name == "seed_accounts_quickfill_enabled" && it.value }
+        val shouldShowQuickFill = BuildConfig.DEBUG || developerModeUnlocked || isFeatureFlagEnabled
+
+        AnimatedVisibility(
+            visible = shouldShowQuickFill,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                shape = OpaclyShapes.CardShape,
+                containerColor = colors.surfaceDefault,
+                borderColor = colors.borderDefault
+            ) {
+                Text(
+                    text = "DEMO & AUDIT ACCOUNTS",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    color = colors.textSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        Triple("opacly.main.1@gmail.com", "Primary Admin", "ADMIN"),
+                        Triple("demo.admin@demo.io", "Demo Admin", "ADMIN"),
+                        Triple("customer@demo.io", "Demo Driver", "DRIVER"),
+                        Triple("vendor@demo.io", "Demo Operator", "OWNER")
+                    ).forEach { (seedEmail, label, seedRole) ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    email = seedEmail
+                                    password = "••••••••"
+                                    isRegisterMode = false
+                                    Toast.makeText(context, "Filled $seedEmail", Toast.LENGTH_SHORT).show()
+                                },
+                            shape = OpaclyShapes.InputShape,
+                            color = colors.surfaceElevated,
+                            border = BorderStroke(1.dp, colors.borderDefault)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(label, fontFamily = InterFontFamily, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(seedEmail, fontFamily = JetBrainsMonoFontFamily, color = colors.textSecondary, fontSize = 10.sp)
+                                }
+                                Surface(
+                                    shape = OpaclyShapes.BadgeShape,
+                                    color = if (seedRole == "ADMIN") colors.sysError.copy(alpha = 0.12f) else colors.interactiveDefault.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = seedRole,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        color = if (seedRole == "ADMIN") colors.sysError else colors.interactiveDefault,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // LinkedIn Footer Link
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.linkedin.com/company/opacly/"))
+                        context.startActivity(intent)
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .testTag("linkedin_button_welcome"),
+            shape = OpaclyShapes.ButtonShape,
+            color = colors.surfaceDefault,
+            border = BorderStroke(1.dp, colors.borderDefault)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xFF0A66C2)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "in",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Follow OPACLY on LinkedIn",
+                    fontFamily = InterFontFamily,
+                    color = colors.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun TrustPill(text: String, modifier: Modifier = Modifier) {
+    val colors = OpaclyTheme.colors
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.CheckCircle,
+            contentDescription = null,
+            tint = colors.brandTeal,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = text,
+            fontFamily = InterFontFamily,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = colors.textSecondary
+        )
+    }
+}

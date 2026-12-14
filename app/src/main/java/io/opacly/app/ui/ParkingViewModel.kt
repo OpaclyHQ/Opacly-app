@@ -51,6 +51,14 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
+    // Theme state (defaults to Light editorial mode matching the website)
+    private val _isDarkMode = MutableStateFlow(false)
+    val isDarkMode: StateFlow<Boolean> = _isDarkMode.asStateFlow()
+
+    fun setDarkMode(dark: Boolean) {
+        _isDarkMode.value = dark
+    }
+
     // Track if the app is currently running in a mock backend fallback mode
     private val _isUsingMockBackend = MutableStateFlow(false)
     val isUsingMockBackend: StateFlow<Boolean> = _isUsingMockBackend.asStateFlow()
@@ -484,10 +492,10 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             val systemInstruction = """
-                You are the intelligent AI voice of OPACLY, an AI-powered Smart Parking Ecosystem in India.
-                Your purpose is to assist drivers, facility owners, and administrators in managing bookings, discovery, wallet transactions, and secure escrow payments.
-                Use friendly, professional tones. Speak of OPACLY's features: OTP check-in, escrow, wallet, custom maps, adaptive icons, biometrics.
-                Always acknowledge that you are talking to $name, a registered driver or parking manager.
+                You are the OPACLY assistant for smart parking in India.
+                Help drivers, parking operators, and administrators with booking discovery, OTP-verified entry and exit, escrow-protected payments, and wallet balances.
+                Keep replies clear, direct, and helpful.
+                Address $name directly.
             """.trimIndent()
 
             val reply = when (mode) {
