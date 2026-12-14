@@ -6,14 +6,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -24,17 +24,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.opacly.app.ui.theme.*
 
-// [SPEC VERIFIED: /.app/app_components.md & /.app/app_ui_system.md - GlassCard]
 /**
- * GlassCard: Primary container for forms, maps, and lists with semi-transparent overlay
- * and subtle thin border (Liquid Glass).
+ * GlassCard: Primary surface container matching website tokens.css glass and crisp border rules.
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     shape: Shape = OpaclyShapes.CardShape,
-    containerColor: Color = GlassSurface,
-    borderColor: Color = GlassBorder,
+    containerColor: Color = OpaclyTheme.colors.surfaceDefault,
+    borderColor: Color = OpaclyTheme.colors.borderDefault,
     borderWidth: Dp = 1.dp,
     onClick: (() -> Unit)? = null,
     testTag: String? = null,
@@ -58,7 +56,8 @@ fun GlassCard(
             .then(clickableModifier),
         shape = shape,
         color = containerColor,
-        border = BorderStroke(borderWidth, borderColor)
+        border = BorderStroke(borderWidth, borderColor),
+        shadowElevation = if (OpaclyTheme.colors.isDark) 0.dp else 2.dp
     ) {
         Column(
             modifier = Modifier.padding(OpaclySpacing.M),
@@ -67,9 +66,8 @@ fun GlassCard(
     }
 }
 
-// [SPEC VERIFIED: /.app/app_components.md & /.app/app_ui_system.md - GlassButton]
 /**
- * GlassButton: Primary CTA, disabled state, loading state (spinner), outlined variant.
+ * GlassButton: Primary CTA, outlined, and loading states matching website btn-primary and btn-outline.
  */
 @Composable
 fun GlassButton(
@@ -79,11 +77,12 @@ fun GlassButton(
     enabled: Boolean = true,
     isLoading: Boolean = false,
     isOutlined: Boolean = false,
-    containerColor: Color = Teal700,
-    contentColor: Color = Slate50,
+    containerColor: Color = OpaclyTheme.colors.interactiveDefault,
+    contentColor: Color = Color.White,
     shape: Shape = OpaclyShapes.ButtonShape,
     testTag: String? = null
 ) {
+    val colors = OpaclyTheme.colors
     val tagModifier = if (testTag != null) Modifier.testTag(testTag) else Modifier
 
     if (isOutlined) {
@@ -91,26 +90,27 @@ fun GlassButton(
             onClick = onClick,
             enabled = enabled && !isLoading,
             shape = shape,
-            border = BorderStroke(1.dp, Teal500),
+            border = BorderStroke(1.dp, colors.borderDefault),
             colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = Teal400,
-                disabledContentColor = Slate400
+                contentColor = colors.textPrimary,
+                disabledContentColor = colors.textSecondary
             ),
             modifier = modifier
-                .heightIn(min = 48.dp) // [SPEC VERIFIED: /.app/app_accessibility.md - Touch target >= 44x44pt]
+                .heightIn(min = 48.dp)
                 .then(tagModifier)
         ) {
             if (isLoading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = Teal400,
+                    modifier = Modifier.size(18.dp),
+                    color = colors.interactiveDefault,
                     strokeWidth = 2.dp
                 )
             } else {
                 Text(
                     text = text,
+                    fontFamily = InterFontFamily,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp
+                    fontSize = 14.sp
                 )
             }
         }
@@ -122,46 +122,44 @@ fun GlassButton(
             colors = ButtonDefaults.buttonColors(
                 containerColor = containerColor,
                 contentColor = contentColor,
-                disabledContainerColor = Slate800,
-                disabledContentColor = Slate400
+                disabledContainerColor = colors.borderDefault,
+                disabledContentColor = colors.textSecondary
             ),
             modifier = modifier
-                .heightIn(min = 48.dp) // [SPEC VERIFIED: /.app/app_accessibility.md]
+                .heightIn(min = 48.dp)
                 .then(tagModifier)
         ) {
             if (isLoading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = Slate50,
+                    modifier = Modifier.size(18.dp),
+                    color = contentColor,
                     strokeWidth = 2.dp
                 )
             } else {
                 Text(
                     text = text,
+                    fontFamily = InterFontFamily,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp
+                    fontSize = 14.sp
                 )
             }
         }
     }
 }
 
-// [SPEC VERIFIED: /.app/app_components.md - GlowingEffect]
-/**
- * GlowingEffect: Animated glowing border on active interactive states.
- */
 @Composable
 fun GlowingBorderBox(
     modifier: Modifier = Modifier,
     shape: Shape = OpaclyShapes.CardShape,
-    glowColor: Color = Teal500,
+    glowColor: Color = OpaclyTheme.colors.interactiveDefault,
     isGlowing: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val colors = OpaclyTheme.colors
     val infiniteTransition = rememberInfiniteTransition(label = "GlowTransition")
     val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 0.8f,
+        initialValue = 0.35f,
+        targetValue = 0.85f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -178,22 +176,18 @@ fun GlowingBorderBox(
             shape = shape
         )
     } else {
-        Modifier.border(1.dp, GlassBorder, shape)
+        Modifier.border(1.dp, colors.borderDefault, shape)
     }
 
     Box(
         modifier = modifier
             .clip(shape)
             .then(borderModifier)
-            .background(GlassSurface),
+            .background(colors.glassBase),
         content = content
     )
 }
 
-// [SPEC VERIFIED: /.app/app_components.md & /.app/app_feature_flags.md - FeatureGuard]
-/**
- * FeatureGuard: Conditionally renders UI based on feature flag evaluation.
- */
 @Composable
 fun FeatureGuard(
     featureKey: String,
@@ -209,29 +203,39 @@ fun FeatureGuard(
     }
 }
 
-// [SPEC VERIFIED: /.app/app_components.md - ThemeToggle]
-/**
- * ThemeToggle: Interactive switch for switching theme modes.
- */
 @Composable
 fun ThemeToggle(
     isDarkMode: Boolean,
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    val colors = OpaclyTheme.colors
+    Surface(
         modifier = modifier
             .clip(OpaclyShapes.ButtonShapeSmall)
-            .background(GlassSurface)
-            .clickable { onToggle(!isDarkMode) }
-            .padding(horizontal = OpaclySpacing.S, vertical = OpaclySpacing.XS),
-        verticalAlignment = Alignment.CenterVertically
+            .clickable { onToggle(!isDarkMode) },
+        shape = OpaclyShapes.ButtonShapeSmall,
+        color = colors.surfaceElevated,
+        border = BorderStroke(1.dp, colors.borderDefault)
     ) {
-        Text(
-            text = if (isDarkMode) "🌙 Dark" else "☀️ Light",
-            color = Slate50,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                contentDescription = if (isDarkMode) "Switch to Light Mode" else "Switch to Dark Mode",
+                tint = colors.textPrimary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = if (isDarkMode) "Light" else "Dark",
+                fontFamily = InterFontFamily,
+                color = colors.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
 }
