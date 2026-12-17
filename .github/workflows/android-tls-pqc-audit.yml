@@ -1,0 +1,83 @@
+name: Android TLS 1.3 & PQC Security Audit
+
+on:
+  schedule:
+    # Weekly audit every Monday at 06:00 UTC ahead of March 15, 2027 ECDSA P-256 CA distrust
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      api_domains:
+        description: "Space-separated API domains to audit (defaults to active OPACLY + Gemini endpoints)"
+        required: false
+        default: "opacly-backend-development.up.railway.app generativelanguage.googleapis.com"
+  push:
+    paths:
+      - "scripts/verify-api-pqc-tls.sh"
+      - ".github/workflows/android-tls-pqc-audit.yml"
+      - "app/src/main/res/xml/network_security_config.xml"
+      - "app/src/main/java/io/opacly/app/data/network/**"
+      - "app/src/main/java/io/opacly/app/data/security/**"
+      - "app/src/test/java/io/opacly/app/TlsPqcSecurityTest.kt"
+  pull_request:
+    paths:
+      - "scripts/verify-api-pqc-tls.sh"
+      - ".github/workflows/android-tls-pqc-audit.yml"
+      - "app/src/main/res/xml/network_security_config.xml"
+      - "app/src/main/java/io/opacly/app/data/network/**"
+      - "app/src/main/java/io/opacly/app/data/security/**"
+      - "app/src/test/java/io/opacly/app/TlsPqcSecurityTest.kt"
+
+permissions:
+  contents: read
+
+jobs:
+  tls-pqc-backend-audit:
+    name: Backend TLS 1.3, X25519MLKEM768 & CA Chain Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure OpenSSL >= 3.5.0 for X25519MLKEM768
+        run: |
+          ver="$(openssl version | awk '{print $2}' | sed 's/[^0-9.].*//')"
+          major="$(echo "$ver" | cut -d. -f1)"
+          minor="$(echo "$ver" | cut -d. -f2)"
+          if (( major < 3 )) || (( major == 3 && minor < 5 )); then
+            echo "System OpenSSL $ver < 3.5.0; installing openssl@3 via Homebrew..."
+            brew install openssl@3
+            echo "/home/linuxbrew/.linuxbrew/opt/openssl@3/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Run PQC TLS & ECDSA P-256 CA Audit Script
+        env:
+          API_DOMAINS: ${{ github.event.inputs.api_domains || vars.TARGET_API_DOMAINS || 'opacly-backend-development.up.railway.app generativelanguage.googleapis.com' }}
+        run: |
+          chmod +x scripts/verify-api-pqc-tls.sh
+          ./scripts/verify-api-pqc-tls.sh ${API_DOMAINS}
+
+  android-tls-unit-tests:
+    name: Android PQC & TLS 1.3 Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run TlsPqcSecurityTest
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --tests "io.opacly.app.TlsPqcSecurityTest"

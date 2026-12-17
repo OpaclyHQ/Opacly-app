@@ -13,7 +13,9 @@ import javax.crypto.spec.GCMParameterSpec
 object SecureStorage {
     private const val PROVIDER = "AndroidKeyStore"
     private const val ALIAS = "OpaclySecureAlias"
-    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    const val TRANSFORMATION = "AES/GCM/NoPadding"
+    const val KEY_SIZE_BITS = 256
+    const val GCM_TAG_LENGTH_BITS = 128
     private const val PREFS_NAME = "opacly_secure_prefs"
     private const val KEY_TOKEN = "enc_auth_token"
     private const val KEY_IV = "enc_auth_iv"
@@ -29,8 +31,10 @@ object SecureStorage {
                         android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
                                 android.security.keystore.KeyProperties.PURPOSE_DECRYPT
                     )
+                        .setKeySize(KEY_SIZE_BITS)
                         .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
                         .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setRandomizedEncryptionRequired(true)
                         .build()
                 )
                 keyGenerator.generateKey()
