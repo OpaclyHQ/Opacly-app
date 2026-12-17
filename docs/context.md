@@ -960,3 +960,15 @@
   - Imported `docs/legal/*`, governance files (`AUTHORS`, `CONTRIBUTORS`, `NOTICE`), and core architecture/product docs from `d:\opacly\docs\`.
   - Adapted and optimized `AGENTS.md`, `docs/rules.md`, and `.github/CODEOWNERS` for the Android/Kotlin/Jetpack Compose codebase.
 - **Unresolved:** Local Gradle compilation requires a JDK (`JAVA_HOME`) and Android SDK in the build environment.
+
+---
+
+## [2026-12-18T00:50:00+05:30] Post-Quantum Cryptography (PQC) & Modern TLS 1.3 Security Architecture
+- **What Changed:**
+  - Bundled `org.conscrypt:conscrypt-android:2.10.0` (and `conscrypt-openjdk-uber:2.10.0` for unit tests) in `gradle/libs.versions.toml` and `app/build.gradle.kts`, with ProGuard/R8 keep rules in `app/proguard-rules.pro`.
+  - Created `OpaclyApplication.kt` and `TlsSecurityConfig.kt` to install Conscrypt at security provider priority `1` while retaining Android's `AndroidNSSP` `X509TrustManager` for `network_security_config.xml` enforcement, and configured `STRICT_TLS_1_3_SPEC` across `RetrofitClient.kt` and `GeminiService.kt`.
+  - Added `app/src/main/res/xml/network_security_config.xml` (global `cleartextTrafficPermitted="false"`, Certificate Transparency `enabled="true"` for API 36+, zero P-256 static pins ahead of March 15, 2027) and `app/src/debug/res/xml/network_security_config.xml` (debug loopback overrides only), wired via `AndroidManifest.xml`.
+  - Hardened `SecureStorage.kt` to explicitly mandate 256-bit `AES/GCM/NoPadding` and created `CryptoAgileKeyManager.kt` (`ML-DSA` -> `ECDSA P-384` -> `RSA 3072`, excluding P-256).
+  - Added `app/src/test/java/io/opacly/app/TlsPqcSecurityTest.kt`, `scripts/verify-api-pqc-tls.sh`, `.github/workflows/android-tls-pqc-audit.yml`, `docs/ANDROID_SECURITY_ARCHITECTURE.md`, and Security Architecture links in `README.md`.
+- **Key Decisions:** Avoided static SPKI/CA pinning to prevent app lockouts during the March 15, 2027 ECDSA P-256 CA rotation, relying on Certificate Transparency and system roots instead.
+- **Unresolved:** Local `./gradlew testDebugUnitTest` could not run on this machine because no JDK (`JAVA_HOME`) or Android SDK is installed locally; verified live endpoints via `OpenSSL 4.1.0` and `scripts/verify-api-pqc-tls.sh`.

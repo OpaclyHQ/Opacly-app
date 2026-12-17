@@ -9,37 +9,52 @@ import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
-import java.util.concurrent.TimeUnit
 
 object RetrofitClient {
     private var apiService: OpaclyApi? = null
 
+    fun createOkHttpClient(context: Context, baseUrl: String = resolveBaseUrl()): OkHttpClient {
+        val loggingInterceptor = HttpLoggingInterceptor().apply {
+            level = if (BuildConfig.DEBUG) {
+                HttpLoggingInterceptor.Level.BASIC
+            } else {
+                HttpLoggingInterceptor.Level.NONE
+            }
+            redactHeader("Authorization")
+            redactHeader("Cookie")
+        }
+
+        return TlsSecurityConfig.newSecureOkHttpClientBuilder(
+            connectTimeoutSeconds = 15L,
+            readTimeoutSeconds = 15L,
+            writeTimeoutSeconds = 15L,
+            debugBaseUrl = baseUrl
+        )
+            .addInterceptor(loggingInterceptor)
+            .addInterceptor { chain ->
+                val token = SecureStorage.getToken(context)
+                val requestBuilder = chain.request().newBuilder()
+                if (token != null) {
+                    requestBuilder.addHeader("Authorization", "Bearer $token")
+                }
+                chain.proceed(requestBuilder.build())
+            }
+            .build()
+    }
+
+    fun resolveBaseUrl(): String {
+        return try {
+            val url = BuildConfig.BACKEND_BASE_URL
+            if (url.startsWith("http")) url else "https://api.opacly.io/"
+        } catch (_: Exception) {
+            "https://api.opacly.io/"
+        }
+    }
+
     fun getApi(context: Context): OpaclyApi {
         return apiService ?: synchronized(this) {
-            val loggingInterceptor = HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.BODY
-            }
-
-            val client = OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .addInterceptor(loggingInterceptor)
-                .addInterceptor { chain ->
-                    val token = SecureStorage.getToken(context)
-                    val requestBuilder = chain.request().newBuilder()
-                    if (token != null) {
-                        requestBuilder.addHeader("Authorization", "Bearer $token")
-                    }
-                    chain.proceed(requestBuilder.build())
-                }
-                .build()
-
-            val baseUrl = try {
-                val url = BuildConfig.BACKEND_BASE_URL
-                if (url.startsWith("http")) url else "https://api.opacly.io/"
-            } catch (e: Exception) {
-                "https://api.opacly.io/"
-            }
+            val baseUrl = resolveBaseUrl()
+            val client = createOkHttpClient(context, baseUrl)
 
             val retrofit = Retrofit.Builder()
                 .baseUrl(if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/")

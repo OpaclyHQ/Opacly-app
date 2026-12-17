@@ -3,6 +3,7 @@ package io.opacly.app.data
 // [SPEC VERIFIED: /.app/app_overview.md & /.app/app_product_requirements.md - AI Copilot via Gemini]
 import android.util.Log
 import io.opacly.app.BuildConfig
+import io.opacly.app.data.network.TlsSecurityConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -11,17 +12,18 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
 object GeminiService {
     private const val TAG = "GeminiService"
     private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .build()
+    internal val client: OkHttpClient by lazy {
+        TlsSecurityConfig.createSecureOkHttpClient(
+            connectTimeoutSeconds = 60L,
+            readTimeoutSeconds = 60L,
+            writeTimeoutSeconds = 60L
+        )
+    }
 
     private suspend fun callGeminiApi(
         model: String,

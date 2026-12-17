@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  OPACLY Network Security Configuration (Release + Shared Baseline)
+  - Globally prohibits cleartext HTTP traffic.
+  - Enforces Certificate Transparency (CT) on Android 16+ (API 36+; default on API 37+).
+  - Avoids hardcoded ECDSA P-256 certificate pins ahead of the March 15, 2027 P-256 CA distrust
+    deadline; relies on system trust anchors + CT to prevent app lockouts during CA rotation.
+  - Encrypted Client Hello (ECH) primitives are handled by bundled Conscrypt 2.10.0; when
+    upgrading targetSdk/compileSdk to API 37, <domainEncryption mode="enabled" /> can be added.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+        <certificateTransparency enabled="true" />
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">opacly.io</domain>
+        <domain includeSubdomains="true">opacly.com</domain>
+        <domain includeSubdomains="false">opacly-backend-development.up.railway.app</domain>
+        <domain includeSubdomains="false">generativelanguage.googleapis.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+        <certificateTransparency enabled="true" />
+    </domain-config>
+
+    <!-- Only honored by Android when android:debuggable="true"; ignored in release builds. -->
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>
