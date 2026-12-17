@@ -18,8 +18,8 @@ android {
     applicationId = "io.opacly.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.1.2"
+    versionCode = 5
+    versionName = "1.2.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -89,6 +89,12 @@ tasks.matching { it.name == "processReleaseMapplsServices" }.configureEach {
   val hasReleaseOlf = file("src/release").listFiles()?.any { it.name.endsWith(".a.olf") } == true
   val hasAppOlf = projectDir.listFiles()?.any { it.name.endsWith(".a.olf") } == true
   enabled = hasReleaseOlf || hasAppOlf
+}
+
+tasks.matching { it.name == "processDebugMapplsServices" }.configureEach {
+  val hasDebugOlf = file("src/debug").listFiles()?.any { it.name.endsWith(".a.olf") } == true
+  val hasAppOlf = projectDir.listFiles()?.any { it.name.endsWith(".a.olf") } == true
+  enabled = hasDebugOlf || hasAppOlf
 }
 
 
