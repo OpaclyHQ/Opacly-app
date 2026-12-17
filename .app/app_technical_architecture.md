@@ -4,4 +4,4 @@
 - **State Management:** Zustand, Redux, or native equivalents.
 - **Network:** REST API client with cookie management or token injection.
 - **Offline Storage:** SQLite (Expo SQLite / Room / CoreData) or MMKV for fast key-value pairs.
-- **API Gateway:** Proxies requests to `https://api.opacly.com/v1`.
+- **API Gateway:** Proxies requests to `https://opacly-backend-development.up.railway.app/api/v1`.

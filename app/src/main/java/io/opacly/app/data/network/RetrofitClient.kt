@@ -45,9 +45,9 @@ object RetrofitClient {
     fun resolveBaseUrl(): String {
         return try {
             val url = BuildConfig.BACKEND_BASE_URL
-            if (url.startsWith("http")) url else "https://api.opacly.io/"
+            if (url.startsWith("http")) url else "https://opacly-backend-development.up.railway.app/"
         } catch (_: Exception) {
-            "https://api.opacly.io/"
+            "https://opacly-backend-development.up.railway.app/"
         }
     }
 

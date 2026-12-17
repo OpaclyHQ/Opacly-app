@@ -17,10 +17,9 @@
     </base-config>
 
     <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="true">opacly.io</domain>
-        <domain includeSubdomains="true">opacly.com</domain>
         <domain includeSubdomains="false">opacly-backend-development.up.railway.app</domain>
         <domain includeSubdomains="false">generativelanguage.googleapis.com</domain>
+        <domain includeSubdomains="false">opacly.vercel.app</domain>
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

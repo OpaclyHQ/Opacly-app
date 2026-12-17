@@ -972,3 +972,10 @@
   - Added `app/src/test/java/io/opacly/app/TlsPqcSecurityTest.kt`, `scripts/verify-api-pqc-tls.sh`, `.github/workflows/android-tls-pqc-audit.yml`, `docs/ANDROID_SECURITY_ARCHITECTURE.md`, and Security Architecture links in `README.md`.
 - **Key Decisions:** Avoided static SPKI/CA pinning to prevent app lockouts during the March 15, 2027 ECDSA P-256 CA rotation, relying on Certificate Transparency and system roots instead.
 - **Unresolved:** Local `./gradlew testDebugUnitTest` could not run on this machine because no JDK (`JAVA_HOME`) or Android SDK is installed locally; verified live endpoints via `OpenSSL 4.1.0` and `scripts/verify-api-pqc-tls.sh`.
+
+---
+
+## [2026-12-18T00:55:00+05:30] Backend API Domain Alignment & v1.2.0 Release Preparation
+- **What Changed:**
+  - Replaced unprovisioned `api.opacly.io` / `api.opacly.com` placeholders with the active OPACLY Railway backend domain (`https://opacly-backend-development.up.railway.app/`) across `RetrofitClient.kt`, `.env.example`, `.app/app_technical_architecture.md`, `network_security_config.xml`, `TlsPqcSecurityTest.kt`, and `docs/ANDROID_SECURITY_ARCHITECTURE.md`.
+  - Bumped `versionCode` to `5` and `versionName` to `"1.2.0"` in `app/build.gradle.kts` for the PQC & TLS 1.3 security architecture release.

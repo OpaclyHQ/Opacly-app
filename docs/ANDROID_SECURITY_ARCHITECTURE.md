@@ -34,12 +34,11 @@ Audited with `OpenSSL 4.1.0` (`openssl s_client -showcerts -servername <domain> 
 
 | Domain | Role in Workspace | Reachability | Protocol & Cipher | Key Exchange Group | CA Chain (Depth >= 1) | P-256 CA Risk |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `api.opacly.io` | Fallback URL in `RetrofitClient.kt` & `.env.example` | Unresolvable (`NXDOMAIN` / `errno=88`) | Pending DNS/TLS provisioning | Pending | Pending | Audit before launch |
-| `api.opacly.com` | Referenced in `.app/app_technical_architecture.md` | Unresolvable (`NXDOMAIN` / `errno=88`) | Pending DNS/TLS provisioning | Pending | Pending | Audit before launch |
-| `opacly-backend-development.up.railway.app` | Railway backend target (`docs/context.md`) | Reachable | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Depth 1: Let's Encrypt `YE2` (`secp384r1`); Depth 2: `Root YE` (`secp384r1`); Depth 3: `ISRG Root X2` (`secp384r1`) | **Compliant (0 P-256 CAs)** |
+| `opacly-backend-development.up.railway.app` | Primary OPACLY Backend (`RetrofitClient.kt`, `.env.example`, `.app/app_technical_architecture.md`) | Reachable | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Depth 1: Let's Encrypt `YE2` (`secp384r1`); Depth 2: `Root YE` (`secp384r1`); Depth 3: `ISRG Root X2` (`secp384r1`) | **Compliant (0 P-256 CAs)** |
 | `generativelanguage.googleapis.com` | Gemini AI REST endpoint (`GeminiService.kt`) | Reachable | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Depth 1: GTS `WR2` (`RSA 2048`); Depth 2: `GTS Root R1` (`RSA 2048`); Cross-sign: `GlobalSign Root CA` (`RSA 4096`) | **Compliant (0 P-256 CAs)** |
+| `opacly.vercel.app` | OPACLY Edge Web Portal | Reachable | `TLSv1.3` / `TLS_AES_128_GCM_SHA256` | `X25519MLKEM768` | Depth 1: GTS `WR1` (`RSA 2048`); Depth 2: `GTS Root R1` (`RSA 2048`); Cross-sign: `GlobalSign Root CA` (`RSA 4096`) | **Compliant (0 P-256 CAs)** |
 
-*(Note: Leaf certificates on Railway and Google API currently use `prime256v1` / P-256, which is permitted; all intermediate and root CA certificates are `secp384r1` or `RSA 2048/4096`.)*
+*(Note: Legacy placeholders `api.opacly.io` and `api.opacly.com` did not resolve in DNS and were replaced with `opacly-backend-development.up.railway.app`. Leaf certificates on Railway and Google API currently use `prime256v1` / P-256, which is permitted; all intermediate and root CA certificates are `secp384r1` or `RSA 2048/4096`.)*
 
 ---
 
@@ -117,10 +116,7 @@ flowchart LR
    ```bash
    ./scripts/verify-api-pqc-tls.sh opacly-backend-development.up.railway.app generativelanguage.googleapis.com
    ```
-   When `api.opacly.io` DNS and edge TLS are provisioned, include it:
-   ```bash
-   ./scripts/verify-api-pqc-tls.sh api.opacly.io opacly-backend-development.up.railway.app generativelanguage.googleapis.com
-   ```
+   When a custom production API domain is later attached to Cloudflare/edge TLS, pass it as an argument or set `TARGET_API_DOMAINS` in GitHub Actions repository variables.
 
 ### Verifying `X25519MLKEM768` Negotiation
 - **CLI Check:** Run `openssl s_client -servername <domain> -connect <domain>:443 -groups X25519MLKEM768` and confirm `Protocol: TLSv1.3` and `Negotiated TLS1.3 group: X25519MLKEM768`.

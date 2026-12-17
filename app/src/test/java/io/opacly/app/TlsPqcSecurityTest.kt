@@ -55,7 +55,7 @@ class TlsPqcSecurityTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val clients = listOf(
             TlsSecurityConfig.createSecureOkHttpClient(),
-            RetrofitClient.createOkHttpClient(context, "https://api.opacly.io/"),
+            RetrofitClient.createOkHttpClient(context, "https://opacly-backend-development.up.railway.app/"),
             GeminiService.client
         )
 
@@ -83,7 +83,7 @@ class TlsPqcSecurityTest {
             )
 
             val cleartextRequest = Request.Builder()
-                .url("http://api.opacly.io/api/v1/health")
+                .url("http://opacly-backend-development.up.railway.app/api/v1/health")
                 .build()
 
             try {
