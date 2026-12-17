@@ -45,7 +45,9 @@ class TlsPqcSecurityTest {
         assertNotNull(primaryProvider)
         assertEquals(TlsSecurityConfig.CONSCRYPT_PROVIDER_NAME, primaryProvider!!.name)
 
-        val sslContext = SSLContext.getInstance("TLSv1.3", primaryProvider)
+        val sslContext = SSLContext.getInstance("TLSv1.3", primaryProvider).apply {
+            init(null, null, null)
+        }
         val supportedProtocols = sslContext.supportedSSLParameters.protocols.toSet()
         assertTrue("Conscrypt must support TLSv1.3", supportedProtocols.contains("TLSv1.3"))
     }
