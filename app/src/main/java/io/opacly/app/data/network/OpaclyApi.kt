@@ -3,6 +3,7 @@ package io.opacly.app.data.network
 // [SPEC VERIFIED: /.app/app_api_contracts.md - Endpoints prefixed with api/v1/]
 // [SPEC VERIFIED: /.app/app_authentication.md - Token & Session Exchange]
 // [SPEC VERIFIED: /.app/app_feature_flags.md - Feature Flags Resolution]
+import com.squareup.moshi.JsonClass
 import retrofit2.Response
 import retrofit2.http.*
 
@@ -37,6 +38,7 @@ interface OpaclyApi {
     ): Response<Unit>
 }
 
+@JsonClass(generateAdapter = true)
 data class TokenResponse(
     val access_token: String,
     val token_type: String,
@@ -46,15 +48,17 @@ data class TokenResponse(
     val wallet_balance: Double = 1000.0
 )
 
+@JsonClass(generateAdapter = true)
 data class RegisterRequest(
     val email: String,
     val password: String,
     val name: String,
     val role: String,
     val vendor_type: String? = null,
-    val accepted_terms: Boolean = true
+    val accepted_terms: Boolean
 )
 
+@JsonClass(generateAdapter = true)
 data class RegisterResponse(
     val success: Boolean,
     val message: String,

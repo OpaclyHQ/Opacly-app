@@ -25,11 +25,4 @@
         </trust-anchors>
         <certificateTransparency enabled="true" />
     </domain-config>
-
-    <!-- Only honored by Android when android:debuggable="true"; ignored in release builds. -->
-    <debug-overrides>
-        <trust-anchors>
-            <certificates src="user" />
-        </trust-anchors>
-    </debug-overrides>
 </network-security-config>

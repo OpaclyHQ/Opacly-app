@@ -40,7 +40,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.BuildConfig
 import io.opacly.app.R
+import io.opacly.app.data.UserProfile
+import io.opacly.app.data.network.RegisterRequest
 import io.opacly.app.ui.ParkingViewModel
+import io.opacly.app.ui.RegistrationResult
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.components.LegalDocumentDialog
 import io.opacly.app.ui.components.OpaclyLogo
@@ -53,9 +56,29 @@ fun WelcomeScreen(
     viewModel: ParkingViewModel,
     onLoginSuccess: (String, String) -> Unit
 ) {
+    val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
+    val flags by viewModel.featureFlags.collectAsStateWithLifecycle()
+    WelcomeContent(
+        isDarkMode = isDarkMode,
+        onToggleTheme = viewModel::setDarkMode,
+        quickFillEnabled = flags.any { it.name == "seed_accounts_quickfill_enabled" && it.value },
+        onRegister = viewModel::registerUser,
+        onLogin = viewModel::loginUser,
+        onLoginSuccess = onLoginSuccess
+    )
+}
+
+@Composable
+internal fun WelcomeContent(
+    isDarkMode: Boolean,
+    onToggleTheme: (Boolean) -> Unit,
+    quickFillEnabled: Boolean,
+    onRegister: (RegisterRequest, (RegistrationResult) -> Unit) -> Unit,
+    onLogin: (String, String, (UserProfile?) -> Unit) -> Unit,
+    onLoginSuccess: (String, String) -> Unit
+) {
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
-    val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
 
     var isRegisterMode by remember { mutableStateOf(false) }
 
@@ -121,7 +144,7 @@ fun WelcomeScreen(
 
             ThemeToggle(
                 isDarkMode = isDarkMode,
-                onToggle = { viewModel.setDarkMode(it) }
+                onToggle = onToggleTheme
             )
         }
 
@@ -220,7 +243,10 @@ fun WelcomeScreen(
                             .weight(1f)
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (active) colors.brandPurple else Color.Transparent)
-                            .clickable { isRegisterMode = registerTab }
+                            .clickable(enabled = !isAuthenticating) {
+                                if (isRegisterMode != registerTab) regPassword = ""
+                                isRegisterMode = registerTab
+                            }
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -291,16 +317,11 @@ fun WelcomeScreen(
                         onClick = {
                             if (email.isNotBlank() && password.isNotBlank()) {
                                 isAuthenticating = true
-                                viewModel.loginUser(email, password) { success, fallbackMsg ->
+                                onLogin(email, password) { profile ->
                                     isAuthenticating = false
-                                    if (success) {
-                                        if (fallbackMsg != null) {
-                                            Toast.makeText(context, fallbackMsg, Toast.LENGTH_LONG).show()
-                                        }
-                                        val profile = viewModel.userProfile.value
-                                        if (profile != null) {
-                                            onLoginSuccess(profile.email, profile.role)
-                                        }
+                                    password = ""
+                                    if (profile != null) {
+                                        onLoginSuccess(profile.email, profile.role)
                                     } else {
                                         Toast.makeText(context, "Login failed. Verify credentials or connection.", Toast.LENGTH_LONG).show()
                                     }
@@ -361,10 +382,11 @@ fun WelcomeScreen(
                 OutlinedTextField(
                     value = regEmail,
                     onValueChange = { regEmail = it },
+                    enabled = !isAuthenticating,
                     label = { Text("Email Address", fontFamily = InterFontFamily) },
                     colors = fieldColors,
                     shape = OpaclyShapes.InputShape,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("register_email"),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     singleLine = true
                 )
@@ -374,10 +396,11 @@ fun WelcomeScreen(
                 OutlinedTextField(
                     value = regName,
                     onValueChange = { regName = it },
+                    enabled = !isAuthenticating,
                     label = { Text("Full Name", fontFamily = InterFontFamily) },
                     colors = fieldColors,
                     shape = OpaclyShapes.InputShape,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("register_name"),
                     singleLine = true
                 )
 
@@ -386,10 +409,11 @@ fun WelcomeScreen(
                 OutlinedTextField(
                     value = regPassword,
                     onValueChange = { regPassword = it },
+                    enabled = !isAuthenticating,
                     label = { Text("Password", fontFamily = InterFontFamily) },
                     colors = fieldColors,
                     shape = OpaclyShapes.InputShape,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("register_password"),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
@@ -417,7 +441,7 @@ fun WelcomeScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(OpaclyShapes.ButtonShapeSmall)
-                                .clickable { regRole = role },
+                                .clickable(enabled = !isAuthenticating) { regRole = role },
                             shape = OpaclyShapes.ButtonShapeSmall,
                             color = if (isSelected) colors.interactiveDefault else colors.surfaceElevated,
                             border = BorderStroke(1.dp, if (isSelected) colors.interactiveDefault else colors.borderDefault)
@@ -457,7 +481,7 @@ fun WelcomeScreen(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { regVendorType = type },
+                                    .clickable(enabled = !isAuthenticating) { regVendorType = type },
                                 shape = OpaclyShapes.InputShape,
                                 color = if (isSelected) colors.brandPurpleLight else colors.surfaceElevated,
                                 border = BorderStroke(1.dp, if (isSelected) colors.brandPurple else colors.borderDefault)
@@ -468,6 +492,7 @@ fun WelcomeScreen(
                                 ) {
                                     RadioButton(
                                         selected = isSelected,
+                                        enabled = !isAuthenticating,
                                         onClick = { regVendorType = type },
                                         colors = RadioButtonDefaults.colors(selectedColor = colors.brandPurple)
                                     )
@@ -502,6 +527,8 @@ fun WelcomeScreen(
                     Checkbox(
                         checked = regAcceptedTerms,
                         onCheckedChange = { regAcceptedTerms = it },
+                        modifier = Modifier.testTag("register_terms"),
+                        enabled = !isAuthenticating,
                         colors = CheckboxDefaults.colors(checkedColor = colors.interactiveDefault)
                     )
                     Column(modifier = Modifier.padding(top = 6.dp)) {
@@ -536,16 +563,25 @@ fun WelcomeScreen(
                 } else {
                     Button(
                         onClick = {
-                            if (regEmail.isBlank() || regName.isBlank() || regPassword.isBlank()) {
-                                Toast.makeText(context, "All fields are required.", Toast.LENGTH_SHORT).show()
-                                return@Button
-                            }
+                            if (isAuthenticating) return@Button
+                            val request = RegisterRequest(
+                                email = regEmail,
+                                password = regPassword,
+                                name = regName,
+                                role = regRole,
+                                vendor_type = regVendorType.takeIf { regRole == "OWNER" },
+                                accepted_terms = regAcceptedTerms
+                            )
                             isAuthenticating = true
-                            viewModel.registerUser(regEmail, regName, regRole, if (regRole == "OWNER") regVendorType else null) { success, msg ->
+                            regPassword = ""
+                            onRegister(request) { result ->
                                 isAuthenticating = false
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                if (success) {
-                                    onLoginSuccess(regEmail, regRole)
+                                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                                if (result == RegistrationResult.CREATED) {
+                                    email = request.email.trim()
+                                    password = ""
+                                    regAcceptedTerms = false
+                                    isRegisterMode = false
                                 }
                             }
                         },
@@ -576,9 +612,7 @@ fun WelcomeScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         // Seed Accounts Quick-Access Panel
-        val featureFlagsState by viewModel.featureFlags.collectAsStateWithLifecycle()
-        val isFeatureFlagEnabled = featureFlagsState.any { it.name == "seed_accounts_quickfill_enabled" && it.value }
-        val shouldShowQuickFill = BuildConfig.DEBUG || developerModeUnlocked || isFeatureFlagEnabled
+        val shouldShowQuickFill = BuildConfig.DEBUG || developerModeUnlocked || quickFillEnabled
 
         AnimatedVisibility(
             visible = shouldShowQuickFill,
@@ -612,8 +646,9 @@ fun WelcomeScreen(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .clickable(enabled = !isAuthenticating) {
                                     email = seedEmail
+                                    regPassword = ""
                                     password = "••••••••"
                                     isRegisterMode = false
                                     Toast.makeText(context, "Filled $seedEmail", Toast.LENGTH_SHORT).show()
