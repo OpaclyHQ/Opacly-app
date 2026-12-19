@@ -18,10 +18,14 @@ import io.opacly.app.data.network.RetrofitClient
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.RegisterRequest
+import io.opacly.app.data.network.RegisterResponse
+import io.opacly.app.data.network.TokenResponse
 import io.opacly.app.data.network.AdminUserItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import retrofit2.Response
+import java.io.IOException
 
 class ParkingViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -43,8 +47,12 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     val notifications: StateFlow<List<NotificationItem>> = repository.notifications
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val userProfile: StateFlow<UserProfile?> = repository.userProfile
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    // Navigation observes this flow. A cached profile alone is not a login.
+    private val authenticatedEmail = MutableStateFlow<String?>(null)
+    val userProfile: StateFlow<UserProfile?> =
+        combine(repository.userProfile, authenticatedEmail) { profile, email ->
+            profile?.takeIf { it.email == email }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     // Network connectivity monitoring state
     private val _isOnline = MutableStateFlow(true)
@@ -99,13 +107,8 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     private fun checkSavedSession() {
         viewModelScope.launch {
             val token = SecureStorage.getToken(getApplication())
-            val savedProfile = repository.getProfile()
-            if (token != null && savedProfile != null) {
-                _isUsingMockBackend.value = token.startsWith("mock_")
-            } else if (token == null) {
-                // Clear state if no token saved
-                _isUsingMockBackend.value = false
-            }
+            _isUsingMockBackend.value = token?.startsWith("mock_") == true
+            if (token.isLoginToken()) authenticatedEmail.value = repository.getProfile()?.email
         }
     }
 
@@ -151,28 +154,28 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Actions ---
 
-    fun loginUser(email: String, password: String, onResult: (Boolean, String?) -> Unit) {
+    fun loginUser(email: String, password: String, onResult: (UserProfile?) -> Unit) {
         viewModelScope.launch {
+            authenticatedEmail.value = null
             val trimmedEmail = email.trim()
-            try {
+            val profile = try {
                 val response = RetrofitClient.getApi(getApplication()).login(trimmedEmail, password)
-                if (response.isSuccessful && response.body() != null) {
-                    val body = response.body()!!
-                    SecureStorage.saveToken(getApplication(), body.access_token)
-                    repository.saveProfile(UserProfile(
-                        email = body.email,
-                        name = body.name,
-                        role = body.role,
-                        walletBalance = body.wallet_balance
-                    ))
-                    _isUsingMockBackend.value = false
-                    onResult(true, null)
-                    fetchFeatureFlags()
-                    fetchAdminUsers()
-                    return@launch
+                response.authenticatedProfile { token, user ->
+                    SecureStorage.saveToken(getApplication(), token)
+                    repository.saveProfile(user)
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (profile != null) {
+                authenticatedEmail.value = profile.email
+                _isUsingMockBackend.value = false
+                onResult(profile)
+                fetchFeatureFlags()
+                fetchAdminUsers()
+                return@launch
             }
 
             // Secure local fallback validation for standard Hackathon/Auditing seed accounts
@@ -204,55 +207,23 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
                     walletBalance = if (trimmedEmail == "customer@demo.io") 1500.0 else 0.0
                 ))
                 _isUsingMockBackend.value = true
-                onResult(true, "Offline Mock Fallback Mode Activated: Local seed login validated.")
-            } else {
-                onResult(false, "Invalid credentials. If offline, please use one of the 4 pre-seeded accounts.")
             }
+            onResult(null)
         }
     }
 
-    fun registerUser(email: String, name: String, role: String, vendorType: String?, onResult: (Boolean, String) -> Unit) {
+    internal fun registerUser(request: RegisterRequest, onResult: (RegistrationResult) -> Unit) {
         viewModelScope.launch {
-            if (role == "ADMIN") {
-                onResult(false, "Administrator registration is strictly prohibited.")
-                return@launch
+            val result = submitRegistration(request) {
+                RetrofitClient.getApi(getApplication()).register(it)
             }
-            val trimmedEmail = email.trim()
-            try {
-                val response = RetrofitClient.getApi(getApplication()).register(
-                    RegisterRequest(
-                        email = trimmedEmail,
-                        password = "••••••••",
-                        name = name,
-                        role = role,
-                        vendor_type = vendorType,
-                        accepted_terms = true
-                    )
-                )
-                if (response.isSuccessful && response.body() != null) {
-                    onResult(true, "Registration successful on remote server!")
-                    return@launch
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-
-            // Local simulation fallback
-            repository.seedDemoPrototypeIfEmpty()
-            repository.saveProfile(UserProfile(
-                email = trimmedEmail,
-                name = name,
-                role = role,
-                walletBalance = if (role == "DRIVER") 1000.0 else 0.0,
-                vendorType = vendorType
-            ))
-            _isUsingMockBackend.value = true
-            onResult(true, "Saved locally (Mock Fallback Mode: Server registration pending).")
+            onResult(result)
         }
     }
 
     fun logOut(onComplete: () -> Unit) {
         viewModelScope.launch {
+            authenticatedEmail.value = null
             SecureStorage.clearToken(getApplication())
             repository.clearProfile()
             _isUsingMockBackend.value = false
@@ -515,6 +486,68 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
             _isChatLoading.value = false
         }
     }
+}
+
+internal enum class RegistrationResult(val message: String) {
+    CREATED("Account created. Sign in to continue."),
+    INVALID_PASSWORD("Enter a password instead of blank or masked text."),
+    CONSENT_REQUIRED("Accept the policies to continue."),
+    INVALID_DETAILS("Check your account details and try again."),
+    CONFLICT("An account already exists. Sign in or use another email."),
+    OFFLINE("Could not connect. Check your connection and try again."),
+    FAILED("Registration failed. Please try again.")
+}
+
+internal suspend fun submitRegistration(
+    request: RegisterRequest,
+    register: suspend (RegisterRequest) -> Response<RegisterResponse>
+): RegistrationResult {
+    if (!request.accepted_terms) return RegistrationResult.CONSENT_REQUIRED
+    if (request.password.all { it.isWhitespace() || it == '\u2022' }) return RegistrationResult.INVALID_PASSWORD
+    if (request.email.isBlank() || request.name.isBlank() ||
+        request.role !in setOf("DRIVER", "OWNER") ||
+        (request.role == "OWNER" && request.vendor_type !in setOf("Independent", "Organization"))
+    ) return RegistrationResult.INVALID_DETAILS
+
+    val submitted = request.copy(
+        email = request.email.trim(),
+        name = request.name.trim(),
+        vendor_type = request.vendor_type.takeIf { request.role == "OWNER" }
+    )
+    return try {
+        val response = register(submitted)
+        when {
+            response.isSuccessful && response.body()?.success == true -> RegistrationResult.CREATED
+            response.code() == 409 -> RegistrationResult.CONFLICT
+            response.code() == 400 || response.code() == 422 -> RegistrationResult.INVALID_DETAILS
+            else -> RegistrationResult.FAILED
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: IOException) {
+        RegistrationResult.OFFLINE
+    } catch (_: Exception) {
+        RegistrationResult.FAILED
+    }
+}
+
+private fun String?.isLoginToken() = !isNullOrBlank() && !startsWith("mock_")
+
+internal suspend fun Response<TokenResponse>.authenticatedProfile(
+    saveSession: suspend (String, UserProfile) -> Unit
+): UserProfile? {
+    val login = body() ?: return null
+    if (!isSuccessful || !login.access_token.isLoginToken() || login.email.isBlank() ||
+        login.role !in setOf("DRIVER", "OWNER", "ADMIN")
+    ) return null
+    val profile = UserProfile(
+        email = login.email,
+        name = login.name,
+        role = login.role,
+        walletBalance = login.wallet_balance
+    )
+    saveSession(login.access_token, profile)
+    return profile
 }
 
 data class ChatMessage(
