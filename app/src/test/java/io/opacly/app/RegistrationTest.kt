@@ -93,7 +93,8 @@ class RegistrationTest {
     fun successfulHttpStatusRequiresExplicitRegistrationSuccess() = runTest {
         val rejected = submitRegistration(form) { Response.success(RegisterResponse(false, "Rejected")) }
         assertEquals(RegistrationResult.FAILED, rejected)
-        assertEquals(RegistrationResult.FAILED, submitRegistration(form) { Response.success(204, null) })
+        val empty = submitRegistration(form) { Response.success<RegisterResponse>(204, null) }
+        assertEquals(RegistrationResult.FAILED, empty)
     }
 
     @Test
