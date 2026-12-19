@@ -1,0 +1,70 @@
+name: Android PR Verification
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Debug unit tests and lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant Execute Permission
+        id: wrapper
+        run: chmod +x gradlew
+
+      - name: Run debug unit tests
+        env:
+          # Execute the tests on this PR even when a cached result exists.
+          GRADLE_OPTS: -Dorg.gradle.caching=false
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+      - name: Summarize JVM tests
+        if: ${{ !cancelled() && steps.wrapper.outcome == 'success' }}
+        shell: python
+        run: |
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          reports = sorted(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+          if not reports:
+              raise SystemExit("No debug unit test reports found")
+          for report in reports:
+              suite = ElementTree.parse(report).getroot()
+              tests, failures, errors, skipped = (
+                  int(suite.get(key, 0)) for key in ("tests", "failures", "errors", "skipped")
+              )
+              passed = tests - failures - errors - skipped
+              print(f"{suite.get('name')}  {passed}/{tests} passed, {failures} failed, {errors} errors, {skipped} skipped")
+
+      - name: Run Android lint
+        if: ${{ !cancelled() && steps.wrapper.outcome == 'success' }}
+        run: ./gradlew :app:lintDebug --stacktrace
+
+      - name: Upload test and lint reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/*.xml
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.*
