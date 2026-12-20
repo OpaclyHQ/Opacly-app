@@ -3,12 +3,34 @@ package io.opacly.app.data
 // [SPEC VERIFIED: /.app/app_booking.md - Booking Lifecycle, Escrow hold on creation, Release on checkout]
 // [SPEC VERIFIED: /.app/app_payment_wallet_escrow.md - Wallet balance check, escrow locking, commission & payouts]
 // [SPEC VERIFIED: /.app/app_validation_rules.md - Slot availability, booking constraints, OTP validation]
+import android.database.sqlite.SQLiteException
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
+
+// The sync caller supplies absolute totals and a globally unique positive numeric operation ID.
+// Reserve negative ledger keys for confirmations so Room's generated local IDs stay disjoint.
+data class LedgerConfirmation(
+    val operationId: Long,
+    val walletBalance: Double,
+    val availableSlots: Int? = null
+)
+
+private class MutationRejected(message: String) : Exception(message)
+
+private fun reject(message: String): Nothing = throw MutationRejected(message)
+
+private fun Int.requireOneChange() {
+    if (this != 1) reject("The booking or balance changed. Please try again.")
+}
+
+private fun validateAmount(amount: Double) {
+    if (!amount.isFinite() || amount <= 0.0) reject("Enter a positive amount.")
+}
 
 // A suspended operation keeps its original principal, even across an account switch.
 class ParkingRepository internal constructor(
@@ -143,20 +165,98 @@ class ParkingRepository internal constructor(
     }
 
     // --- Booking Functions ---
+    // A rejection must escape withTransaction before it becomes a Result, even after a write.
+    private suspend fun <T> mutate(
+        confirmation: LedgerConfirmation? = null,
+        action: suspend (UserProfile) -> T
+    ): Result<T> = try {
+        Result.success(database.withTransaction {
+            val profile = database.userProfileDao().getProfile(accountId)
+                ?: reject("Your profile is unavailable. Please sign in again.")
+            if (!profile.walletBalance.isFinite() || profile.walletBalance < 0.0) {
+                reject("Your wallet balance is invalid.")
+            }
+            if (confirmation != null) {
+                if (confirmation.operationId <= 0 || !confirmation.walletBalance.isFinite() ||
+                    confirmation.walletBalance < 0.0
+                ) reject("Invalid wallet confirmation.")
+                if (database.walletDao().hasTransaction(accountId, -confirmation.operationId)) {
+                    reject("This wallet operation was already applied.")
+                }
+            }
+            action(profile)
+        })
+    } catch (failure: MutationRejected) {
+        Result.failure(failure)
+    } catch (failure: SQLiteException) {
+        Result.failure(IllegalStateException("Could not save changes. Please try again.", failure))
+    }
+
+    private suspend fun bookingForTransition(id: Long, expected: String): Booking {
+        val booking = database.bookingDao().getById(id, accountId) ?: reject("Booking unavailable.")
+        if (booking.status != expected) reject("This booking is no longer $expected.")
+        validateAmount(booking.amount)
+        return booking
+    }
+
+    private suspend fun listingFor(
+        id: String, reserving: Boolean, confirmation: LedgerConfirmation?
+    ): ParkingListing {
+        val listing = database.parkingDao().getById(id, accountId) ?: reject("Parking space unavailable.")
+        if (listing.availableSlots !in 0..listing.totalSlots) reject("Invalid parking capacity.")
+        if (reserving && listing.availableSlots == 0) reject("No parking slots remain.")
+        if (!reserving && listing.availableSlots == listing.totalSlots) reject("No reserved slot to release.")
+        if (confirmation != null) {
+            val slots = confirmation.availableSlots ?: reject("Missing confirmed capacity.")
+            if (slots !in 0..listing.totalSlots || (reserving && slots == listing.totalSlots)) {
+                reject("Invalid confirmed parking capacity.")
+            }
+        }
+        return listing
+    }
+
+    private suspend fun updateCapacity(listing: ParkingListing, change: Int, confirmation: LedgerConfirmation?) {
+        val slots = confirmation?.availableSlots ?: (listing.availableSlots + change)
+        database.parkingDao().updateSlots(listing.id, accountId, listing.availableSlots, slots).requireOneChange()
+    }
+
+    private suspend fun updateBalance(profile: UserProfile, change: Double, confirmation: LedgerConfirmation?) {
+        val balance = confirmation?.walletBalance ?: (profile.walletBalance + change)
+        if (!balance.isFinite() || balance < 0.0 || (confirmation == null && balance == profile.walletBalance)) {
+            reject("Invalid wallet balance.")
+        }
+        database.userProfileDao().updateBalance(accountId, profile.walletBalance, balance).requireOneChange()
+    }
+
+    private suspend fun recordLedger(
+        amount: Double, type: String, description: String, confirmation: LedgerConfirmation?
+    ) {
+        database.walletDao().insertTransaction(WalletTransaction(
+            id = confirmation?.let { -it.operationId } ?: 0L,
+            accountId = accountId,
+            amount = amount,
+            type = type,
+            description = description
+        ))
+    }
+
     suspend fun createBooking(
         parkingId: String,
         vehicleNo: String,
         fromTime: String,
         toTime: String,
         amount: Double,
-        isEscrow: Boolean = true
-    ): Long = withContext(Dispatchers.IO) {
-        val listing = database.parkingDao().getById(parkingId, accountId) ?: return@withContext -1L
+        isEscrow: Boolean = true,
+        confirmation: LedgerConfirmation? = null
+    ): Result<Long> = mutate(confirmation) { profile ->
+        validateAmount(amount)
+        if (profile.walletBalance < amount) reject("Insufficient wallet balance.")
+        val listing = listingFor(parkingId, reserving = true, confirmation = confirmation)
         
         // Generate a 4-digit OTP
         val random = Random()
-        val entryOtp = String.format("%04d", random.nextInt(10000))
-        val exitOtp = String.format("%04d", random.nextInt(10000))
+        val entryOtp = String.format(Locale.US, "%04d", random.nextInt(10000))
+        val exitOtp = String.format(Locale.US, "%04d", random.nextInt(10000))
         
         val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
         val dateStr = dateFormat.format(Date())
@@ -178,33 +278,13 @@ class ParkingRepository internal constructor(
 
         val bookingId = database.bookingDao().insert(booking)
 
-        // Handle wallet transactions and escrow holds
-        val profile = database.userProfileDao().getProfile(accountId)
-        if (profile != null) {
-            val newBalance = profile.walletBalance - amount
-            database.userProfileDao().updateBalance(profile.email, newBalance)
-            
-            if (isEscrow) {
-                database.walletDao().insertTransaction(WalletTransaction(
-                    accountId = accountId,
-                    amount = amount,
-                    type = "ESCROW_HOLD",
-                    description = "Escrow Lock: Booking #${bookingId} at ${listing.name}"
-                ))
-            } else {
-                database.walletDao().insertTransaction(WalletTransaction(
-                    accountId = accountId,
-                    amount = amount,
-                    type = "DEBIT",
-                    description = "Direct Pay: Booking #${bookingId} at ${listing.name}"
-                ))
-            }
-        }
-
-        // Update slots
-        if (listing.availableSlots > 0) {
-            database.parkingDao().updateSlots(listing.id, accountId, listing.availableSlots - 1)
-        }
+        updateBalance(profile, -amount, confirmation)
+        updateCapacity(listing, -1, confirmation)
+        val payment = if (isEscrow) "Escrow Lock" else "Direct Pay"
+        recordLedger(
+            amount, if (isEscrow) "ESCROW_HOLD" else "DEBIT",
+            "$payment: Booking #$bookingId at ${listing.name}", confirmation
+        )
 
         // Trigger Notification
         database.notificationDao().insert(NotificationItem(
@@ -213,122 +293,81 @@ class ParkingRepository internal constructor(
             message = "Booking #${bookingId} confirmed at ${listing.name}. Check-in OTP is ${entryOtp}."
         ))
 
-        return@withContext bookingId
+        bookingId
     }
 
-    suspend fun verifyVehicleEntry(bookingId: Long, enteredOtp: String): Boolean = withContext(Dispatchers.IO) {
-        val booking = database.bookingDao().getById(bookingId, accountId) ?: return@withContext false
-        if (booking.status == "PENDING" && booking.entryOtp == enteredOtp) {
-            val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
-            val currentTime = sdf.format(Date())
-            
-            val updatedBooking = booking.copy(
-                status = "ACTIVE",
-                entryTime = currentTime
+    // Preserve the Boolean gate API while the ViewModel receives the reason for a rejection.
+    suspend fun verifyVehicleEntry(bookingId: Long, enteredOtp: String): Boolean =
+        checkIn(bookingId, enteredOtp).isSuccess
+
+    suspend fun checkIn(bookingId: Long, enteredOtp: String): Result<Unit> = mutate {
+        val booking = bookingForTransition(bookingId, "PENDING")
+        if (enteredOtp.isBlank() || enteredOtp != booking.entryOtp) reject("Incorrect entry code.")
+        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        database.bookingDao().checkIn(bookingId, accountId, enteredOtp, time).requireOneChange()
+        database.notificationDao().insert(NotificationItem(
+            accountId = accountId,
+            title = "Vehicle Checked In",
+            message = "Vehicle ${booking.vehicleNo} successfully entered ${booking.parkingName} at $time."
+        ))
+    }
+
+    suspend fun verifyVehicleExit(bookingId: Long, enteredOtp: String): Boolean =
+        checkOut(bookingId, enteredOtp).isSuccess
+
+    suspend fun checkOut(
+        bookingId: Long, enteredOtp: String, confirmation: LedgerConfirmation? = null
+    ): Result<Unit> = mutate(confirmation) { profile ->
+        val booking = bookingForTransition(bookingId, "ACTIVE")
+        if (enteredOtp.isBlank() || enteredOtp != booking.exitOtp) reject("Incorrect exit code.")
+        if (!booking.isEscrow && confirmation != null) reject("Direct payment was already settled.")
+        val listing = listingFor(booking.parkingId, reserving = false, confirmation = confirmation)
+        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        database.bookingDao().checkOut(bookingId, accountId, enteredOtp, time).requireOneChange()
+
+        // The hold already debited the driver. Only a supplied snapshot changes that balance.
+        if (confirmation != null) updateBalance(profile, 0.0, confirmation)
+        if (booking.isEscrow) {
+            recordLedger(
+                booking.amount, "ESCROW_RELEASE",
+                "Escrow Released: Booking #$bookingId payment sent to operator", confirmation
             )
-            database.bookingDao().update(updatedBooking)
-
-            database.notificationDao().insert(NotificationItem(
-                accountId = accountId,
-                title = "Vehicle Checked In",
-                message = "Vehicle ${booking.vehicleNo} successfully entered ${booking.parkingName} at ${currentTime}."
-            ))
-            return@withContext true
         }
-        return@withContext false
+        updateCapacity(listing, 1, confirmation)
+        database.notificationDao().insert(NotificationItem(
+            accountId = accountId,
+            title = "Vehicle Checked Out",
+            message = "Vehicle ${booking.vehicleNo} exited ${booking.parkingName} at $time. Transaction Completed!"
+        ))
     }
 
-    suspend fun verifyVehicleExit(bookingId: Long, enteredOtp: String): Boolean = withContext(Dispatchers.IO) {
-        val booking = database.bookingDao().getById(bookingId, accountId) ?: return@withContext false
-        if (booking.status == "ACTIVE" && booking.exitOtp == enteredOtp) {
-            val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
-            val currentTime = sdf.format(Date())
-            
-            val updatedBooking = booking.copy(
-                status = "COMPLETED",
-                exitTime = currentTime
-            )
-            database.bookingDao().update(updatedBooking)
-
-            // Release escrow to owner
-            if (booking.isEscrow) {
-                database.walletDao().insertTransaction(WalletTransaction(
-                    accountId = accountId,
-                    amount = booking.amount,
-                    type = "ESCROW_RELEASE",
-                    description = "Escrow Released: Booking #${bookingId} payment sent to operator"
-                ))
-            }
-
-            // Free the slot
-            val listing = database.parkingDao().getById(booking.parkingId, accountId)
-            if (listing != null) {
-                database.parkingDao().updateSlots(listing.id, accountId, listing.availableSlots + 1)
-            }
-
-            database.notificationDao().insert(NotificationItem(
-                accountId = accountId,
-                title = "Vehicle Checked Out",
-                message = "Vehicle ${booking.vehicleNo} exited ${booking.parkingName} at ${currentTime}. Transaction Completed!"
-            ))
-            return@withContext true
-        }
-        return@withContext false
-    }
-
-    suspend fun cancelBooking(bookingId: Long) = withContext(Dispatchers.IO) {
-        val booking = database.bookingDao().getById(bookingId, accountId) ?: return@withContext
-        if (booking.status == "PENDING") {
-            val updatedBooking = booking.copy(status = "CANCELLED")
-            database.bookingDao().update(updatedBooking)
-
-            // Refund wallet
-            val profile = database.userProfileDao().getProfile(accountId)
-            if (profile != null) {
-                val newBalance = profile.walletBalance + booking.amount
-                database.userProfileDao().updateBalance(profile.email, newBalance)
-
-                database.walletDao().insertTransaction(WalletTransaction(
-                    accountId = accountId,
-                    amount = booking.amount,
-                    type = "CREDIT",
-                    description = "Refund: Cancelled Booking #${bookingId}"
-                ))
-            }
-
-            // Free the slot
-            val listing = database.parkingDao().getById(booking.parkingId, accountId)
-            if (listing != null) {
-                database.parkingDao().updateSlots(listing.id, accountId, listing.availableSlots + 1)
-            }
-
-            database.notificationDao().insert(NotificationItem(
-                accountId = accountId,
-                title = "Booking Cancelled",
-                message = "Your booking #${bookingId} has been cancelled and ₹${booking.amount} refunded to your wallet."
-            ))
-        }
+    suspend fun cancelBooking(
+        bookingId: Long, confirmation: LedgerConfirmation? = null
+    ): Result<Unit> = mutate(confirmation) { profile ->
+        val booking = bookingForTransition(bookingId, "PENDING")
+        val listing = listingFor(booking.parkingId, reserving = false, confirmation = confirmation)
+        database.bookingDao().cancel(bookingId, accountId).requireOneChange()
+        updateBalance(profile, booking.amount, confirmation)
+        recordLedger(booking.amount, "CREDIT", "Refund: Cancelled Booking #$bookingId", confirmation)
+        updateCapacity(listing, 1, confirmation)
+        database.notificationDao().insert(NotificationItem(
+            accountId = accountId,
+            title = "Booking Cancelled",
+            message = "Your booking #$bookingId has been cancelled and ₹${booking.amount} refunded to your wallet."
+        ))
     }
 
     // --- Wallet Functions ---
-    suspend fun addWalletFunds(amount: Double) = withContext(Dispatchers.IO) {
-        val profile = database.userProfileDao().getProfile(accountId)
-        if (profile != null) {
-            val newBalance = profile.walletBalance + amount
-            database.userProfileDao().updateBalance(profile.email, newBalance)
-
-            database.walletDao().insertTransaction(WalletTransaction(
-                accountId = accountId,
-                amount = amount,
-                type = "CREDIT",
-                description = "Self Wallet Reload"
-            ))
-
-            database.notificationDao().insert(NotificationItem(
-                accountId = accountId,
-                title = "Wallet Reloaded",
-                message = "₹${amount} successfully credited to your OPACLY digital wallet."
-            ))
-        }
+    suspend fun addWalletFunds(
+        amount: Double, confirmation: LedgerConfirmation? = null
+    ): Result<Unit> = mutate(confirmation) { profile ->
+        validateAmount(amount)
+        updateBalance(profile, amount, confirmation)
+        recordLedger(amount, "CREDIT", "Self Wallet Reload", confirmation)
+        database.notificationDao().insert(NotificationItem(
+            accountId = accountId,
+            title = "Wallet Reloaded",
+            message = "₹$amount successfully credited to your OPACLY digital wallet."
+        ))
     }
 }

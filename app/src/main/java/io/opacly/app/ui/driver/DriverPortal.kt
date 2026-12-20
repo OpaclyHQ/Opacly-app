@@ -66,6 +66,18 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 @Composable
+private fun MutationFeedback(viewModel: ParkingViewModel) {
+    val context = LocalContext.current
+    val error by viewModel.mutationError.collectAsStateWithLifecycle()
+    LaunchedEffect(error) {
+        error?.let {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            viewModel.clearMutationError()
+        }
+    }
+}
+
+@Composable
 fun DriverPortal(
     viewModel: ParkingViewModel,
     onLogOut: () -> Unit,
@@ -78,6 +90,7 @@ fun DriverPortal(
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     var selectedTab by remember(profile?.email) { mutableStateOf(0) } // 0: Map, 1: Bookings, 2: Wallet, 3: AI, 4: Profile
 
+    MutationFeedback(viewModel)
     Scaffold(
         containerColor = colors.canvasEditorial,
         topBar = {
@@ -495,6 +508,8 @@ fun BookingSetupScreen(
         return
     }
 
+    MutationFeedback(viewModel)
+    val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
     var selectedVehicle by remember { mutableStateOf("") }
     var selectedHours by remember { mutableStateOf(2) }
     var useEscrow by remember { mutableStateOf(true) }
@@ -731,7 +746,7 @@ fun BookingSetupScreen(
                         )
                     }
                 },
-                enabled = selectedVehicle.isNotBlank() && isBalanceSufficient,
+                enabled = !pending && selectedVehicle.isNotBlank() && isBalanceSufficient,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.brandPurple,
                     contentColor = colors.brandChartreuse
@@ -926,6 +941,7 @@ fun BookingCard(
         }
 
         if (booking.status == "PENDING" || booking.status == "ACTIVE") {
+            val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
             Spacer(modifier = Modifier.height(12.dp))
             Surface(
                 color = colors.surfaceElevated,
@@ -962,7 +978,9 @@ fun BookingCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (booking.status == "PENDING") {
+                if (pending) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else if (booking.status == "PENDING") {
                     GlassButton(
                         text = "Scan Entry QR",
                         onClick = onScanEntry,
@@ -996,6 +1014,7 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
     val colors = OpaclyTheme.colors
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     val transactions by viewModel.walletTransactions.collectAsStateWithLifecycle()
+    val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
     var customAmount by remember { mutableStateOf("") }
 
     Column(
@@ -1048,9 +1067,10 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable {
-                                    viewModel.addFunds(amt.toDouble())
-                                    Toast.makeText(context, "Added ₹$amt to wallet.", Toast.LENGTH_SHORT).show()
+                                .clickable(enabled = !pending) {
+                                    viewModel.addFunds(amt.toDouble()) {
+                                        Toast.makeText(context, "Added ₹$amt to wallet.", Toast.LENGTH_SHORT).show()
+                                    }
                                 },
                             shape = OpaclyShapes.ButtonShapeSmall,
                             color = Color.White.copy(alpha = 0.14f)
@@ -1082,6 +1102,7 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
         ) {
             OutlinedTextField(
                 value = customAmount,
+                enabled = !pending,
                 onValueChange = { customAmount = it },
                 placeholder = { Text("Custom amount (₹)", fontFamily = InterFontFamily) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1093,10 +1114,11 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
                 text = "Add",
                 onClick = {
                     val amt = customAmount.toDoubleOrNull()
-                    if (amt != null && amt > 0) {
-                        viewModel.addFunds(amt)
-                        customAmount = ""
-                        Toast.makeText(context, "Added ₹${amt.toInt()} to wallet.", Toast.LENGTH_SHORT).show()
+                    if (!pending && amt != null) {
+                        viewModel.addFunds(amt) {
+                            customAmount = ""
+                            Toast.makeText(context, "Added ₹${amt.toInt()} to wallet.", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 },
                 modifier = Modifier.width(90.dp)
