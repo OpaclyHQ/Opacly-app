@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import io.opacly.app.data.*
 import io.opacly.app.data.security.SecureStorage
 import io.opacly.app.data.network.RetrofitClient
+import io.opacly.app.data.network.OpaclyApi
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.RegisterRequest
@@ -22,37 +23,59 @@ import io.opacly.app.data.network.RegisterResponse
 import io.opacly.app.data.network.TokenResponse
 import io.opacly.app.data.network.AdminUserItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import retrofit2.Response
 import java.io.IOException
+import java.security.MessageDigest
 
-class ParkingViewModel(application: Application) : AndroidViewModel(application) {
+internal interface SessionTokens {
+    fun get(): String?
+    fun save(token: String)
+    fun clear()
+}
 
-    private val repository = ParkingRepository.getInstance(application)
+class ParkingViewModel internal constructor(
+    application: Application,
+    private val database: AppDatabase,
+    api: OpaclyApi?,
+    private val tokens: SessionTokens,
+    private val chat: suspend (String, String, String) -> String
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(
+        application, AppDatabase.getInstance(application), null,
+        object : SessionTokens {
+            override fun get() = SecureStorage.getToken(application)
+            override fun save(token: String) = SecureStorage.saveToken(application, token)
+            override fun clear() = SecureStorage.clearToken(application)
+        },
+        ::requestChat
+    )
 
-    // Database states
-    val parkingListings: StateFlow<List<ParkingListing>> = repository.parkingListings
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val service by lazy { api ?: RetrofitClient.getApi(application) }
+    private val session = application.getSharedPreferences("opacly_session", Context.MODE_PRIVATE)
+    private var sessionScope = newSessionScope()
+    private var activeRepository: ParkingRepository? = null
 
-    val bookings: StateFlow<List<Booking>> = repository.bookings
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val vehicles: StateFlow<List<Vehicle>> = repository.vehicles
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val walletTransactions: StateFlow<List<WalletTransaction>> = repository.walletTransactions
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val notifications: StateFlow<List<NotificationItem>> = repository.notifications
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    // Navigation observes this flow. A cached profile alone is not a login.
-    private val authenticatedEmail = MutableStateFlow<String?>(null)
-    val userProfile: StateFlow<UserProfile?> =
-        combine(repository.userProfile, authenticatedEmail) { profile, email ->
-            profile?.takeIf { it.email == email }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    // Clear replayed data synchronously, even when its screen has no active collectors.
+    private val _parkingListings = MutableStateFlow<List<ParkingListing>>(emptyList())
+    val parkingListings = _parkingListings.asStateFlow()
+    private val _bookings = MutableStateFlow<List<Booking>>(emptyList())
+    val bookings = _bookings.asStateFlow()
+    private val _vehicles = MutableStateFlow<List<Vehicle>>(emptyList())
+    val vehicles = _vehicles.asStateFlow()
+    private val _walletTransactions = MutableStateFlow<List<WalletTransaction>>(emptyList())
+    val walletTransactions = _walletTransactions.asStateFlow()
+    private val _notifications = MutableStateFlow<List<NotificationItem>>(emptyList())
+    val notifications = _notifications.asStateFlow()
+    private val _userProfile = MutableStateFlow<UserProfile?>(null)
+    val userProfile = _userProfile.asStateFlow()
 
     // Network connectivity monitoring state
     private val _isOnline = MutableStateFlow(true)
@@ -72,7 +95,7 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     val isUsingMockBackend: StateFlow<Boolean> = _isUsingMockBackend.asStateFlow()
 
     // Feature Flags State
-    private val _featureFlags = MutableStateFlow<List<FeatureFlag>>(
+    private val defaultFlags =
         listOf(
             FeatureFlag("biometrics_enabled", true, "Enable biometric lock features"),
             FeatureFlag("ai_pricing_enabled", true, "Enable dynamic dynamic AI predictions"),
@@ -81,7 +104,7 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
             FeatureFlag("maintenance_mode", false, "Disable non-critical booking pathways"),
             FeatureFlag("seed_accounts_quickfill_enabled", false, "Enable developer quick-fill seed panel on auth screen")
         )
-    )
+    private val _featureFlags = MutableStateFlow(defaultFlags)
     val featureFlags: StateFlow<List<FeatureFlag>> = _featureFlags.asStateFlow()
 
     // Admin Panel User List State
@@ -89,9 +112,9 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     val adminUsersList: StateFlow<List<AdminUserItem>> = _adminUsersList.asStateFlow()
 
     // Gemini Chat state
-    private val _chatMessages = MutableStateFlow<List<ChatMessage>>(
+    private val initialMessages =
         listOf(ChatMessage("Hi there! I am your OPACLY AI Assistant. How can I help you discover, book, or manage parking slots today?", false))
-    )
+    private val _chatMessages = MutableStateFlow(initialMessages)
     val chatMessages: StateFlow<List<ChatMessage>> = _chatMessages.asStateFlow()
 
     private val _isChatLoading = MutableStateFlow(false)
@@ -99,17 +122,84 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         monitorNetwork()
-        fetchFeatureFlags()
-        fetchAdminUsers()
         checkSavedSession()
     }
 
+    private fun newSessionScope() = CoroutineScope(
+        viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job])
+    )
+
+    // Bind the server-provided email to this specific token without copying the token to disk.
+    private fun sessionKey(token: String): String =
+        android.util.Base64.encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(token.toByteArray()), android.util.Base64.NO_WRAP
+        )
+
     private fun checkSavedSession() {
-        viewModelScope.launch {
-            val token = SecureStorage.getToken(getApplication())
-            _isUsingMockBackend.value = token?.startsWith("mock_") == true
-            if (token.isLoginToken()) authenticatedEmail.value = repository.getProfile()?.email
+        sessionScope.launch {
+            val token = tokens.get()?.takeIf { it.isLoginToken() }
+            val email = token?.let { session.getString(sessionKey(it), null) }
+            val profile = email?.takeIf { it.isNotBlank() }?.let { database.userProfileDao().getProfile(it) }
+            ensureActive()
+            if (profile != null) {
+                activate(profile)
+            } else {
+                // A legacy token has no reliable association with any one v2 profile.
+                clearCredentials()
+                fetchFeatureFlags()
+            }
         }
+    }
+
+    private fun clearCredentials() {
+        session.edit().clear().apply()
+        tokens.clear()
+    }
+
+    private fun resetSession() {
+        sessionScope.cancel()
+        sessionScope = newSessionScope()
+        activeRepository = null
+        clearCredentials()
+        _userProfile.value = null
+        _parkingListings.value = emptyList()
+        _bookings.value = emptyList()
+        _vehicles.value = emptyList()
+        _walletTransactions.value = emptyList()
+        _notifications.value = emptyList()
+        _adminUsersList.value = emptyList()
+        _featureFlags.value = defaultFlags
+        _chatMessages.value = initialMessages
+        _isChatLoading.value = false
+        _isUsingMockBackend.value = false
+    }
+
+    private fun <T> observe(source: Flow<T>, state: MutableStateFlow<T>) {
+        sessionScope.launch {
+            source.collect {
+                ensureActive()
+                state.value = it
+            }
+        }
+    }
+
+    private fun activate(profile: UserProfile) {
+        val repository = ParkingRepository(database, profile.email)
+        activeRepository = repository
+        _userProfile.value = profile
+        observe(repository.userProfile, _userProfile)
+        observe(repository.parkingListings, _parkingListings)
+        observe(repository.bookings, _bookings)
+        observe(repository.vehicles, _vehicles)
+        observe(repository.walletTransactions, _walletTransactions)
+        observe(repository.notifications, _notifications)
+        fetchFeatureFlags()
+        if (profile.role == "ADMIN") fetchAdminUsers()
+    }
+
+    private fun withAccount(action: suspend (ParkingRepository) -> Unit) {
+        val repository = activeRepository ?: return
+        sessionScope.launch { action(repository) }
     }
 
     private fun monitorNetwork() {
@@ -155,26 +245,36 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     // --- Actions ---
 
     fun loginUser(email: String, password: String, onResult: (UserProfile?) -> Unit) {
-        viewModelScope.launch {
-            authenticatedEmail.value = null
+        resetSession()
+        sessionScope.launch {
             val trimmedEmail = email.trim()
-            val profile = try {
-                val response = RetrofitClient.getApi(getApplication()).login(trimmedEmail, password)
+            var profile: UserProfile? = null
+            try {
+                val response = service.login(trimmedEmail, password)
+                ensureActive()
                 response.authenticatedProfile { token, user ->
-                    SecureStorage.saveToken(getApplication(), token)
-                    repository.saveProfile(user)
+                    val repository = ParkingRepository(database, user.email)
+                    val previous = repository.getProfile()
+                    val current = user.copy(
+                        isBiometricEnabled = previous?.isBiometricEnabled ?: false,
+                        vendorType = previous?.vendorType
+                    )
+                    repository.saveProfile(current)
+                    ensureActive()
+                    tokens.save(token)
+                    session.edit().putString(sessionKey(token), user.email).apply()
+                    profile = current
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                null
+                ensureActive()
+                clearCredentials()
             }
-            if (profile != null) {
-                authenticatedEmail.value = profile.email
-                _isUsingMockBackend.value = false
-                onResult(profile)
-                fetchFeatureFlags()
-                fetchAdminUsers()
+            ensureActive()
+            profile?.let { signedIn ->
+                activate(signedIn)
+                onResult(signedIn)
                 return@launch
             }
 
@@ -198,14 +298,17 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
                     "vendor@demo.io" -> "Demo Vendor"
                     else -> "User"
                 }
-                SecureStorage.saveToken(getApplication(), "mock_token_${trimmedEmail}")
-                repository.seedDemoPrototypeIfEmpty()
-                repository.saveProfile(UserProfile(
-                    email = trimmedEmail,
+                tokens.save("mock_token_${trimmedEmail}")
+                val demoAccount = "demo:$trimmedEmail"
+                val demo = ParkingRepository(database, demoAccount)
+                demo.seedDemoPrototypeIfEmpty()
+                demo.saveProfile(UserProfile(
+                    email = demoAccount,
                     name = displayName,
                     role = mockRole,
                     walletBalance = if (trimmedEmail == "customer@demo.io") 1500.0 else 0.0
                 ))
+                ensureActive()
                 _isUsingMockBackend.value = true
             }
             onResult(null)
@@ -213,39 +316,37 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     internal fun registerUser(request: RegisterRequest, onResult: (RegistrationResult) -> Unit) {
-        viewModelScope.launch {
+        sessionScope.launch {
             val result = submitRegistration(request) {
-                RetrofitClient.getApi(getApplication()).register(it)
+                service.register(it)
             }
+            ensureActive()
             onResult(result)
         }
     }
 
     fun logOut(onComplete: () -> Unit) {
-        viewModelScope.launch {
-            authenticatedEmail.value = null
-            SecureStorage.clearToken(getApplication())
-            repository.clearProfile()
-            _isUsingMockBackend.value = false
-            onComplete()
-        }
+        resetSession()
+        onComplete()
     }
 
     fun fetchFeatureFlags() {
-        viewModelScope.launch {
+        sessionScope.launch {
             try {
-                val response = RetrofitClient.getApi(getApplication()).getFeatureFlags()
+                val response = service.getFeatureFlags()
+                ensureActive()
                 if (response.isSuccessful && response.body() != null) {
                     _featureFlags.value = response.body()!!
                 }
             } catch (e: Exception) {
+                ensureActive()
                 e.printStackTrace()
             }
         }
     }
 
     fun updateFeatureFlag(name: String, value: Boolean, onComplete: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
+        sessionScope.launch {
             // Update local state first (Optimistic UI update)
             val updatedList = _featureFlags.value.map {
                 if (it.name == name) it.copy(value = value) else it
@@ -253,10 +354,11 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
             _featureFlags.value = updatedList
 
             try {
-                val response = RetrofitClient.getApi(getApplication()).updateFeatureFlag(
+                val response = service.updateFeatureFlag(
                     name,
                     FeatureFlagUpdateRequest(value)
                 )
+                ensureActive()
                 if (response.isSuccessful && response.body() != null) {
                     // Sync state from server response
                     val serverFlags = _featureFlags.value.map {
@@ -267,6 +369,7 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
                     return@launch
                 }
             } catch (e: Exception) {
+                ensureActive()
                 e.printStackTrace()
             }
             // Keep local updated state as fallback
@@ -275,14 +378,17 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun fetchAdminUsers() {
-        viewModelScope.launch {
+        if (userProfile.value?.role != "ADMIN") return
+        sessionScope.launch {
             try {
-                val response = RetrofitClient.getApi(getApplication()).getUsers()
+                val response = service.getUsers()
+                ensureActive()
                 if (response.isSuccessful && response.body() != null) {
                     _adminUsersList.value = response.body()!!
                     return@launch
                 }
             } catch (e: Exception) {
+                ensureActive()
                 e.printStackTrace()
             }
             // Fallback mock users list matching seed accounts
@@ -296,19 +402,21 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteAdminUser(email: String, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
+        sessionScope.launch {
             if (email == "opacly.main.1@gmail.com") {
                 onResult(false, "Critical Failure: Primary Administrator cannot be modified or deleted.")
                 return@launch
             }
             try {
-                val response = RetrofitClient.getApi(getApplication()).deleteUser(email)
+                val response = service.deleteUser(email)
+                ensureActive()
                 if (response.isSuccessful) {
                     _adminUsersList.value = _adminUsersList.value.filter { it.email != email }
                     onResult(true, "User deleted successfully.")
                     return@launch
                 }
             } catch (e: Exception) {
+                ensureActive()
                 e.printStackTrace()
             }
 
@@ -319,70 +427,51 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun switchRole(role: String) {
-        viewModelScope.launch {
-            val current = repository.getProfile()
-            if (current != null) {
-                repository.saveProfile(current.copy(role = role))
-            } else {
-                repository.saveProfile(UserProfile(
-                    email = "demo.admin@demo.io",
-                    name = "Demo Admin",
-                    role = role
-                ))
-            }
+        withAccount { repository ->
+            val current = repository.getProfile() ?: return@withAccount
+            repository.saveProfile(current.copy(role = role))
         }
     }
 
     fun updateBiometric(enabled: Boolean) {
-        viewModelScope.launch {
-            val current = repository.getProfile()
-            if (current != null) {
-                repository.updateBiometric(current.email, enabled)
-            }
-        }
+        withAccount { it.updateBiometric(enabled) }
     }
 
     fun addVehicle(licensePlate: String, type: String) {
-        viewModelScope.launch {
-            repository.addVehicle(Vehicle(licensePlate, type))
-        }
+        withAccount { it.addVehicle(Vehicle(licensePlate, type)) }
     }
 
     fun deleteVehicle(vehicle: Vehicle) {
-        viewModelScope.launch {
-            repository.deleteVehicle(vehicle)
-        }
+        withAccount { it.deleteVehicle(vehicle) }
     }
 
     fun addFunds(amount: Double) {
-        viewModelScope.launch {
-            repository.addWalletFunds(amount)
-        }
+        withAccount { it.addWalletFunds(amount) }
     }
 
     fun reserveSlot(parkingId: String, vehicleNo: String, fromTime: String, toTime: String, amount: Double, isEscrow: Boolean = true, onComplete: (Long) -> Unit) {
-        viewModelScope.launch {
+        withAccount { repository ->
             val bookingId = repository.createBooking(parkingId, vehicleNo, fromTime, toTime, amount, isEscrow)
             onComplete(bookingId)
         }
     }
 
     suspend fun checkInVehicle(bookingId: Long, enteredOtp: String): Boolean {
-        return repository.verifyVehicleEntry(bookingId, enteredOtp)
+        val repository = activeRepository ?: return false
+        return sessionScope.async { repository.verifyVehicleEntry(bookingId, enteredOtp) }.await()
     }
 
     suspend fun checkOutVehicle(bookingId: Long, enteredOtp: String): Boolean {
-        return repository.verifyVehicleExit(bookingId, enteredOtp)
+        val repository = activeRepository ?: return false
+        return sessionScope.async { repository.verifyVehicleExit(bookingId, enteredOtp) }.await()
     }
 
     fun cancelBooking(bookingId: Long) {
-        viewModelScope.launch {
-            repository.cancelBooking(bookingId)
-        }
+        withAccount { it.cancelBooking(bookingId) }
     }
 
     fun addListing(name: String, address: String, rate: Double, slots: Int, lat: Double, lng: Double) {
-        viewModelScope.launch {
+        withAccount { repository ->
             val id = "listing_" + System.currentTimeMillis()
             val listing = ParkingListing(id, name, address, lat, lng, rate, slots, slots)
             repository.addListing(listing)
@@ -390,14 +479,12 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteListing(id: String) {
-        viewModelScope.launch {
-            repository.deleteListing(id)
-        }
+        withAccount { it.deleteListing(id) }
     }
 
     // AI-Assisted dynamic pricing recommendation from Gemini Pro
     fun getAiPricingRecommendation(listingId: String, onRecommendationReady: (String, Double) -> Unit) {
-        viewModelScope.launch {
+        sessionScope.launch {
             val listing = parkingListings.value.find { it.id == listingId } ?: return@launch
             _isChatLoading.value = true
             
@@ -418,6 +505,7 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
 
             val systemInstruction = "You are OPACLY's AI parking pricing coordinator. You recommend fair dynamic pricing based on occupancy."
             val recommendation = GeminiService.getHighThinkingResponse(prompt, systemInstruction)
+            ensureActive()
             
             // Try to extract recommended rate from the text
             var recommendedRate = listing.ratePerHour
@@ -436,15 +524,15 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun saveDynamicPricing(listingId: String, newRate: Double) {
-        viewModelScope.launch {
-            val listing = parkingListings.value.find { it.id == listingId } ?: return@launch
+        withAccount { repository ->
+            val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
             repository.updateListing(listing.copy(ratePerHour = newRate, isAiPricingEnabled = true))
         }
     }
 
     fun disableDynamicPricing(listingId: String) {
-        viewModelScope.launch {
-            val listing = parkingListings.value.find { it.id == listingId } ?: return@launch
+        withAccount { repository ->
+            val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
             repository.updateListing(listing.copy(ratePerHour = listing.originalRate, isAiPricingEnabled = false))
         }
     }
@@ -458,14 +546,14 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun askGemini(prompt: String, mode: String = "low_latency") {
-        if (prompt.isBlank()) return
+        if (activeRepository == null || prompt.isBlank()) return
         
         val userMsg = ChatMessage(prompt, true)
         _chatMessages.value = _chatMessages.value + userMsg
         _isChatLoading.value = true
         val name = userProfile.value?.name ?: "Dharmendra Kumar"
 
-        viewModelScope.launch {
+        sessionScope.launch {
             val systemInstruction = """
                 You are the OPACLY assistant for smart parking in India.
                 Help drivers, parking operators, and administrators with booking discovery, OTP-verified entry and exit, escrow-protected payments, and wallet balances.
@@ -473,19 +561,21 @@ class ParkingViewModel(application: Application) : AndroidViewModel(application)
                 Address $name directly.
             """.trimIndent()
 
-            val reply = when (mode) {
-                "low_latency" -> GeminiService.getLowLatencyResponse(prompt, systemInstruction)
-                "high_thinking" -> GeminiService.getHighThinkingResponse(prompt, systemInstruction)
-                "search" -> GeminiService.getSearchGroundingResponse(prompt, systemInstruction, useMaps = false)
-                "maps" -> GeminiService.getSearchGroundingResponse(prompt, systemInstruction, useMaps = true)
-                else -> GeminiService.getLowLatencyResponse(prompt, systemInstruction)
-            }
+            val reply = chat(prompt, systemInstruction, mode)
+            ensureActive()
 
             val assistantMsg = ChatMessage(reply, false)
             _chatMessages.value = _chatMessages.value + assistantMsg
             _isChatLoading.value = false
         }
     }
+}
+
+private suspend fun requestChat(prompt: String, instruction: String, mode: String) = when (mode) {
+    "high_thinking" -> GeminiService.getHighThinkingResponse(prompt, instruction)
+    "search" -> GeminiService.getSearchGroundingResponse(prompt, instruction, useMaps = false)
+    "maps" -> GeminiService.getSearchGroundingResponse(prompt, instruction, useMaps = true)
+    else -> GeminiService.getLowLatencyResponse(prompt, instruction)
 }
 
 internal enum class RegistrationResult(val message: String) {

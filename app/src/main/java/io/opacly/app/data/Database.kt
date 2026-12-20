@@ -4,7 +4,10 @@ package io.opacly.app.data
 // [SPEC VERIFIED: /.app/app_loading_empty_offline.md - SQLite Room Database local persistence]
 // [SPEC VERIFIED: /.app/app_booking.md - Booking Lifecycle states: PENDING, ACTIVE, COMPLETED, CANCELLED]
 // [SPEC VERIFIED: /.app/app_payment_wallet_escrow.md - Escrow and Wallet transaction types]
+import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "parking_listings")
@@ -18,7 +21,9 @@ data class ParkingListing(
     val totalSlots: Int,
     val availableSlots: Int,
     val isAiPricingEnabled: Boolean = false,
-    val originalRate: Double = ratePerHour
+    val originalRate: Double = ratePerHour,
+    @ColumnInfo(defaultValue = "''") val accountId: String = "",
+    @ColumnInfo(defaultValue = "0") val isPublic: Boolean = false
 )
 
 @Entity(tableName = "bookings")
@@ -36,13 +41,15 @@ data class Booking(
     val entryOtp: String,
     val exitOtp: String,
     val isEscrow: Boolean = true,
-    val dateStr: String
+    val dateStr: String,
+    @ColumnInfo(defaultValue = "''") val accountId: String = ""
 )
 
-@Entity(tableName = "vehicles")
+@Entity(tableName = "vehicles", primaryKeys = ["accountId", "licensePlate"])
 data class Vehicle(
-    @PrimaryKey val licensePlate: String,
-    val type: String // "Car", "SUV", "Bike"
+    val licensePlate: String,
+    val type: String, // "Car", "SUV", "Bike"
+    val accountId: String = ""
 )
 
 @Entity(tableName = "wallet_transactions")
@@ -51,7 +58,8 @@ data class WalletTransaction(
     val amount: Double,
     val type: String, // "CREDIT", "DEBIT", "ESCROW_HOLD", "ESCROW_RELEASE"
     val description: String,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "''") val accountId: String = ""
 )
 
 @Entity(tableName = "notifications")
@@ -60,7 +68,8 @@ data class NotificationItem(
     val title: String,
     val message: String,
     val timestamp: Long = System.currentTimeMillis(),
-    val isRead: Boolean = false
+    val isRead: Boolean = false,
+    @ColumnInfo(defaultValue = "''") val accountId: String = ""
 )
 
 @Entity(tableName = "user_profile")
@@ -75,26 +84,29 @@ data class UserProfile(
 
 @Dao
 interface ParkingDao {
-    @Query("SELECT * FROM parking_listings")
-    fun getAll(): Flow<List<ParkingListing>>
+    @Query("SELECT * FROM parking_listings WHERE isPublic = 1 OR accountId = :accountId")
+    fun getAll(accountId: String): Flow<List<ParkingListing>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(listings: List<ParkingListing>)
 
-    @Update
-    suspend fun update(listing: ParkingListing)
+    @Query("UPDATE parking_listings SET ratePerHour = :rate, isAiPricingEnabled = :enabled WHERE id = :id AND accountId = :accountId")
+    suspend fun updateRate(id: String, accountId: String, rate: Double, enabled: Boolean)
 
-    @Query("SELECT * FROM parking_listings WHERE id = :id")
-    suspend fun getById(id: String): ParkingListing?
+    @Query("UPDATE parking_listings SET availableSlots = :slots WHERE id = :id AND (isPublic = 1 OR accountId = :accountId)")
+    suspend fun updateSlots(id: String, accountId: String, slots: Int)
+
+    @Query("SELECT * FROM parking_listings WHERE id = :id AND (isPublic = 1 OR accountId = :accountId)")
+    suspend fun getById(id: String, accountId: String): ParkingListing?
     
-    @Query("DELETE FROM parking_listings WHERE id = :id")
-    suspend fun deleteById(id: String)
+    @Query("DELETE FROM parking_listings WHERE id = :id AND accountId = :accountId")
+    suspend fun deleteById(id: String, accountId: String)
 }
 
 @Dao
 interface BookingDao {
-    @Query("SELECT * FROM bookings ORDER BY id DESC")
-    fun getAll(): Flow<List<Booking>>
+    @Query("SELECT * FROM bookings WHERE accountId = :accountId ORDER BY id DESC")
+    fun getAll(accountId: String): Flow<List<Booking>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(booking: Booking): Long
@@ -102,14 +114,14 @@ interface BookingDao {
     @Update
     suspend fun update(booking: Booking)
 
-    @Query("SELECT * FROM bookings WHERE id = :id")
-    suspend fun getById(id: Long): Booking?
+    @Query("SELECT * FROM bookings WHERE id = :id AND accountId = :accountId")
+    suspend fun getById(id: Long, accountId: String): Booking?
 }
 
 @Dao
 interface VehicleDao {
-    @Query("SELECT * FROM vehicles")
-    fun getAll(): Flow<List<Vehicle>>
+    @Query("SELECT * FROM vehicles WHERE accountId = :accountId")
+    fun getAll(accountId: String): Flow<List<Vehicle>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(vehicle: Vehicle)
@@ -120,8 +132,8 @@ interface VehicleDao {
 
 @Dao
 interface WalletDao {
-    @Query("SELECT * FROM wallet_transactions ORDER BY id DESC")
-    fun getAllTransactions(): Flow<List<WalletTransaction>>
+    @Query("SELECT * FROM wallet_transactions WHERE accountId = :accountId ORDER BY id DESC")
+    fun getAllTransactions(accountId: String): Flow<List<WalletTransaction>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransaction(tx: WalletTransaction)
@@ -129,23 +141,23 @@ interface WalletDao {
 
 @Dao
 interface NotificationDao {
-    @Query("SELECT * FROM notifications ORDER BY id DESC")
-    fun getAll(): Flow<List<NotificationItem>>
+    @Query("SELECT * FROM notifications WHERE accountId = :accountId ORDER BY id DESC")
+    fun getAll(accountId: String): Flow<List<NotificationItem>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(notification: NotificationItem)
 
-    @Query("UPDATE notifications SET isRead = 1 WHERE id = :id")
-    suspend fun markAsRead(id: Long)
+    @Query("UPDATE notifications SET isRead = 1 WHERE id = :id AND accountId = :accountId")
+    suspend fun markAsRead(id: Long, accountId: String)
 }
 
 @Dao
 interface UserProfileDao {
-    @Query("SELECT * FROM user_profile LIMIT 1")
-    fun getProfileFlow(): Flow<UserProfile?>
+    @Query("SELECT * FROM user_profile WHERE email = :email")
+    fun getProfileFlow(email: String): Flow<UserProfile?>
 
-    @Query("SELECT * FROM user_profile LIMIT 1")
-    suspend fun getProfile(): UserProfile?
+    @Query("SELECT * FROM user_profile WHERE email = :email")
+    suspend fun getProfile(email: String): UserProfile?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveProfile(profile: UserProfile)
@@ -155,9 +167,6 @@ interface UserProfileDao {
 
     @Query("UPDATE user_profile SET isBiometricEnabled = :enabled WHERE email = :email")
     suspend fun updateBiometric(email: String, enabled: Boolean)
-
-    @Query("DELETE FROM user_profile")
-    suspend fun clearProfile()
 }
 
 @Database(
@@ -169,10 +178,42 @@ interface UserProfileDao {
         NotificationItem::class,
         UserProfile::class
     ],
-    version = 2,
-    exportSchema = false
+    version = 3,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
+    companion object {
+        // V2 had no owner for these rows, even when just one profile remains.
+        // The empty account is reserved for unassigned data and cannot sign in.
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (table in listOf("parking_listings", "bookings", "wallet_transactions", "notifications")) {
+                    db.execSQL("ALTER TABLE $table ADD COLUMN accountId TEXT NOT NULL DEFAULT ''")
+                }
+                db.execSQL("ALTER TABLE parking_listings ADD COLUMN isPublic INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """CREATE TABLE vehicles_new (
+                        licensePlate TEXT NOT NULL, type TEXT NOT NULL, accountId TEXT NOT NULL,
+                        PRIMARY KEY(accountId, licensePlate))"""
+                )
+                db.execSQL("INSERT INTO vehicles_new SELECT licensePlate, type, '' FROM vehicles")
+                db.execSQL("DROP TABLE vehicles")
+                db.execSQL("ALTER TABLE vehicles_new RENAME TO vehicles")
+            }
+        }
+
+        internal fun open(context: Context, name: String): AppDatabase =
+            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
+                .addMigrations(MIGRATION_2_3)
+                .build()
+
+        @Volatile private var instance: AppDatabase? = null
+
+        fun getInstance(context: Context): AppDatabase = instance ?: synchronized(this) {
+            instance ?: open(context, "opacly_database").also { instance = it }
+        }
+    }
+
     abstract fun parkingDao(): ParkingDao
     abstract fun bookingDao(): BookingDao
     abstract fun vehicleDao(): VehicleDao
