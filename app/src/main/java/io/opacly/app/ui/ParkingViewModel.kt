@@ -76,6 +76,10 @@ class ParkingViewModel internal constructor(
     val notifications = _notifications.asStateFlow()
     private val _userProfile = MutableStateFlow<UserProfile?>(null)
     val userProfile = _userProfile.asStateFlow()
+    private val _mutationPending = MutableStateFlow(false)
+    val mutationPending = _mutationPending.asStateFlow()
+    private val _mutationError = MutableStateFlow<String?>(null)
+    val mutationError = _mutationError.asStateFlow()
 
     // Network connectivity monitoring state
     private val _isOnline = MutableStateFlow(true)
@@ -161,6 +165,8 @@ class ParkingViewModel internal constructor(
         sessionScope = newSessionScope()
         activeRepository = null
         clearCredentials()
+        _mutationPending.value = false
+        _mutationError.value = null
         _userProfile.value = null
         _parkingListings.value = emptyList()
         _bookings.value = emptyList()
@@ -445,29 +451,54 @@ class ParkingViewModel internal constructor(
         withAccount { it.deleteVehicle(vehicle) }
     }
 
-    fun addFunds(amount: Double) {
-        withAccount { it.addWalletFunds(amount) }
+    fun clearMutationError() {
+        _mutationError.value = null
+    }
+
+    private suspend fun <T : Any> ParkingRepository.runMutation(action: suspend () -> Result<T>): T? {
+        if (activeRepository !== this || !_mutationPending.compareAndSet(false, true)) return null
+        try {
+            val result = action()
+            if (activeRepository !== this) return null
+            _mutationError.value = result.exceptionOrNull()?.message
+            return result.getOrNull()
+        } finally {
+            if (activeRepository === this) _mutationPending.value = false
+        }
+    }
+
+    fun addFunds(amount: Double, onComplete: () -> Unit = {}) {
+        withAccount { repository ->
+            repository.runMutation { repository.addWalletFunds(amount) }?.let { onComplete() }
+        }
     }
 
     fun reserveSlot(parkingId: String, vehicleNo: String, fromTime: String, toTime: String, amount: Double, isEscrow: Boolean = true, onComplete: (Long) -> Unit) {
         withAccount { repository ->
-            val bookingId = repository.createBooking(parkingId, vehicleNo, fromTime, toTime, amount, isEscrow)
-            onComplete(bookingId)
+            repository.runMutation {
+                repository.createBooking(parkingId, vehicleNo, fromTime, toTime, amount, isEscrow)
+            }?.let(onComplete)
         }
     }
 
     suspend fun checkInVehicle(bookingId: Long, enteredOtp: String): Boolean {
         val repository = activeRepository ?: return false
-        return sessionScope.async { repository.verifyVehicleEntry(bookingId, enteredOtp) }.await()
+        return sessionScope.async {
+            repository.runMutation { repository.checkIn(bookingId, enteredOtp) } != null
+        }.await()
     }
 
     suspend fun checkOutVehicle(bookingId: Long, enteredOtp: String): Boolean {
         val repository = activeRepository ?: return false
-        return sessionScope.async { repository.verifyVehicleExit(bookingId, enteredOtp) }.await()
+        return sessionScope.async {
+            repository.runMutation { repository.checkOut(bookingId, enteredOtp) } != null
+        }.await()
     }
 
     fun cancelBooking(bookingId: Long) {
-        withAccount { it.cancelBooking(bookingId) }
+        withAccount { repository ->
+            repository.runMutation { repository.cancelBooking(bookingId) }
+        }
     }
 
     fun addListing(name: String, address: String, rate: Double, slots: Int, lat: Double, lng: Double) {
