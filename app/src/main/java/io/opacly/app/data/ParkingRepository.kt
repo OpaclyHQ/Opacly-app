@@ -3,62 +3,36 @@ package io.opacly.app.data
 // [SPEC VERIFIED: /.app/app_booking.md - Booking Lifecycle, Escrow hold on creation, Release on checkout]
 // [SPEC VERIFIED: /.app/app_payment_wallet_escrow.md - Wallet balance check, escrow locking, commission & payouts]
 // [SPEC VERIFIED: /.app/app_validation_rules.md - Slot availability, booking constraints, OTP validation]
-import android.content.Context
-import androidx.room.Room
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
-class ParkingRepository private constructor(context: Context) {
-
-    private val database: AppDatabase = Room.databaseBuilder(
-        context.applicationContext,
-        AppDatabase::class.java,
-        "opacly_database"
-    ).fallbackToDestructiveMigration().build()
-
-    val parkingListings: Flow<List<ParkingListing>> = database.parkingDao().getAll()
-    val bookings: Flow<List<Booking>> = database.bookingDao().getAll()
-    val vehicles: Flow<List<Vehicle>> = database.vehicleDao().getAll()
-    val walletTransactions: Flow<List<WalletTransaction>> = database.walletDao().getAllTransactions()
-    val notifications: Flow<List<NotificationItem>> = database.notificationDao().getAll()
-    val userProfile: Flow<UserProfile?> = database.userProfileDao().getProfileFlow()
-
-    companion object {
-        @Volatile
-        private var INSTANCE: ParkingRepository? = null
-
-        fun getInstance(context: Context): ParkingRepository {
-            return INSTANCE ?: synchronized(this) {
-                val instance = ParkingRepository(context)
-                INSTANCE = instance
-                instance
-            }
-        }
-    }
-
+// A suspended operation keeps its original principal, even across an account switch.
+class ParkingRepository internal constructor(
+    private val database: AppDatabase,
+    private val accountId: String
+) {
     init {
-        // Seed database asynchronously on initialization
-        CoroutineScope(Dispatchers.IO).launch {
-            seedDatabase()
-        }
+        require(accountId.isNotBlank())
     }
 
-    private suspend fun seedDatabase() {
-        // App launches clean; demo prototype data is seeded on offline/demo sign-in.
-    }
+    val parkingListings: Flow<List<ParkingListing>> = database.parkingDao().getAll(accountId)
+    val bookings: Flow<List<Booking>> = database.bookingDao().getAll(accountId)
+    val vehicles: Flow<List<Vehicle>> = database.vehicleDao().getAll(accountId)
+    val walletTransactions: Flow<List<WalletTransaction>> = database.walletDao().getAllTransactions(accountId)
+    val notifications: Flow<List<NotificationItem>> = database.notificationDao().getAll(accountId)
+    val userProfile: Flow<UserProfile?> = database.userProfileDao().getProfileFlow(accountId)
 
     suspend fun seedDemoPrototypeIfEmpty() = withContext(Dispatchers.IO) {
-        val existingListings = database.parkingDao().getAll().firstOrNull() ?: emptyList()
+        val existingListings = parkingListings.firstOrNull() ?: emptyList()
         if (existingListings.isEmpty()) {
             database.parkingDao().insertAll(
                 listOf(
                     ParkingListing(
+                        isPublic = true,
                         id = "cp_delhi",
                         name = "Connaught Place Block B",
                         address = "Inner Circle, Connaught Place, New Delhi",
@@ -70,6 +44,7 @@ class ParkingRepository private constructor(context: Context) {
                         isAiPricingEnabled = true
                     ),
                     ParkingListing(
+                        isPublic = true,
                         id = "ind_blr",
                         name = "Indiranagar 100ft Hub",
                         address = "100 Feet Road, Indiranagar, Bengaluru",
@@ -81,6 +56,7 @@ class ParkingRepository private constructor(context: Context) {
                         isAiPricingEnabled = false
                     ),
                     ParkingListing(
+                        isPublic = true,
                         id = "phoenix_mum",
                         name = "Phoenix Palladium Deck",
                         address = "Lower Parel, Mumbai",
@@ -92,6 +68,7 @@ class ParkingRepository private constructor(context: Context) {
                         isAiPricingEnabled = true
                     ),
                     ParkingListing(
+                        isPublic = true,
                         id = "hitech_hyd",
                         name = "Cyber Towers Smart Lot",
                         address = "HITEC City, Hyderabad",
@@ -103,6 +80,7 @@ class ParkingRepository private constructor(context: Context) {
                         isAiPricingEnabled = false
                     ),
                     ParkingListing(
+                        isPublic = true,
                         id = "apollo_chn",
                         name = "Greams Road Plaza",
                         address = "Thousand Lights, Chennai",
@@ -116,53 +94,52 @@ class ParkingRepository private constructor(context: Context) {
                 )
             )
         }
-        val existingVehicles = database.vehicleDao().getAll().firstOrNull() ?: emptyList()
+        val existingVehicles = vehicles.firstOrNull() ?: emptyList()
         if (existingVehicles.isEmpty()) {
-            database.vehicleDao().insert(Vehicle(licensePlate = "DL01AB1234", type = "Car"))
+            addVehicle(Vehicle(licensePlate = "DL01AB1234", type = "Car"))
         }
     }
 
     // --- User Profile Functions ---
     suspend fun saveProfile(profile: UserProfile) = withContext(Dispatchers.IO) {
+        require(profile.email == accountId)
         database.userProfileDao().saveProfile(profile)
     }
 
-    suspend fun clearProfile() = withContext(Dispatchers.IO) {
-        database.userProfileDao().clearProfile()
-    }
-
     suspend fun getProfile(): UserProfile? = withContext(Dispatchers.IO) {
-        database.userProfileDao().getProfile()
+        database.userProfileDao().getProfile(accountId)
     }
 
-    suspend fun updateBiometric(email: String, enabled: Boolean) = withContext(Dispatchers.IO) {
-        database.userProfileDao().updateBiometric(email, enabled)
+    suspend fun updateBiometric(enabled: Boolean) = withContext(Dispatchers.IO) {
+        database.userProfileDao().updateBiometric(accountId, enabled)
     }
 
     // --- Listing Functions ---
     suspend fun addListing(listing: ParkingListing) = withContext(Dispatchers.IO) {
-        database.parkingDao().insertAll(listOf(listing))
+        database.parkingDao().insertAll(listOf(listing.copy(accountId = accountId, isPublic = false)))
         database.notificationDao().insert(NotificationItem(
+            accountId = accountId,
             title = "New Listing Registered",
             message = "Your parking facility '${listing.name}' has been successfully registered on the OPACLY network."
         ))
     }
 
     suspend fun deleteListing(id: String) = withContext(Dispatchers.IO) {
-        database.parkingDao().deleteById(id)
+        database.parkingDao().deleteById(id, accountId)
     }
 
     suspend fun updateListing(listing: ParkingListing) = withContext(Dispatchers.IO) {
-        database.parkingDao().update(listing)
+        if (listing.accountId != accountId) return@withContext
+        database.parkingDao().updateRate(listing.id, accountId, listing.ratePerHour, listing.isAiPricingEnabled)
     }
 
     // --- Vehicle Functions ---
     suspend fun addVehicle(vehicle: Vehicle) = withContext(Dispatchers.IO) {
-        database.vehicleDao().insert(vehicle)
+        database.vehicleDao().insert(vehicle.copy(accountId = accountId))
     }
 
     suspend fun deleteVehicle(vehicle: Vehicle) = withContext(Dispatchers.IO) {
-        database.vehicleDao().delete(vehicle)
+        if (vehicle.accountId == accountId) database.vehicleDao().delete(vehicle)
     }
 
     // --- Booking Functions ---
@@ -174,7 +151,7 @@ class ParkingRepository private constructor(context: Context) {
         amount: Double,
         isEscrow: Boolean = true
     ): Long = withContext(Dispatchers.IO) {
-        val listing = database.parkingDao().getById(parkingId) ?: return@withContext -1L
+        val listing = database.parkingDao().getById(parkingId, accountId) ?: return@withContext -1L
         
         // Generate a 4-digit OTP
         val random = Random()
@@ -185,6 +162,7 @@ class ParkingRepository private constructor(context: Context) {
         val dateStr = dateFormat.format(Date())
 
         val booking = Booking(
+            accountId = accountId,
             parkingId = parkingId,
             parkingName = listing.name,
             vehicleNo = vehicleNo,
@@ -201,19 +179,21 @@ class ParkingRepository private constructor(context: Context) {
         val bookingId = database.bookingDao().insert(booking)
 
         // Handle wallet transactions and escrow holds
-        val profile = database.userProfileDao().getProfile()
+        val profile = database.userProfileDao().getProfile(accountId)
         if (profile != null) {
             val newBalance = profile.walletBalance - amount
             database.userProfileDao().updateBalance(profile.email, newBalance)
             
             if (isEscrow) {
                 database.walletDao().insertTransaction(WalletTransaction(
+                    accountId = accountId,
                     amount = amount,
                     type = "ESCROW_HOLD",
                     description = "Escrow Lock: Booking #${bookingId} at ${listing.name}"
                 ))
             } else {
                 database.walletDao().insertTransaction(WalletTransaction(
+                    accountId = accountId,
                     amount = amount,
                     type = "DEBIT",
                     description = "Direct Pay: Booking #${bookingId} at ${listing.name}"
@@ -223,11 +203,12 @@ class ParkingRepository private constructor(context: Context) {
 
         // Update slots
         if (listing.availableSlots > 0) {
-            database.parkingDao().update(listing.copy(availableSlots = listing.availableSlots - 1))
+            database.parkingDao().updateSlots(listing.id, accountId, listing.availableSlots - 1)
         }
 
         // Trigger Notification
         database.notificationDao().insert(NotificationItem(
+            accountId = accountId,
             title = "Booking Reserved!",
             message = "Booking #${bookingId} confirmed at ${listing.name}. Check-in OTP is ${entryOtp}."
         ))
@@ -236,7 +217,7 @@ class ParkingRepository private constructor(context: Context) {
     }
 
     suspend fun verifyVehicleEntry(bookingId: Long, enteredOtp: String): Boolean = withContext(Dispatchers.IO) {
-        val booking = database.bookingDao().getById(bookingId) ?: return@withContext false
+        val booking = database.bookingDao().getById(bookingId, accountId) ?: return@withContext false
         if (booking.status == "PENDING" && booking.entryOtp == enteredOtp) {
             val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
             val currentTime = sdf.format(Date())
@@ -248,6 +229,7 @@ class ParkingRepository private constructor(context: Context) {
             database.bookingDao().update(updatedBooking)
 
             database.notificationDao().insert(NotificationItem(
+                accountId = accountId,
                 title = "Vehicle Checked In",
                 message = "Vehicle ${booking.vehicleNo} successfully entered ${booking.parkingName} at ${currentTime}."
             ))
@@ -257,7 +239,7 @@ class ParkingRepository private constructor(context: Context) {
     }
 
     suspend fun verifyVehicleExit(bookingId: Long, enteredOtp: String): Boolean = withContext(Dispatchers.IO) {
-        val booking = database.bookingDao().getById(bookingId) ?: return@withContext false
+        val booking = database.bookingDao().getById(bookingId, accountId) ?: return@withContext false
         if (booking.status == "ACTIVE" && booking.exitOtp == enteredOtp) {
             val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
             val currentTime = sdf.format(Date())
@@ -271,6 +253,7 @@ class ParkingRepository private constructor(context: Context) {
             // Release escrow to owner
             if (booking.isEscrow) {
                 database.walletDao().insertTransaction(WalletTransaction(
+                    accountId = accountId,
                     amount = booking.amount,
                     type = "ESCROW_RELEASE",
                     description = "Escrow Released: Booking #${bookingId} payment sent to operator"
@@ -278,12 +261,13 @@ class ParkingRepository private constructor(context: Context) {
             }
 
             // Free the slot
-            val listing = database.parkingDao().getById(booking.parkingId)
+            val listing = database.parkingDao().getById(booking.parkingId, accountId)
             if (listing != null) {
-                database.parkingDao().update(listing.copy(availableSlots = listing.availableSlots + 1))
+                database.parkingDao().updateSlots(listing.id, accountId, listing.availableSlots + 1)
             }
 
             database.notificationDao().insert(NotificationItem(
+                accountId = accountId,
                 title = "Vehicle Checked Out",
                 message = "Vehicle ${booking.vehicleNo} exited ${booking.parkingName} at ${currentTime}. Transaction Completed!"
             ))
@@ -293,18 +277,19 @@ class ParkingRepository private constructor(context: Context) {
     }
 
     suspend fun cancelBooking(bookingId: Long) = withContext(Dispatchers.IO) {
-        val booking = database.bookingDao().getById(bookingId) ?: return@withContext
+        val booking = database.bookingDao().getById(bookingId, accountId) ?: return@withContext
         if (booking.status == "PENDING") {
             val updatedBooking = booking.copy(status = "CANCELLED")
             database.bookingDao().update(updatedBooking)
 
             // Refund wallet
-            val profile = database.userProfileDao().getProfile()
+            val profile = database.userProfileDao().getProfile(accountId)
             if (profile != null) {
                 val newBalance = profile.walletBalance + booking.amount
                 database.userProfileDao().updateBalance(profile.email, newBalance)
 
                 database.walletDao().insertTransaction(WalletTransaction(
+                    accountId = accountId,
                     amount = booking.amount,
                     type = "CREDIT",
                     description = "Refund: Cancelled Booking #${bookingId}"
@@ -312,12 +297,13 @@ class ParkingRepository private constructor(context: Context) {
             }
 
             // Free the slot
-            val listing = database.parkingDao().getById(booking.parkingId)
+            val listing = database.parkingDao().getById(booking.parkingId, accountId)
             if (listing != null) {
-                database.parkingDao().update(listing.copy(availableSlots = listing.availableSlots + 1))
+                database.parkingDao().updateSlots(listing.id, accountId, listing.availableSlots + 1)
             }
 
             database.notificationDao().insert(NotificationItem(
+                accountId = accountId,
                 title = "Booking Cancelled",
                 message = "Your booking #${bookingId} has been cancelled and ₹${booking.amount} refunded to your wallet."
             ))
@@ -326,18 +312,20 @@ class ParkingRepository private constructor(context: Context) {
 
     // --- Wallet Functions ---
     suspend fun addWalletFunds(amount: Double) = withContext(Dispatchers.IO) {
-        val profile = database.userProfileDao().getProfile()
+        val profile = database.userProfileDao().getProfile(accountId)
         if (profile != null) {
             val newBalance = profile.walletBalance + amount
             database.userProfileDao().updateBalance(profile.email, newBalance)
 
             database.walletDao().insertTransaction(WalletTransaction(
+                accountId = accountId,
                 amount = amount,
                 type = "CREDIT",
                 description = "Self Wallet Reload"
             ))
 
             database.notificationDao().insert(NotificationItem(
+                accountId = accountId,
                 title = "Wallet Reloaded",
                 message = "₹${amount} successfully credited to your OPACLY digital wallet."
             ))

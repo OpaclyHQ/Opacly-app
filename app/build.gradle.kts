@@ -10,6 +10,10 @@ plugins {
   id("com.mappls.services.android")
 }
 
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
   namespace = "io.opacly.app"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
