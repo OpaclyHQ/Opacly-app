@@ -76,7 +76,7 @@ fun DriverPortal(
     val colors = OpaclyTheme.colors
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
-    var selectedTab by remember { mutableStateOf(0) } // 0: Map, 1: Bookings, 2: Wallet, 3: AI, 4: Profile
+    var selectedTab by remember(profile?.email) { mutableStateOf(0) } // 0: Map, 1: Bookings, 2: Wallet, 3: AI, 4: Profile
 
     Scaffold(
         containerColor = colors.canvasEditorial,
@@ -171,12 +171,14 @@ fun DriverPortal(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            when (selectedTab) {
-                0 -> ExploreMapScreen(viewModel, onBookListing)
-                1 -> DriverBookingsScreen(viewModel, onScanEntry, onScanExit)
-                2 -> DriverWalletScreen(viewModel)
-                3 -> DriverAiScreen(viewModel)
-                4 -> DriverProfileScreen(viewModel, onLogOut)
+            key(profile?.email) {
+                when (selectedTab) {
+                    0 -> ExploreMapScreen(viewModel, onBookListing)
+                    1 -> DriverBookingsScreen(viewModel, onScanEntry, onScanExit)
+                    2 -> DriverWalletScreen(viewModel)
+                    3 -> DriverAiScreen(viewModel)
+                    4 -> DriverProfileScreen(viewModel, onLogOut)
+                }
             }
         }
     }
@@ -484,6 +486,14 @@ fun BookingSetupScreen(
     val colors = OpaclyTheme.colors
     val vehicles by viewModel.vehicles.collectAsStateWithLifecycle()
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+
+    val bookingAccount = remember { profile?.email }
+    if (bookingAccount == null || bookingAccount != profile?.email ||
+        (!listing.isPublic && listing.accountId != bookingAccount)
+    ) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
 
     var selectedVehicle by remember { mutableStateOf("") }
     var selectedHours by remember { mutableStateOf(2) }
