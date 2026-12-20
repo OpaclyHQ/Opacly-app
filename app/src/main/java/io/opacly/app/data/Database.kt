@@ -93,8 +93,10 @@ interface ParkingDao {
     @Query("UPDATE parking_listings SET ratePerHour = :rate, isAiPricingEnabled = :enabled WHERE id = :id AND accountId = :accountId")
     suspend fun updateRate(id: String, accountId: String, rate: Double, enabled: Boolean)
 
-    @Query("UPDATE parking_listings SET availableSlots = :slots WHERE id = :id AND (isPublic = 1 OR accountId = :accountId)")
-    suspend fun updateSlots(id: String, accountId: String, slots: Int)
+    @Query("""UPDATE parking_listings SET availableSlots = :slots
+        WHERE id = :id AND (isPublic = 1 OR accountId = :accountId)
+        AND availableSlots = :expected AND :slots BETWEEN 0 AND totalSlots""")
+    suspend fun updateSlots(id: String, accountId: String, expected: Int, slots: Int): Int
 
     @Query("SELECT * FROM parking_listings WHERE id = :id AND (isPublic = 1 OR accountId = :accountId)")
     suspend fun getById(id: String, accountId: String): ParkingListing?
@@ -108,11 +110,20 @@ interface BookingDao {
     @Query("SELECT * FROM bookings WHERE accountId = :accountId ORDER BY id DESC")
     fun getAll(accountId: String): Flow<List<Booking>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert
     suspend fun insert(booking: Booking): Long
 
-    @Update
-    suspend fun update(booking: Booking)
+    @Query("""UPDATE bookings SET status = 'ACTIVE', entryTime = :time
+        WHERE id = :id AND accountId = :accountId AND status = 'PENDING' AND entryOtp = :otp""")
+    suspend fun checkIn(id: Long, accountId: String, otp: String, time: String): Int
+
+    @Query("""UPDATE bookings SET status = 'COMPLETED', exitTime = :time
+        WHERE id = :id AND accountId = :accountId AND status = 'ACTIVE' AND exitOtp = :otp""")
+    suspend fun checkOut(id: Long, accountId: String, otp: String, time: String): Int
+
+    @Query("""UPDATE bookings SET status = 'CANCELLED'
+        WHERE id = :id AND accountId = :accountId AND status = 'PENDING'""")
+    suspend fun cancel(id: Long, accountId: String): Int
 
     @Query("SELECT * FROM bookings WHERE id = :id AND accountId = :accountId")
     suspend fun getById(id: Long, accountId: String): Booking?
@@ -132,10 +143,13 @@ interface VehicleDao {
 
 @Dao
 interface WalletDao {
-    @Query("SELECT * FROM wallet_transactions WHERE accountId = :accountId ORDER BY id DESC")
+    @Query("SELECT * FROM wallet_transactions WHERE accountId = :accountId ORDER BY timestamp DESC, id DESC")
     fun getAllTransactions(accountId: String): Flow<List<WalletTransaction>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Query("SELECT EXISTS(SELECT 1 FROM wallet_transactions WHERE accountId = :accountId AND id = :id)")
+    suspend fun hasTransaction(accountId: String, id: Long): Boolean
+
+    @Insert
     suspend fun insertTransaction(tx: WalletTransaction)
 }
 
@@ -144,7 +158,7 @@ interface NotificationDao {
     @Query("SELECT * FROM notifications WHERE accountId = :accountId ORDER BY id DESC")
     fun getAll(accountId: String): Flow<List<NotificationItem>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert
     suspend fun insert(notification: NotificationItem)
 
     @Query("UPDATE notifications SET isRead = 1 WHERE id = :id AND accountId = :accountId")
@@ -162,8 +176,9 @@ interface UserProfileDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveProfile(profile: UserProfile)
 
-    @Query("UPDATE user_profile SET walletBalance = :balance WHERE email = :email")
-    suspend fun updateBalance(email: String, balance: Double)
+    @Query("""UPDATE user_profile SET walletBalance = :balance
+        WHERE email = :email AND walletBalance = :expected AND :balance >= 0""")
+    suspend fun updateBalance(email: String, expected: Double, balance: Double): Int
 
     @Query("UPDATE user_profile SET isBiometricEnabled = :enabled WHERE email = :email")
     suspend fun updateBiometric(email: String, enabled: Boolean)
