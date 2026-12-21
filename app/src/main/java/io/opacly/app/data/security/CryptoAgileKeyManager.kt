@@ -4,10 +4,12 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
+import java.security.InvalidAlgorithmParameterException
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.NoSuchAlgorithmException
 import java.security.PrivateKey
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
@@ -22,6 +24,19 @@ import java.security.spec.ECGenParameterSpec
 object CryptoAgileKeyManager {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val DEFAULT_SIGNING_ALIAS = "opacly_device_signing_key"
+
+    enum class Failure { UNSUPPORTED_KEY, KEYSTORE_UNAVAILABLE, METADATA_UNAVAILABLE, SIGNATURE_FAILED }
+
+    class SigningKeyException(val reason: Failure) : IllegalStateException("Signing key failure ($reason)")
+
+    // Provider messages and causes can include aliases or request data.
+    private inline fun <T> checked(failure: Failure, block: () -> T): T = try {
+        block()
+    } catch (known: SigningKeyException) {
+        throw known
+    } catch (_: Exception) {
+        throw SigningKeyException(failure)
+    }
 
     enum class AsymmetricAlgorithmTier(
         val keyAlgorithm: String,
@@ -61,9 +76,11 @@ object CryptoAgileKeyManager {
 
             fun forPrivateKeyAlgorithm(algorithm: String): AsymmetricAlgorithmTier {
                 return when {
-                    algorithm.equals("ML-DSA", ignoreCase = true) -> ML_DSA
+                    algorithm.equals("ML-DSA", ignoreCase = true) ||
+                        algorithm.equals("ML-DSA-65", ignoreCase = true) -> ML_DSA
                     algorithm.equals(KeyProperties.KEY_ALGORITHM_EC, ignoreCase = true) -> ECDSA_P384
-                    else -> RSA_3072
+                    algorithm.equals(KeyProperties.KEY_ALGORITHM_RSA, ignoreCase = true) -> RSA_3072
+                    else -> throw SigningKeyException(Failure.UNSUPPORTED_KEY)
                 }
             }
         }
@@ -73,47 +90,68 @@ object CryptoAgileKeyManager {
         val alias: String,
         val tier: AsymmetricAlgorithmTier,
         val isInsideSecureHardware: Boolean
-    )
-
-    fun getOrCreateSigningKey(alias: String = DEFAULT_SIGNING_ALIAS): SigningKeyDescriptor {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existingEntry = keyStore.getEntry(alias, null) as? KeyStore.PrivateKeyEntry
-        if (existingEntry != null) {
-            val tier = AsymmetricAlgorithmTier.forPrivateKeyAlgorithm(existingEntry.privateKey.algorithm)
-            return SigningKeyDescriptor(
-                alias = alias,
-                tier = tier,
-                isInsideSecureHardware = isHardwareBacked(existingEntry.privateKey)
-            )
-        }
-
-        var lastError: Throwable? = null
-        for (tier in AsymmetricAlgorithmTier.preferredOrder()) {
-            try {
-                val keyPair = generateKeyPairForTier(alias, tier)
-                return SigningKeyDescriptor(
-                    alias = alias,
-                    tier = tier,
-                    isInsideSecureHardware = isHardwareBacked(keyPair.private)
-                )
-            } catch (t: Throwable) {
-                lastError = t
-            }
-        }
-
-        throw IllegalStateException(
-            "Unable to provision any crypto-agile AndroidKeyStore signing key for alias=$alias",
-            lastError
-        )
+    ) {
+        override fun toString() = "SigningKeyDescriptor(tier=$tier, hardware=$isInsideSecureHardware)"
     }
 
-    fun signPayload(payload: ByteArray, alias: String = DEFAULT_SIGNING_ALIAS): ByteArray {
+    internal data class KeyMetadata(val size: Int, val hardwareBacked: Boolean)
+
+    fun getOrCreateSigningKey(alias: String = DEFAULT_SIGNING_ALIAS): SigningKeyDescriptor =
+        resolveSigningKey(
+            alias,
+            existing = {
+                val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                when (val entry = keyStore.getEntry(alias, null)) {
+                    null -> null
+                    is KeyStore.PrivateKeyEntry -> entry.privateKey
+                    else -> throw SigningKeyException(Failure.UNSUPPORTED_KEY)
+                }
+            },
+            generate = { generateKeyPairForTier(alias, it).private },
+            inspect = ::inspectKey
+        )
+
+    internal fun resolveSigningKey(
+        alias: String,
+        existing: () -> PrivateKey?,
+        generate: (AsymmetricAlgorithmTier) -> PrivateKey,
+        inspect: (PrivateKey) -> KeyMetadata
+    ): SigningKeyDescriptor = checked(Failure.KEYSTORE_UNAVAILABLE) {
+        fun describe(key: PrivateKey): SigningKeyDescriptor {
+            val tier = AsymmetricAlgorithmTier.forPrivateKeyAlgorithm(key.algorithm)
+            val metadata = checked(Failure.METADATA_UNAVAILABLE) { inspect(key) }
+            if ((tier == AsymmetricAlgorithmTier.ECDSA_P384 && metadata.size != 384) ||
+                (tier == AsymmetricAlgorithmTier.RSA_3072 && metadata.size != 3072)
+            ) throw SigningKeyException(Failure.UNSUPPORTED_KEY)
+            return SigningKeyDescriptor(alias, tier, metadata.hardwareBacked)
+        }
+
+        existing()?.let { return@checked describe(it) }
+        for (tier in AsymmetricAlgorithmTier.preferredOrder()) {
+            // Only unsupported generation capabilities permit trying a different tier.
+            val key = try {
+                generate(tier)
+            } catch (_: NoSuchAlgorithmException) {
+                continue
+            } catch (_: InvalidAlgorithmParameterException) {
+                continue
+            }
+            val descriptor = describe(key)
+            if (descriptor.tier != tier) throw SigningKeyException(Failure.UNSUPPORTED_KEY)
+            return@checked descriptor
+        }
+        throw SigningKeyException(Failure.UNSUPPORTED_KEY)
+    }
+
+    fun signPayload(
+        payload: ByteArray, alias: String = DEFAULT_SIGNING_ALIAS
+    ): ByteArray = checked(Failure.SIGNATURE_FAILED) {
         val descriptor = getOrCreateSigningKey(alias)
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val privateKey = keyStore.getKey(alias, null) as? PrivateKey
-            ?: throw IllegalStateException("Missing private key for alias=$alias")
+            ?: throw SigningKeyException(Failure.KEYSTORE_UNAVAILABLE)
 
-        return Signature.getInstance(descriptor.tier.signatureAlgorithm).run {
+        Signature.getInstance(descriptor.tier.signatureAlgorithm).run {
             initSign(privateKey)
             update(payload)
             sign()
@@ -124,11 +162,11 @@ object CryptoAgileKeyManager {
         payload: ByteArray,
         signatureBytes: ByteArray,
         alias: String = DEFAULT_SIGNING_ALIAS
-    ): Boolean {
+    ): Boolean = checked(Failure.SIGNATURE_FAILED) {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val cert = keyStore.getCertificate(alias) ?: return false
+        val cert = keyStore.getCertificate(alias) ?: return@checked false
         val tier = AsymmetricAlgorithmTier.forPrivateKeyAlgorithm(cert.publicKey.algorithm)
-        return Signature.getInstance(tier.signatureAlgorithm).run {
+        Signature.getInstance(tier.signatureAlgorithm).run {
             initVerify(cert.publicKey)
             update(payload)
             verify(signatureBytes)
@@ -161,19 +199,19 @@ object CryptoAgileKeyManager {
         return generator.generateKeyPair()
     }
 
-    private fun isHardwareBacked(privateKey: PrivateKey): Boolean {
-        return try {
-            val factory = KeyFactory.getInstance(privateKey.algorithm, ANDROID_KEYSTORE)
-            val keyInfo = factory.getKeySpec(privateKey, KeyInfo::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT ||
-                    keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
-            } else {
-                @Suppress("DEPRECATION")
-                keyInfo.isInsideSecureHardware
+    private fun inspectKey(privateKey: PrivateKey): KeyMetadata {
+        val factory = KeyFactory.getInstance(privateKey.algorithm, ANDROID_KEYSTORE)
+        val keyInfo = factory.getKeySpec(privateKey, KeyInfo::class.java)
+        val hardwareBacked = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            when (keyInfo.securityLevel) {
+                KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT, KeyProperties.SECURITY_LEVEL_STRONGBOX -> true
+                KeyProperties.SECURITY_LEVEL_SOFTWARE -> false
+                else -> throw SigningKeyException(Failure.METADATA_UNAVAILABLE)
             }
-        } catch (_: Throwable) {
-            false
+        } else {
+            @Suppress("DEPRECATION")
+            keyInfo.isInsideSecureHardware
         }
+        return KeyMetadata(keyInfo.keySize, hardwareBacked)
     }
 }
