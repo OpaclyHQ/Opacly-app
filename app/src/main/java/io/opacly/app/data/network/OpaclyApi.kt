@@ -24,7 +24,32 @@ interface OpaclyApi {
         @Body request: RegisterRequest
     ): Response<RegisterResponse>
 
-    // --- Live Render / Vercel BFF Customer Auth & Wallet Endpoints ---
+    @GET("api/v1/feature-flags")
+    suspend fun getFeatureFlags(): Response<List<FeatureFlag>>
+
+    @RequiresSession
+    @PUT("api/v1/feature-flags/{name}")
+    suspend fun updateFeatureFlag(
+        @Path("name") name: String,
+        @Body request: FeatureFlagUpdateRequest
+    ): Response<FeatureFlag>
+
+    @RequiresSession
+    @GET("api/v1/admin/users")
+    suspend fun getUsers(): Response<List<AdminUserItem>>
+
+    @RequiresSession
+    @DELETE("api/v1/admin/users/{email}")
+    suspend fun deleteUser(
+        @Path("email") email: String
+    ): Response<Unit>
+}
+
+/**
+ * Live Vercel / Render BFF customer auth, UPI wallet checkout, and consent endpoints
+ * synchronized with d:\opacly.
+ */
+interface OpaclyPlatformApi {
     @POST("api/v1/auth/customer/login")
     suspend fun loginCustomer(
         @Body request: CustomerLoginRequest
@@ -61,26 +86,6 @@ interface OpaclyApi {
 
     @GET("api/v1/health")
     suspend fun getHealth(): Response<HealthStatusResponse>
-
-    @GET("api/v1/feature-flags")
-    suspend fun getFeatureFlags(): Response<List<FeatureFlag>>
-
-    @RequiresSession
-    @PUT("api/v1/feature-flags/{name}")
-    suspend fun updateFeatureFlag(
-        @Path("name") name: String,
-        @Body request: FeatureFlagUpdateRequest
-    ): Response<FeatureFlag>
-
-    @RequiresSession
-    @GET("api/v1/admin/users")
-    suspend fun getUsers(): Response<List<AdminUserItem>>
-
-    @RequiresSession
-    @DELETE("api/v1/admin/users/{email}")
-    suspend fun deleteUser(
-        @Path("email") email: String
-    ): Response<Unit>
 }
 
 @JsonClass(generateAdapter = true)
