@@ -44,41 +44,27 @@ object TlsSecurityConfig {
     @Volatile
     private var cachedPlatformTrustManager: X509TrustManager? = null
 
-    @Volatile
-    private var cachedConscryptProvider: Provider? = null
-
     /**
      * Installs bundled Conscrypt at security provider priority 1 (idempotent).
      * Captures Android's platform TrustManager prior to insertion so network_security_config.xml
      * (Certificate Transparency, system roots, debug overrides) remains enforced.
      */
-    fun installConscryptProvider(): Boolean {
-        synchronized(lock) {
-            if (cachedPlatformTrustManager == null) {
-                cachedPlatformTrustManager = resolvePlatformTrustManager()
+    fun installConscryptProvider(): Boolean = synchronized(lock) {
+        try {
+            val platformTrust = cachedPlatformTrustManager ?: resolvePlatformTrustManager() ?: return@synchronized false
+            if (!isConscryptPrimaryProvider()) {
+                if (!Conscrypt.isAvailable()) return@synchronized false
+                val provider = Conscrypt.newProvider()
+                // Remove any lower-priority Conscrypt instance before inserting at index 1.
+                Security.removeProvider(CONSCRYPT_PROVIDER_NAME)
+                if (Security.insertProviderAt(provider, 1) != 1) return@synchronized false
             }
-
-            val firstProvider = Security.getProviders().firstOrNull()
-            if (firstProvider != null && firstProvider.name == CONSCRYPT_PROVIDER_NAME) {
-                cachedConscryptProvider = firstProvider
-                return true
-            }
-
-            return try {
-                if (!Conscrypt.isAvailable()) {
-                    false
-                } else {
-                    // Remove any lower-priority Conscrypt instance before inserting at index 1.
-                    Security.removeProvider(CONSCRYPT_PROVIDER_NAME)
-                    val provider = cachedConscryptProvider ?: Conscrypt.newProvider().also {
-                        cachedConscryptProvider = it
-                    }
-                    Security.insertProviderAt(provider, 1)
-                    isConscryptPrimaryProvider()
-                }
-            } catch (_: Throwable) {
-                false
-            }
+            cachedPlatformTrustManager = platformTrust
+            isConscryptPrimaryProvider()
+        } catch (_: Exception) {
+            false
+        } catch (_: LinkageError) {
+            false
         }
     }
 
@@ -97,8 +83,9 @@ object TlsSecurityConfig {
         readTimeoutSeconds: Long = 15L,
         writeTimeoutSeconds: Long = 15L,
         debugBaseUrl: String? = null
-    ): OkHttpClient.Builder {
-        val conscryptInstalled = installConscryptProvider()
+    ): OkHttpClient.Builder = initializeApi {
+        check(installConscryptProvider())
+        val provider = Security.getProviders().firstOrNull()?.takeIf { it.name == CONSCRYPT_PROVIDER_NAME }
 
         val allowDebugLoopbackCleartext = BuildConfig.DEBUG &&
             debugBaseUrl != null &&
@@ -116,21 +103,18 @@ object TlsSecurityConfig {
             .writeTimeout(writeTimeoutSeconds, TimeUnit.SECONDS)
             .connectionSpecs(specs)
 
-        if (conscryptInstalled) {
-            val provider = cachedConscryptProvider ?: Security.getProvider(CONSCRYPT_PROVIDER_NAME)
-            val trustManager = cachedPlatformTrustManager ?: resolvePlatformTrustManager()
-            if (provider != null && trustManager != null) {
-                val sslContext = try {
-                    SSLContext.getInstance("TLSv1.3", provider)
-                } catch (_: Exception) {
-                    SSLContext.getInstance("TLS", provider)
-                }
-                sslContext.init(null, arrayOf(trustManager), null)
-                builder.sslSocketFactory(sslContext.socketFactory, trustManager)
-            }
-        }
+        configureTls(builder, provider, cachedPlatformTrustManager)
+    }
 
-        return builder
+    internal fun configureTls(
+        builder: OkHttpClient.Builder,
+        provider: Provider?,
+        trustManager: X509TrustManager?
+    ): OkHttpClient.Builder = initializeApi {
+        val platformTrust = checkNotNull(trustManager)
+        val sslContext = SSLContext.getInstance("TLSv1.3", checkNotNull(provider))
+        sslContext.init(null, arrayOf(platformTrust), null)
+        builder.sslSocketFactory(sslContext.socketFactory, platformTrust)
     }
 
     fun createSecureOkHttpClient(
@@ -157,18 +141,17 @@ object TlsSecurityConfig {
     }
 
     private fun resolvePlatformTrustManager(): X509TrustManager? {
-        return try {
-            val algorithm = TrustManagerFactory.getDefaultAlgorithm()
-            val nsspProvider = Security.getProvider(ANDROID_NSSP_PROVIDER)
-            val tmf = if (nsspProvider != null) {
-                TrustManagerFactory.getInstance(algorithm, nsspProvider)
-            } else {
-                TrustManagerFactory.getInstance(algorithm)
-            }
-            tmf.init(null as KeyStore?)
-            tmf.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull()
-        } catch (_: Throwable) {
-            null
+        val algorithm = TrustManagerFactory.getDefaultAlgorithm()
+        val nsspProvider = Security.getProvider(ANDROID_NSSP_PROVIDER)
+        val tmf = if (nsspProvider != null) {
+            TrustManagerFactory.getInstance(algorithm, nsspProvider)
+        } else {
+            // On Android, missing NetworkSecurityConfig enforcement must fail closed.
+            if (System.getProperty("java.vm.name") == "Dalvik") return null
+            TrustManagerFactory.getInstance(algorithm)
         }
+        if (tmf.provider.name == CONSCRYPT_PROVIDER_NAME) return null
+        tmf.init(null as KeyStore?)
+        return tmf.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull()
     }
 }
