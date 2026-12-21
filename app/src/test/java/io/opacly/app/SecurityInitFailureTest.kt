@@ -218,6 +218,16 @@ class SecurityInitFailureTest {
     }
 
     @Test
+    fun restoredProfileIsPublishedOnlyAfterItsAccountSnapshotsAreReady() = scenario {
+        signIn()
+        model.addVehicle("TEST01", "Car")
+        model.vehicles.first { it.isNotEmpty() }
+        restart()
+        assertEquals(driver, model.userProfile.first { it != null }?.email)
+        assertEquals("TEST01", model.vehicles.value.single().licensePlate)
+    }
+
+    @Test
     fun failedClientInitializationBlocksRestoreAndCanBeRetried() = scenario {
         signIn()
         apiUnavailable = true

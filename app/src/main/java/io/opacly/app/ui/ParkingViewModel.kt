@@ -27,11 +27,14 @@ import io.opacly.app.data.network.RegisterResponse
 import io.opacly.app.data.network.TokenResponse
 import io.opacly.app.data.network.AdminUserItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -269,25 +272,33 @@ class ParkingViewModel internal constructor(
         _isUsingMockBackend.value = false
     }
 
-    private fun <T> observe(source: Flow<T>, state: MutableStateFlow<T>) {
+    private fun <T> observe(source: Flow<T>, state: MutableStateFlow<T>): Deferred<Unit> {
+        val ready = CompletableDeferred<Unit>()
         sessionScope.launch {
             source.collect {
                 ensureActive()
                 state.value = it
+                ready.complete(Unit)
             }
-        }
+        }.invokeOnCompletion { ready.cancel() }
+        return ready
     }
 
-    private fun activate(profile: UserProfile) {
+    private suspend fun activate(profile: UserProfile) {
         val repository = ParkingRepository(database, profile.email)
+        // Wait for Room's first account snapshots. An immediate write after login must not
+        // race observer registration or leave the UI showing an initial empty list.
+        awaitAll(
+            observe(repository.parkingListings, _parkingListings),
+            observe(repository.bookings, _bookings),
+            observe(repository.vehicles, _vehicles),
+            observe(repository.walletTransactions, _walletTransactions),
+            observe(repository.notifications, _notifications)
+        )
+        currentCoroutineContext().ensureActive()
         activeRepository = repository
         _userProfile.value = profile
         observe(repository.userProfile, _userProfile)
-        observe(repository.parkingListings, _parkingListings)
-        observe(repository.bookings, _bookings)
-        observe(repository.vehicles, _vehicles)
-        observe(repository.walletTransactions, _walletTransactions)
-        observe(repository.notifications, _notifications)
         fetchFeatureFlags()
         if (profile.role == "ADMIN") fetchAdminUsers()
     }

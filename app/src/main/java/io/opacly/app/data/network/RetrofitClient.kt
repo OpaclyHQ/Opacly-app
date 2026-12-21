@@ -15,6 +15,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import java.io.IOException
 import java.net.URI
+import java.net.UnknownServiceException
 
 internal class ApiInitializationException : IOException("Secure API setup failed.")
 
@@ -67,6 +68,10 @@ object RetrofitClient {
         .addInterceptor { chain ->
             val request = chain.request()
             val url = request.url
+            // Preserve OkHttp's protocol rejection for a downgrade, before any credential lookup.
+            if (origin.isHttps && !url.isHttps) {
+                throw UnknownServiceException("CLEARTEXT communication not enabled for this client.")
+            }
             if (url.scheme != origin.scheme || url.host != origin.host || url.port != origin.port) {
                 throw IOException("Request outside the configured API origin.")
             }
