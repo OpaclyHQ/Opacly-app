@@ -123,17 +123,20 @@ class ParkingRepository internal constructor(
     }
 
     // --- User Profile Functions ---
-    suspend fun saveProfile(profile: UserProfile) = withContext(Dispatchers.IO) {
+    suspend fun saveProfile(profile: UserProfile) = database.withTransaction {
         require(profile.email == accountId)
-        database.userProfileDao().saveProfile(profile)
+        // Sync and role refreshes must never overwrite the device's verified lock policy.
+        val dao = database.userProfileDao()
+        val enabled = dao.getProfile(accountId)?.isBiometricEnabled ?: false
+        dao.saveProfile(profile.copy(isBiometricEnabled = enabled))
     }
 
     suspend fun getProfile(): UserProfile? = withContext(Dispatchers.IO) {
         database.userProfileDao().getProfile(accountId)
     }
 
-    suspend fun updateBiometric(enabled: Boolean) = withContext(Dispatchers.IO) {
-        database.userProfileDao().updateBiometric(accountId, enabled)
+    internal suspend fun updateBiometric(enabled: Boolean) = withContext(Dispatchers.IO) {
+        check(database.userProfileDao().updateBiometric(accountId, enabled) == 1)
     }
 
     // --- Listing Functions ---

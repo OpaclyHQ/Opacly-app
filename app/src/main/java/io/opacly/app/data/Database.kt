@@ -181,7 +181,7 @@ interface UserProfileDao {
     suspend fun updateBalance(email: String, expected: Double, balance: Double): Int
 
     @Query("UPDATE user_profile SET isBiometricEnabled = :enabled WHERE email = :email")
-    suspend fun updateBiometric(email: String, enabled: Boolean)
+    suspend fun updateBiometric(email: String, enabled: Boolean): Int
 }
 
 @Database(

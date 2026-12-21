@@ -2,7 +2,7 @@ package io.opacly.app
 
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,18 +14,37 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.mappls.sdk.maps.Mappls
+import io.opacly.app.data.security.AndroidBiometricVerifier
 import io.opacly.app.ui.AppNavigation
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.theme.OpaclyAppTheme
 import io.opacly.app.ui.theme.OpaclyTheme
+import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val viewModel: ParkingViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val verifier = AndroidBiometricVerifier(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.serveBiometrics(verifier) }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.biometricState.collect { state ->
+                    if (state.enabled) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    if (state.locked && !state.busy && state.error == null) viewModel.unlockBiometric()
+                }
+            }
+        }
         try {
             Mappls.getInstance(applicationContext)
         } catch (_: Throwable) {
@@ -72,5 +91,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onPause() {
+        // A system biometric dialog itself can pause the activity.
+        if (!viewModel.biometricState.value.busy) viewModel.onBackground()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        viewModel.onBackground()
+        super.onStop()
     }
 }
