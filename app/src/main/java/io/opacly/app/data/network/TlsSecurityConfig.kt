@@ -142,15 +142,12 @@ object TlsSecurityConfig {
 
     private fun resolvePlatformTrustManager(): X509TrustManager? {
         val algorithm = TrustManagerFactory.getDefaultAlgorithm()
-        val nsspProvider = Security.getProvider(ANDROID_NSSP_PROVIDER)
-        val tmf = if (nsspProvider != null) {
-            TrustManagerFactory.getInstance(algorithm, nsspProvider)
-        } else {
-            // On Android, missing NetworkSecurityConfig enforcement must fail closed.
-            if (System.getProperty("java.vm.name") == "Dalvik") return null
-            TrustManagerFactory.getInstance(algorithm)
-        }
-        if (tmf.provider.name == CONSCRYPT_PROVIDER_NAME) return null
+        // Select platform trust independently of provider priority. A host JVM can already
+        // have Conscrypt first. On Android only AndroidNSSP enforces NetworkSecurityConfig.
+        val platform = Security.getProvider(ANDROID_NSSP_PROVIDER)
+            ?: if (System.getProperty("java.vm.name") == "Dalvik") return null
+            else Security.getProvider("SunJSSE") ?: return null
+        val tmf = TrustManagerFactory.getInstance(algorithm, platform)
         tmf.init(null as KeyStore?)
         return tmf.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull()
     }
