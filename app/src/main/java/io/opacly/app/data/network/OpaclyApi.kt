@@ -7,6 +7,10 @@ import com.squareup.moshi.JsonClass
 import retrofit2.Response
 import retrofit2.http.*
 
+@Target(AnnotationTarget.FUNCTION)
+@Retention(AnnotationRetention.RUNTIME)
+internal annotation class RequiresSession
+
 interface OpaclyApi {
     @POST("api/v1/auth/token")
     @FormUrlEncoded
@@ -23,15 +27,18 @@ interface OpaclyApi {
     @GET("api/v1/feature-flags")
     suspend fun getFeatureFlags(): Response<List<FeatureFlag>>
 
+    @RequiresSession
     @PUT("api/v1/feature-flags/{name}")
     suspend fun updateFeatureFlag(
         @Path("name") name: String,
         @Body request: FeatureFlagUpdateRequest
     ): Response<FeatureFlag>
 
+    @RequiresSession
     @GET("api/v1/admin/users")
     suspend fun getUsers(): Response<List<AdminUserItem>>
 
+    @RequiresSession
     @DELETE("api/v1/admin/users/{email}")
     suspend fun deleteUser(
         @Path("email") email: String
@@ -65,6 +72,7 @@ data class RegisterResponse(
     val email: String? = null
 )
 
+@JsonClass(generateAdapter = true)
 data class FeatureFlag(
     val name: String,
     val value: Boolean,
@@ -72,10 +80,12 @@ data class FeatureFlag(
     val is_protected: Boolean = false
 )
 
+@JsonClass(generateAdapter = true)
 data class FeatureFlagUpdateRequest(
     val value: Boolean
 )
 
+@JsonClass(generateAdapter = true)
 data class AdminUserItem(
     val email: String,
     val name: String,

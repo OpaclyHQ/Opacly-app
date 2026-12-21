@@ -42,8 +42,10 @@ import io.opacly.app.BuildConfig
 import io.opacly.app.R
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.network.RegisterRequest
+import io.opacly.app.data.security.StorageFailure
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.RegistrationResult
+import io.opacly.app.ui.SessionFailure
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.components.LegalDocumentDialog
 import io.opacly.app.ui.components.OpaclyLogo
@@ -58,12 +60,23 @@ fun WelcomeScreen(
 ) {
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val flags by viewModel.featureFlags.collectAsStateWithLifecycle()
+    val failure by viewModel.sessionFailure.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     WelcomeContent(
         isDarkMode = isDarkMode,
         onToggleTheme = viewModel::setDarkMode,
         quickFillEnabled = flags.any { it.name == "seed_accounts_quickfill_enabled" && it.value },
         onRegister = viewModel::registerUser,
-        onLogin = viewModel::loginUser,
+        onLogin = { email, password, complete ->
+            viewModel.loginUser(email, password) { profile ->
+                if (profile == null && viewModel.sessionFailure.value == null) {
+                    Toast.makeText(context, "Login failed. Verify credentials or connection.", Toast.LENGTH_LONG).show()
+                }
+                complete(profile)
+            }
+        },
+        sessionFailure = failure,
+        onRetry = viewModel::retrySession,
         onLoginSuccess = onLoginSuccess
     )
 }
@@ -75,6 +88,8 @@ internal fun WelcomeContent(
     quickFillEnabled: Boolean,
     onRegister: (RegisterRequest, (RegistrationResult) -> Unit) -> Unit,
     onLogin: (String, String, (UserProfile?) -> Unit) -> Unit,
+    sessionFailure: SessionFailure? = null,
+    onRetry: () -> Unit = {},
     onLoginSuccess: (String, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -227,6 +242,20 @@ internal fun WelcomeContent(
             borderColor = colors.borderDefault,
             testTag = "login_card"
         ) {
+            if (sessionFailure != null) {
+                val message = when (sessionFailure) {
+                    SessionFailure.ApiInitialization -> "Secure connection setup failed. Check the app configuration and retry."
+                    is SessionFailure.Storage -> when (sessionFailure.reason) {
+                        StorageFailure.MISSING, StorageFailure.DECRYPTION, StorageFailure.INVALIDATED ->
+                            "Your saved session is no longer valid. Please sign in again."
+                        StorageFailure.KEYSTORE -> "Secure storage is unavailable. Unlock your device and retry."
+                        StorageFailure.ENCRYPTION, StorageFailure.PERSISTENCE ->
+                            "Your session could not be saved securely. Please sign in again."
+                    }
+                }
+                Text(message, color = colors.sysError, modifier = Modifier.testTag("session_failure"))
+                TextButton(onClick = onRetry, enabled = !isAuthenticating) { Text("Retry session setup") }
+            }
             // Mode Switcher
             Row(
                 modifier = Modifier
@@ -322,8 +351,6 @@ internal fun WelcomeContent(
                                     password = ""
                                     if (profile != null) {
                                         onLoginSuccess(profile.email, profile.role)
-                                    } else {
-                                        Toast.makeText(context, "Login failed. Verify credentials or connection.", Toast.LENGTH_LONG).show()
                                     }
                                 }
                             } else {

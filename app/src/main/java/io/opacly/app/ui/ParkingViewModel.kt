@@ -14,6 +14,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.opacly.app.data.*
 import io.opacly.app.data.security.SecureStorage
+import io.opacly.app.data.security.StorageException
+import io.opacly.app.data.security.StorageFailure
+import io.opacly.app.data.network.ApiInitializationException
+import io.opacly.app.data.network.initializeApi
 import io.opacly.app.data.network.RetrofitClient
 import io.opacly.app.data.network.OpaclyApi
 import io.opacly.app.data.network.FeatureFlag
@@ -23,14 +27,22 @@ import io.opacly.app.data.network.RegisterResponse
 import io.opacly.app.data.network.TokenResponse
 import io.opacly.app.data.network.AdminUserItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import retrofit2.Response
 import java.io.IOException
 import java.security.MessageDigest
@@ -39,27 +51,43 @@ internal interface SessionTokens {
     fun get(): String?
     fun save(token: String)
     fun clear()
+    fun invalidate() = clear()
+}
+
+internal sealed interface SessionFailure {
+    data class Storage(val reason: StorageFailure) : SessionFailure
+    data object ApiInitialization : SessionFailure
 }
 
 class ParkingViewModel internal constructor(
     application: Application,
     private val database: AppDatabase,
-    api: OpaclyApi?,
+    apiFactory: () -> OpaclyApi,
     private val tokens: SessionTokens,
     private val chat: suspend (String, String, String) -> String
 ) : AndroidViewModel(application) {
+    internal constructor(
+        application: Application, database: AppDatabase, api: OpaclyApi, tokens: SessionTokens,
+        chat: suspend (String, String, String) -> String
+    ) : this(application, database, { api }, tokens, chat)
+
     constructor(application: Application) : this(
-        application, AppDatabase.getInstance(application), null,
+        application, AppDatabase.getInstance(application), { RetrofitClient.getApi(application) },
         object : SessionTokens {
-            override fun get() = SecureStorage.getToken(application)
-            override fun save(token: String) = SecureStorage.saveToken(application, token)
-            override fun clear() = SecureStorage.clearToken(application)
+            override fun get() = SecureStorage.getToken(application).getOrThrow()
+            override fun save(token: String) = SecureStorage.saveToken(application, token).getOrThrow()
+            override fun clear() = SecureStorage.clearToken(application).getOrThrow()
+            override fun invalidate() = SecureStorage.clearToken(application, invalidate = true).getOrThrow()
         },
         ::requestChat
     )
 
-    private val service by lazy { api ?: RetrofitClient.getApi(application) }
-    private val session = application.getSharedPreferences("opacly_session", Context.MODE_PRIVATE)
+    // Kotlin lazy retries a failed initializer without caching the exception.
+    private val service by lazy { initializeApi(apiFactory) }
+    private val session by lazy { application.getSharedPreferences("opacly_session", Context.MODE_PRIVATE) }
+    private val credentialLock = Mutex()
+    private val _sessionFailure = MutableStateFlow<SessionFailure?>(null)
+    internal val sessionFailure = _sessionFailure.asStateFlow()
     private var sessionScope = newSessionScope()
     private var activeRepository: ParkingRepository? = null
 
@@ -139,32 +167,96 @@ class ParkingViewModel internal constructor(
             MessageDigest.getInstance("SHA-256").digest(token.toByteArray()), android.util.Base64.NO_WRAP
         )
 
-    private fun checkSavedSession() {
-        sessionScope.launch {
-            val token = tokens.get()?.takeIf { it.isLoginToken() }
-            val email = token?.let { session.getString(sessionKey(it), null) }
-            val profile = email?.takeIf { it.isNotBlank() }?.let { database.userProfileDao().getProfile(it) }
+    // Serialize token and owner writes across session cancellation and account switches.
+    private suspend fun <T> credentials(action: () -> T): T = withContext(Dispatchers.IO) {
+        credentialLock.withLock {
             ensureActive()
-            if (profile != null) {
-                activate(profile)
-            } else {
-                // A legacy token has no reliable association with any one v2 profile.
-                clearCredentials()
-                fetchFeatureFlags()
+            try {
+                action()
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: StorageException) {
+                throw failure
+            } catch (_: Exception) {
+                throw StorageException(StorageFailure.PERSISTENCE)
             }
         }
     }
 
-    private fun clearCredentials() {
-        session.edit().clear().apply()
-        tokens.clear()
+    private suspend fun clearCredentials(invalidate: Boolean = false) = credentials {
+        try {
+            if (!session.edit().clear().commit()) throw StorageException(StorageFailure.PERSISTENCE)
+        } finally {
+            if (invalidate) tokens.invalidate() else tokens.clear()
+        }
+    }
+
+    private suspend fun persistCredentials(token: String, email: String) = credentials {
+        tokens.save(token)
+        if (tokens.get() != token) throw StorageException(StorageFailure.DECRYPTION)
+        if (!session.edit().clear().putString(sessionKey(token), email).commit()) {
+            throw StorageException(StorageFailure.PERSISTENCE)
+        }
+    }
+
+    private suspend fun handleSessionFailure(error: Exception, discard: Boolean = false): Boolean {
+        currentCoroutineContext().ensureActive()
+        var failure: SessionFailure = when (error) {
+            is CancellationException -> throw error
+            is StorageException -> SessionFailure.Storage(error.reason)
+            is ApiInitializationException -> SessionFailure.ApiInitialization
+            else -> return false
+        }
+        // A transient read or client failure can be retried without destroying a valid session.
+        val reason = (error as? StorageException)?.reason
+        if (discard || reason == StorageFailure.INVALIDATED || reason == StorageFailure.DECRYPTION ||
+            reason == StorageFailure.MISSING
+        ) {
+            try {
+                clearCredentials(invalidate = reason == StorageFailure.INVALIDATED)
+            } catch (cleanup: StorageException) {
+                failure = SessionFailure.Storage(cleanup.reason)
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        resetSession()
+        _sessionFailure.value = failure
+        return true
+    }
+
+    private fun checkSavedSession() {
+        sessionScope.launch {
+            try {
+                // Confirm the client (including TLS and DTO adapters) before publishing any account.
+                withContext(Dispatchers.IO) { service }
+                val email = credentials {
+                    tokens.get()?.takeIf { it.isLoginToken() }?.let { session.getString(sessionKey(it), null) }
+                }
+                val profile = email?.takeIf { it.isNotBlank() }?.let { database.userProfileDao().getProfile(it) }
+                ensureActive()
+                if (profile != null) {
+                    activate(profile)
+                } else {
+                    // A legacy token has no reliable association with any one v2 profile.
+                    clearCredentials()
+                    fetchFeatureFlags()
+                }
+            } catch (error: Exception) {
+                if (!handleSessionFailure(error)) throw error
+            }
+        }
+    }
+
+    fun retrySession() {
+        resetSession()
+        checkSavedSession()
     }
 
     private fun resetSession() {
         sessionScope.cancel()
         sessionScope = newSessionScope()
         activeRepository = null
-        clearCredentials()
+        _sessionFailure.value = null
         _mutationPending.value = false
         _mutationError.value = null
         _userProfile.value = null
@@ -180,25 +272,33 @@ class ParkingViewModel internal constructor(
         _isUsingMockBackend.value = false
     }
 
-    private fun <T> observe(source: Flow<T>, state: MutableStateFlow<T>) {
+    private fun <T> observe(source: Flow<T>, state: MutableStateFlow<T>): Deferred<Unit> {
+        val ready = CompletableDeferred<Unit>()
         sessionScope.launch {
             source.collect {
                 ensureActive()
                 state.value = it
+                ready.complete(Unit)
             }
-        }
+        }.invokeOnCompletion { ready.cancel() }
+        return ready
     }
 
-    private fun activate(profile: UserProfile) {
+    private suspend fun activate(profile: UserProfile) {
         val repository = ParkingRepository(database, profile.email)
+        // Wait for Room's first account snapshots. An immediate write after login must not
+        // race observer registration or leave the UI showing an initial empty list.
+        awaitAll(
+            observe(repository.parkingListings, _parkingListings),
+            observe(repository.bookings, _bookings),
+            observe(repository.vehicles, _vehicles),
+            observe(repository.walletTransactions, _walletTransactions),
+            observe(repository.notifications, _notifications)
+        )
+        currentCoroutineContext().ensureActive()
         activeRepository = repository
         _userProfile.value = profile
         observe(repository.userProfile, _userProfile)
-        observe(repository.parkingListings, _parkingListings)
-        observe(repository.bookings, _bookings)
-        observe(repository.vehicles, _vehicles)
-        observe(repository.walletTransactions, _walletTransactions)
-        observe(repository.notifications, _notifications)
         fetchFeatureFlags()
         if (profile.role == "ADMIN") fetchAdminUsers()
     }
@@ -256,7 +356,9 @@ class ParkingViewModel internal constructor(
             val trimmedEmail = email.trim()
             var profile: UserProfile? = null
             try {
-                val response = service.login(trimmedEmail, password)
+                clearCredentials()
+                val client = withContext(Dispatchers.IO) { service }
+                val response = client.login(trimmedEmail, password)
                 ensureActive()
                 response.authenticatedProfile { token, user ->
                     val repository = ParkingRepository(database, user.email)
@@ -265,17 +367,25 @@ class ParkingViewModel internal constructor(
                         isBiometricEnabled = previous?.isBiometricEnabled ?: false,
                         vendorType = previous?.vendorType
                     )
+                    persistCredentials(token, user.email)
                     repository.saveProfile(current)
                     ensureActive()
-                    tokens.save(token)
-                    session.edit().putString(sessionKey(token), user.email).apply()
                     profile = current
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                ensureActive()
-                clearCredentials()
+            } catch (error: Exception) {
+                if (handleSessionFailure(error, discard = true)) {
+                    onResult(null)
+                    return@launch
+                }
+                try {
+                    clearCredentials()
+                } catch (cleanup: StorageException) {
+                    handleSessionFailure(cleanup)
+                    onResult(null)
+                    return@launch
+                }
             }
             ensureActive()
             profile?.let { signedIn ->
@@ -304,7 +414,13 @@ class ParkingViewModel internal constructor(
                     "vendor@demo.io" -> "Demo Vendor"
                     else -> "User"
                 }
-                tokens.save("mock_token_${trimmedEmail}")
+                try {
+                    credentials { tokens.save("mock_token_${trimmedEmail}") }
+                } catch (error: StorageException) {
+                    handleSessionFailure(error, discard = true)
+                    onResult(null)
+                    return@launch
+                }
                 val demoAccount = "demo:$trimmedEmail"
                 val demo = ParkingRepository(database, demoAccount)
                 demo.seedDemoPrototypeIfEmpty()
@@ -323,17 +439,34 @@ class ParkingViewModel internal constructor(
 
     internal fun registerUser(request: RegisterRequest, onResult: (RegistrationResult) -> Unit) {
         sessionScope.launch {
-            val result = submitRegistration(request) {
-                service.register(it)
+            val result = try {
+                submitRegistration(request) {
+                    val client = withContext(Dispatchers.IO) { service }
+                    client.register(it)
+                }
+            } catch (error: ApiInitializationException) {
+                handleSessionFailure(error)
+                onResult(RegistrationResult.FAILED)
+                return@launch
             }
             ensureActive()
+            if (result == RegistrationResult.CREATED && _sessionFailure.value == SessionFailure.ApiInitialization) {
+                _sessionFailure.value = null
+            }
             onResult(result)
         }
     }
 
     fun logOut(onComplete: () -> Unit) {
         resetSession()
-        onComplete()
+        sessionScope.launch {
+            try {
+                clearCredentials()
+            } catch (error: StorageException) {
+                handleSessionFailure(error)
+            }
+            onComplete()
+        }
     }
 
     fun fetchFeatureFlags() {
@@ -345,8 +478,7 @@ class ParkingViewModel internal constructor(
                     _featureFlags.value = response.body()!!
                 }
             } catch (e: Exception) {
-                ensureActive()
-                e.printStackTrace()
+                handleSessionFailure(e)
             }
         }
     }
@@ -375,8 +507,10 @@ class ParkingViewModel internal constructor(
                     return@launch
                 }
             } catch (e: Exception) {
-                ensureActive()
-                e.printStackTrace()
+                if (handleSessionFailure(e)) {
+                    onComplete(false)
+                    return@launch
+                }
             }
             // Keep local updated state as fallback
             onComplete(true)
@@ -394,8 +528,7 @@ class ParkingViewModel internal constructor(
                     return@launch
                 }
             } catch (e: Exception) {
-                ensureActive()
-                e.printStackTrace()
+                if (handleSessionFailure(e)) return@launch
             }
             // Fallback mock users list matching seed accounts
             _adminUsersList.value = listOf(
@@ -422,8 +555,10 @@ class ParkingViewModel internal constructor(
                     return@launch
                 }
             } catch (e: Exception) {
-                ensureActive()
-                e.printStackTrace()
+                if (handleSessionFailure(e)) {
+                    onResult(false, "Session unavailable. Please sign in again.")
+                    return@launch
+                }
             }
 
             // Fallback mock deletion
@@ -644,6 +779,8 @@ internal suspend fun submitRegistration(
             else -> RegistrationResult.FAILED
         }
     } catch (e: CancellationException) {
+        throw e
+    } catch (e: ApiInitializationException) {
         throw e
     } catch (_: IOException) {
         RegistrationResult.OFFLINE
