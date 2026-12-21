@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,6 +43,7 @@ import io.opacly.app.BuildConfig
 import io.opacly.app.R
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.network.RegisterRequest
+import io.opacly.app.data.security.PasswordPolicy
 import io.opacly.app.data.security.StorageFailure
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.RegistrationResult
@@ -445,6 +447,56 @@ internal fun WelcomeContent(
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
                 )
+
+                if (regPassword.isNotEmpty()) {
+                    val passwordEval = remember(regPassword) { PasswordPolicy.validate(regPassword) }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = OpaclyShapes.InputShape,
+                        color = colors.surfaceElevated,
+                        border = BorderStroke(1.dp, colors.borderDefault),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Password strength: ${passwordEval.label}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (passwordEval.isValid) colors.sysSuccess else colors.textSecondary
+                            )
+                            listOf(
+                                passwordEval.checks.minLength to "At least 8 characters",
+                                passwordEval.checks.hasUpper to "One uppercase letter",
+                                passwordEval.checks.hasLower to "One lowercase letter",
+                                passwordEval.checks.hasNumber to "One numeric digit",
+                                passwordEval.checks.hasSpecial to "One special symbol",
+                                passwordEval.checks.notGeneric to "Not a common passphrase"
+                            ).forEach { (met, label) ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (met) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (met) colors.sysSuccess else colors.textSecondary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        fontFamily = InterFontFamily,
+                                        fontSize = 11.sp,
+                                        color = if (met) colors.textPrimary else colors.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 

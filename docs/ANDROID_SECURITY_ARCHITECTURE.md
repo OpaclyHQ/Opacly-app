@@ -28,17 +28,17 @@ If an Android application hardcodes a `CertificatePinner` or `<pin-set>` pointin
 - **Pin-Free Agility + Certificate Transparency:** OPACLY intentionally avoids static SPKI/CA pinning in `app/src/main/res/xml/network_security_config.xml` and instead relies on system trust anchors paired with **Certificate Transparency (`<certificateTransparency enabled="true" />`)** on Android 16+ (API 36+, enabled by default on Android 17+ / API 37+). This prevents user lockouts during backend CA rotation while blocking mis-issued certificates lacking valid SCTs.
 - **P-384 Migration Guidance for Backend Ops:** Ensure CDN/edge TLS termination uses ECDSA P-384 (`secp384r1`) or RSA 2048/4096+ intermediate and root CAs. Leaf certificates may migrate to ECDSA P-384 as well for uniform cryptographic strength.
 
-### Live Domain Audit Status (December 18, 2026)
+### Live Domain Audit Status (December 22, 2026)
 
 Audited with `OpenSSL 4.1.0` (`openssl s_client -showcerts -servername <domain> -connect <domain>:443 -groups X25519MLKEM768`):
 
 | Domain | Role in Workspace | Reachability | Protocol & Cipher | Key Exchange Group | CA Chain (Depth >= 1) | P-256 CA Risk |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `opacly-backend-development.up.railway.app` | Primary OPACLY Backend (`RetrofitClient.kt`, `.env.example`, `.app/app_technical_architecture.md`) | Reachable | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Depth 1: Let's Encrypt `YE2` (`secp384r1`); Depth 2: `Root YE` (`secp384r1`); Depth 3: `ISRG Root X2` (`secp384r1`) | **Compliant (0 P-256 CAs)** |
+| `opacly.vercel.app` | Primary OPACLY API Gateway (`RetrofitClient.kt`, `.env.example`, proxying `/api/*` to `https://opacly.onrender.com`) | Reachable (`200 OK` on `/api/v1/health`) | `TLSv1.3` / `TLS_AES_128_GCM_SHA256` | `X25519MLKEM768` | Depth 1: GTS `WR1` (`RSA 2048`); Depth 2: `GTS Root R1` (`RSA 2048`); Cross-sign: `GlobalSign Root CA` (`RSA 4096`) | **Compliant (0 P-256 CAs)** |
 | `generativelanguage.googleapis.com` | Gemini AI REST endpoint (`GeminiService.kt`) | Reachable | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Depth 1: GTS `WR2` (`RSA 2048`); Depth 2: `GTS Root R1` (`RSA 2048`); Cross-sign: `GlobalSign Root CA` (`RSA 4096`) | **Compliant (0 P-256 CAs)** |
-| `opacly.vercel.app` | OPACLY Edge Web Portal | Reachable | `TLSv1.3` / `TLS_AES_128_GCM_SHA256` | `X25519MLKEM768` | Depth 1: GTS `WR1` (`RSA 2048`); Depth 2: `GTS Root R1` (`RSA 2048`); Cross-sign: `GlobalSign Root CA` (`RSA 4096`) | **Compliant (0 P-256 CAs)** |
+| `opacly.onrender.com` | Direct Render + Neon backend origin behind `opacly.vercel.app` | Reachable (`200 OK` on `/api/v1/health`) | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Depth 1: GTS `WE1` (`EC prime256v1`); Depth 2: `GTS Root R4` (`EC secp384r1`) | **Warning:** `WE1` intermediate uses P-256; mobile app routes through `opacly.vercel.app` |
 
-*(Note: Legacy placeholders `api.opacly.io` and `api.opacly.com` did not resolve in DNS and were replaced with `opacly-backend-development.up.railway.app`. Leaf certificates on Railway and Google API currently use `prime256v1` / P-256, which is permitted; all intermediate and root CA certificates are `secp384r1` or `RSA 2048/4096`.)*
+*(Note: Android app traffic routes through `https://opacly.vercel.app/` so all OPACLY API requests terminate on a non-P-256 CA chain with `X25519MLKEM768`.)*
 
 ---
 
@@ -114,7 +114,7 @@ flowchart LR
    ```
 2. **Backend TLS 1.3 & PQC Endpoint Audit** (requires OpenSSL >= 3.5.0):
    ```bash
-   ./scripts/verify-api-pqc-tls.sh opacly-backend-development.up.railway.app generativelanguage.googleapis.com
+   ./scripts/verify-api-pqc-tls.sh opacly.vercel.app generativelanguage.googleapis.com
    ```
    When a custom production API domain is later attached to Cloudflare/edge TLS, pass it as an argument or set `TARGET_API_DOMAINS` in GitHub Actions repository variables.
 

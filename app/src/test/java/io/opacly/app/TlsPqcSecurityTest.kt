@@ -6,6 +6,7 @@ import io.opacly.app.data.GeminiService
 import io.opacly.app.data.network.RetrofitClient
 import io.opacly.app.data.network.TlsSecurityConfig
 import io.opacly.app.data.security.CryptoAgileKeyManager
+import io.opacly.app.data.security.PasswordPolicy
 import io.opacly.app.data.security.SecureStorage
 import okhttp3.CipherSuite
 import okhttp3.ConnectionSpec
@@ -55,9 +56,10 @@ class TlsPqcSecurityTest {
     @Test
     fun httpClientsEnforceStrictTls13AndRejectCleartext() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("https://opacly.vercel.app/", RetrofitClient.DEFAULT_BASE_URL)
         val clients = listOf(
             TlsSecurityConfig.createSecureOkHttpClient(),
-            RetrofitClient.createOkHttpClient(context, "https://opacly-backend-development.up.railway.app/"),
+            RetrofitClient.createOkHttpClient(context, RetrofitClient.DEFAULT_BASE_URL),
             GeminiService.client
         )
 
@@ -85,7 +87,7 @@ class TlsPqcSecurityTest {
             )
 
             val cleartextRequest = Request.Builder()
-                .url("http://opacly-backend-development.up.railway.app/api/v1/health")
+                .url("http://opacly.vercel.app/api/v1/health")
                 .build()
 
             try {
@@ -180,6 +182,18 @@ class TlsPqcSecurityTest {
                     it.curveOrKeySize.contains("prime256v1", ignoreCase = true)
             }
         )
+    }
+
+    @Test
+    fun passwordPolicyRejectsWeakPasswordsAndAcceptsStrongOnes() {
+        assertFalse(PasswordPolicy.validate("opacly123").isValid)
+        assertFalse(PasswordPolicy.validate("weakpass").isValid)
+        assertFalse(PasswordPolicy.validate("NoSymbol123").isValid)
+        assertTrue(PasswordPolicy.validate("short1!A").isValid)
+
+        val strong = PasswordPolicy.validate("Opacly#Parking2026!")
+        assertTrue(strong.isValid)
+        assertEquals("Very Strong", strong.label)
     }
 
     private fun resolveProjectFile(repoRelativePath: String): File {

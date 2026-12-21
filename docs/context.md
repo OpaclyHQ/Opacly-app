@@ -979,3 +979,13 @@
 - **What Changed:**
   - Replaced unprovisioned `api.opacly.io` / `api.opacly.com` placeholders with the active OPACLY Railway backend domain (`https://opacly-backend-development.up.railway.app/`) across `RetrofitClient.kt`, `.env.example`, `.app/app_technical_architecture.md`, `network_security_config.xml`, `TlsPqcSecurityTest.kt`, and `docs/ANDROID_SECURITY_ARCHITECTURE.md`.
   - Bumped `versionCode` to `5` and `versionName` to `"1.2.0"` in `app/build.gradle.kts` for the PQC & TLS 1.3 security architecture release.
+
+---
+
+## [2026-12-22T02:25:00+05:30] Sync with d:\opacly Web Platform & v1.3.0 Release
+- **What Changed:**
+  - Migrated default `BACKEND_BASE_URL` to `https://opacly.vercel.app/` (Vercel `/api/*` edge proxy to Render + Neon `https://opacly.onrender.com`, preserving TLS 1.3 + `X25519MLKEM768` + RSA 2048/4096 CA chain) with session cookie jar + CSRF header injection in `RetrofitClient.kt` while keeping origin-lock and `@RequiresSession` protections intact.
+  - Synced `OpaclyApi.kt` and `ParkingViewModel.kt` with live `D:\opacly` endpoints (`/api/v1/auth/customer/login`, `/api/v1/auth/customer/signup`, `/api/v1/auth/customer/logout`, `/api/v1/wallet/balance`, `/api/v1/payments/upi/create-order`, `/api/v1/payments/upi/status/{orderNo}`, and `/api/v1/privacy/consent` SHA-256 device consent proof).
+  - Updated `DriverWalletScreen` in `DriverPortal.kt` to use verified UPI gateway checkout with 4s live status polling for real accounts and restrict `Demo Top-up` strictly to demo sandbox mode.
+  - Added `PasswordPolicy.kt` + live password strength checklist in `WelcomeScreen.kt`, added free Photon (`photon.komoot.io`) geocoding fallback (`GeocodingService.kt`) in `ExploreMapScreen`, removed visible `DPDP` UI label in `LegalDocuments.kt`, and removed expected OTP hint from `QrScannerScreen.kt`.
+  - Bumped `versionCode` to `6` and `versionName` to `"1.3.0"` in `app/build.gradle.kts` and updated `scripts/verify-api-pqc-tls.sh` and `.github/workflows/android-tls-pqc-audit.yml` to audit `opacly.vercel.app` and `generativelanguage.googleapis.com`.

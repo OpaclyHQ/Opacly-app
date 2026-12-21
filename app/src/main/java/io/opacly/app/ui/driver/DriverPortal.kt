@@ -214,6 +214,7 @@ fun ExploreMapScreen(
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
+    val geocodeResults by viewModel.geocodeResults.collectAsStateWithLifecycle()
     var searchQuery by remember { mutableStateOf("") }
     var selectedListing by remember { mutableStateOf<ParkingListing?>(null) }
 
@@ -238,7 +239,10 @@ fun ExploreMapScreen(
             ) {
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                    onValueChange = {
+                        searchQuery = it
+                        viewModel.searchLocations(it)
+                    },
                     placeholder = {
                         Text(
                             text = "Search city, mall, or metro in India...",
@@ -266,6 +270,63 @@ fun ExploreMapScreen(
                         .fillMaxWidth()
                         .testTag("map_search_field")
                 )
+            }
+        }
+
+        if (geocodeResults.isNotEmpty() && searchQuery.trim().length >= 3) {
+            Surface(
+                color = colors.surfaceDefault,
+                border = BorderStroke(1.dp, colors.borderDefault),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    geocodeResults.take(3).forEach { place ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    searchQuery = place.name
+                                    viewModel.searchLocations("")
+                                    Toast.makeText(
+                                        context,
+                                        "${place.name} (${String.format(Locale.US, "%.3f, %.3f", place.latitude, place.longitude)})",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = colors.interactiveDefault,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = place.name,
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (place.formattedAddress.isNotBlank()) {
+                                    Text(
+                                        text = place.formattedAddress,
+                                        fontFamily = InterFontFamily,
+                                        fontSize = 11.sp,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1015,7 +1076,17 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     val transactions by viewModel.walletTransactions.collectAsStateWithLifecycle()
     val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
-    var customAmount by remember { mutableStateOf("") }
+    val isUsingMockBackend by viewModel.isUsingMockBackend.collectAsStateWithLifecycle()
+    val upiCheckout by viewModel.upiCheckout.collectAsStateWithLifecycle()
+    var customAmount by remember { mutableStateOf("500") }
+
+    val openPaymentUrl: (String) -> Unit = { url ->
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            Toast.makeText(context, "Open the UPI link in a browser to complete payment.", Toast.LENGTH_LONG).show()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -1032,7 +1103,7 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
             color = colors.textPrimary
         )
         Text(
-            text = "Escrow-backed balance for instant parking reservations.",
+            text = "Escrow-backed balance with verified UPI top-ups.",
             fontFamily = InterFontFamily,
             fontSize = 13.sp,
             color = colors.textSecondary
@@ -1063,17 +1134,14 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(200, 500, 1000).forEach { amt ->
+                    listOf(100, 200, 500, 1000).forEach { amt ->
+                        val isPresetSelected = customAmount == amt.toString()
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable(enabled = !pending) {
-                                    viewModel.addFunds(amt.toDouble()) {
-                                        Toast.makeText(context, "Added ₹$amt to wallet.", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
+                                .clickable(enabled = !pending) { customAmount = amt.toString() },
                             shape = OpaclyShapes.ButtonShapeSmall,
-                            color = Color.White.copy(alpha = 0.14f)
+                            color = if (isPresetSelected) colors.brandChartreuse else Color.White.copy(alpha = 0.14f)
                         ) {
                             Box(
                                 modifier = Modifier.padding(vertical = 8.dp),
@@ -1082,9 +1150,9 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
                                 Text(
                                     text = "+₹$amt",
                                     fontFamily = GeistFontFamily,
-                                    color = colors.brandChartreuse,
+                                    color = if (isPresetSelected) colors.brandPurple else colors.brandChartreuse,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
+                                    fontSize = 12.sp
                                 )
                             }
                         }
@@ -1104,25 +1172,102 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
                 value = customAmount,
                 enabled = !pending,
                 onValueChange = { customAmount = it },
-                placeholder = { Text("Custom amount (₹)", fontFamily = InterFontFamily) },
+                placeholder = { Text("Amount (₹1 - ₹1,00,000)", fontFamily = InterFontFamily) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 shape = OpaclyShapes.InputShape,
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
             GlassButton(
-                text = "Add",
+                text = if (upiCheckout?.isCreating == true) "..." else "Pay via UPI",
                 onClick = {
                     val amt = customAmount.toDoubleOrNull()
-                    if (!pending && amt != null) {
-                        viewModel.addFunds(amt) {
-                            customAmount = ""
-                            Toast.makeText(context, "Added ₹${amt.toInt()} to wallet.", Toast.LENGTH_SHORT).show()
-                        }
+                    if (amt == null || amt < 1.0 || amt > 100000.0) {
+                        Toast.makeText(context, "Enter an amount between ₹1 and ₹1,00,000.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        viewModel.startUpiWalletTopup(amt) { url -> openPaymentUrl(url) }
                     }
                 },
-                modifier = Modifier.width(90.dp)
+                containerColor = colors.interactiveDefault,
+                modifier = Modifier.widthIn(min = 112.dp)
             )
+            if (isUsingMockBackend) {
+                GlassButton(
+                    text = "Demo Top-up",
+                    onClick = {
+                        val amt = customAmount.toDoubleOrNull()
+                        if (!pending && amt != null) {
+                            viewModel.addFunds(amt) {
+                                customAmount = ""
+                                Toast.makeText(context, "Added ₹${amt.toInt()} in demo sandbox.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    isOutlined = true,
+                    modifier = Modifier.widthIn(min = 104.dp)
+                )
+            }
+        }
+
+        upiCheckout?.let { upi ->
+            Spacer(modifier = Modifier.height(12.dp))
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                val statusLabel = when (upi.status) {
+                    "paid" -> "UPI Order Paid"
+                    "expired" -> "UPI Order Expired"
+                    "failed", "cancelled" -> "UPI Order Failed"
+                    else -> "UPI Payment Pending"
+                }
+                val statusColor = when (upi.status) {
+                    "paid" -> colors.sysSuccess
+                    "expired", "failed", "cancelled" -> colors.sysError
+                    else -> colors.sysWarning
+                }
+                Text(
+                    text = statusLabel,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = statusColor
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "₹${String.format(Locale.US, "%.2f", upi.amount)} • ${upi.orderNo ?: upi.clientOrderId ?: "Creating order"}",
+                    fontFamily = GeistFontFamily,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = upi.error ?: when (upi.status) {
+                        "paid" -> "Payment confirmed and credited to your wallet."
+                        "expired", "failed", "cancelled" -> "Order did not complete. Start a new UPI payment above."
+                        else -> "Complete payment on the UPI page. Status refreshes automatically every 4 seconds."
+                    },
+                    fontFamily = InterFontFamily,
+                    fontSize = 12.sp,
+                    color = if (upi.error != null) colors.sysError else colors.textSecondary
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!upi.paymentUrl.isNullOrBlank() && upi.status != "paid") {
+                        GlassButton(
+                            text = "Open UPI Page",
+                            onClick = { openPaymentUrl(upi.paymentUrl) },
+                            containerColor = colors.brandPurple,
+                            contentColor = colors.brandChartreuse,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    GlassButton(
+                        text = "Dismiss",
+                        onClick = { viewModel.dismissUpiCheckout() },
+                        isOutlined = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(20.dp))

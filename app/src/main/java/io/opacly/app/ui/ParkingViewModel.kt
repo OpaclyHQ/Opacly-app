@@ -10,16 +10,24 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.opacly.app.data.*
 import io.opacly.app.data.security.BiometricGate
 import io.opacly.app.data.security.BiometricVerifier
+import io.opacly.app.data.security.PasswordPolicy
 import io.opacly.app.data.security.deleteBiometricKey
 import io.opacly.app.data.security.SecureStorage
 import io.opacly.app.data.security.StorageException
 import io.opacly.app.data.security.StorageFailure
 import io.opacly.app.data.network.ApiInitializationException
+import io.opacly.app.data.network.CreateUpiOrderRequest
+import io.opacly.app.data.network.CustomerLoginRequest
+import io.opacly.app.data.network.CustomerSignupRequest
+import io.opacly.app.data.network.GeocodePlace
+import io.opacly.app.data.network.GeocodingService
+import io.opacly.app.data.network.PrivacyConsentRequest
 import io.opacly.app.data.network.initializeApi
 import io.opacly.app.data.network.RetrofitClient
 import io.opacly.app.data.network.OpaclyApi
@@ -40,8 +48,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,6 +59,7 @@ import kotlinx.coroutines.withContext
 import retrofit2.Response
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.UUID
 
 internal interface SessionTokens {
     fun get(): String?
@@ -159,6 +170,14 @@ class ParkingViewModel internal constructor(
     private val _isChatLoading = MutableStateFlow(false)
     val isChatLoading: StateFlow<Boolean> = _isChatLoading.asStateFlow()
 
+    private val _upiCheckout = MutableStateFlow<UpiCheckoutState?>(null)
+    val upiCheckout: StateFlow<UpiCheckoutState?> = _upiCheckout.asStateFlow()
+    private var upiPollingJob: Job? = null
+
+    private val _geocodeResults = MutableStateFlow<List<GeocodePlace>>(emptyList())
+    val geocodeResults: StateFlow<List<GeocodePlace>> = _geocodeResults.asStateFlow()
+    private var geocodeJob: Job? = null
+
     init {
         monitorNetwork()
         checkSavedSession()
@@ -260,6 +279,9 @@ class ParkingViewModel internal constructor(
     }
 
     private fun resetSession() {
+        upiPollingJob?.cancel()
+        geocodeJob?.cancel()
+        RetrofitClient.clearSessionCookies()
         sessionScope.cancel()
         sessionScope = newSessionScope()
         activeRepository = null
@@ -267,6 +289,8 @@ class ParkingViewModel internal constructor(
         _sessionFailure.value = null
         _mutationPending.value = false
         _mutationError.value = null
+        _upiCheckout.value = null
+        _geocodeResults.value = emptyList()
         _userProfile.value = null
         _parkingListings.value = emptyList()
         _bookings.value = emptyList()
@@ -356,6 +380,8 @@ class ParkingViewModel internal constructor(
 
     override fun onCleared() {
         super.onCleared()
+        upiPollingJob?.cancel()
+        geocodeJob?.cancel()
         networkCallback?.let { callback ->
             try {
                 val connectivityManager = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -376,7 +402,28 @@ class ParkingViewModel internal constructor(
             try {
                 clearCredentials()
                 val client = withContext(Dispatchers.IO) { service }
-                val response = client.login(trimmedEmail, password)
+                val legacyResponse = client.login(trimmedEmail, password)
+                val response = if (legacyResponse.code() == 404) {
+                    val customerResp = client.loginCustomer(CustomerLoginRequest(trimmedEmail.lowercase(), password))
+                    val cBody = customerResp.body()
+                    if (customerResp.isSuccessful && cBody?.user != null) {
+                        val user = cBody.user
+                        Response.success(
+                            TokenResponse(
+                                access_token = cBody.profileToken ?: "session_${user.id}",
+                                token_type = "bearer",
+                                email = user.email,
+                                name = cBody.profile?.full_name ?: user.full_name ?: user.email.substringBefore("@"),
+                                role = if (user.role.equals("CUSTOMER", ignoreCase = true)) "DRIVER" else user.role,
+                                wallet_balance = cBody.profile?.wallet_balance ?: 0.0
+                            )
+                        )
+                    } else {
+                        legacyResponse
+                    }
+                } else {
+                    legacyResponse
+                }
                 ensureActive()
                 response.authenticatedProfile { token, user ->
                     val repository = ParkingRepository(database, user.email)
@@ -470,9 +517,41 @@ class ParkingViewModel internal constructor(
     internal fun registerUser(request: RegisterRequest, onResult: (RegistrationResult) -> Unit) {
         sessionScope.launch {
             val result = try {
-                submitRegistration(request) {
+                submitRegistration(request) { submitted ->
                     val client = withContext(Dispatchers.IO) { service }
-                    client.register(it)
+                    val legacyResp = client.register(submitted)
+                    if (legacyResp.code() == 404 && submitted.role == "DRIVER") {
+                        if (!PasswordPolicy.validate(submitted.password).isValid) {
+                            return@submitRegistration Response.error(
+                                422,
+                                okhttp3.ResponseBody.create(null, "{}")
+                            )
+                        }
+                        val signupResp = client.signupCustomer(
+                            CustomerSignupRequest(
+                                full_name = submitted.name,
+                                email = submitted.email.lowercase(),
+                                password = submitted.password
+                            )
+                        )
+                        val body = signupResp.body()
+                        if (signupResp.isSuccessful && body?.success == true) {
+                            Response.success(
+                                RegisterResponse(
+                                    success = true,
+                                    message = "Account created",
+                                    email = body.user?.email ?: submitted.email
+                                )
+                            )
+                        } else {
+                            Response.error(
+                                signupResp.code().coerceAtLeast(400),
+                                okhttp3.ResponseBody.create(null, "{}")
+                            )
+                        }
+                    } else {
+                        legacyResp
+                    }
                 }
             } catch (error: ApiInitializationException) {
                 handleSessionFailure(error)
@@ -480,8 +559,11 @@ class ParkingViewModel internal constructor(
                 return@launch
             }
             ensureActive()
-            if (result == RegistrationResult.CREATED && _sessionFailure.value == SessionFailure.ApiInitialization) {
-                _sessionFailure.value = null
+            if (result == RegistrationResult.CREATED) {
+                if (_sessionFailure.value == SessionFailure.ApiInitialization) {
+                    _sessionFailure.value = null
+                }
+                sessionScope.launch { recordDeviceConsentProof(request.email.trim().lowercase()) }
             }
             onResult(result)
         }
@@ -659,6 +741,167 @@ class ParkingViewModel internal constructor(
     fun addFunds(amount: Double, onComplete: () -> Unit = {}) {
         withAccount { repository ->
             repository.runMutation { repository.addWalletFunds(amount) }?.let { onComplete() }
+        }
+    }
+
+    fun startUpiWalletTopup(amount: Double, onPaymentUrlReady: (String) -> Unit = {}) {
+        if (amount < 1.0 || amount > 100000.0) {
+            _upiCheckout.value = UpiCheckoutState(
+                amount = amount,
+                status = "failed",
+                error = "Enter an amount between ₹1 and ₹1,00,000."
+            )
+            return
+        }
+
+        upiPollingJob?.cancel()
+        sessionScope.launch {
+            val profile = userProfile.value
+            _upiCheckout.value = UpiCheckoutState(
+                amount = amount,
+                status = "pending",
+                isCreating = true
+            )
+            try {
+                val client = withContext(Dispatchers.IO) { service }
+                val response = client.createUpiOrder(
+                    CreateUpiOrderRequest(
+                        amount = amount,
+                        customer_name = profile?.name,
+                        customer_email = profile?.email,
+                        note = "OPACLY Wallet Top-up"
+                    )
+                )
+                ensureActive()
+                val body = response.body()
+                val orderData = body?.resolvedData()
+                val orderRef = orderData?.order_no ?: orderData?.client_order_id
+                if (!response.isSuccessful || orderRef.isNullOrBlank()) {
+                    _upiCheckout.value = UpiCheckoutState(
+                        amount = amount,
+                        status = "failed",
+                        error = body?.detail ?: body?.message ?: "Unable to start UPI payment right now."
+                    )
+                    return@launch
+                }
+
+                val paymentUrl = orderData.payment_url ?: orderData.checkout_url
+                val initialStatus = (orderData.status ?: "pending").lowercase()
+                _upiCheckout.value = UpiCheckoutState(
+                    orderNo = orderData.order_no,
+                    clientOrderId = orderData.client_order_id,
+                    amount = orderData.amount ?: amount,
+                    status = initialStatus,
+                    paymentUrl = paymentUrl
+                )
+                if (!paymentUrl.isNullOrBlank()) {
+                    onPaymentUrlReady(paymentUrl)
+                }
+                startUpiStatusPolling(orderRef)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!handleSessionFailure(e)) {
+                    _upiCheckout.value = UpiCheckoutState(
+                        amount = amount,
+                        status = "failed",
+                        error = "UPI payment service is temporarily unavailable."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startUpiStatusPolling(orderRef: String) {
+        upiPollingJob?.cancel()
+        upiPollingJob = sessionScope.launch {
+            while (isActive) {
+                delay(4000L)
+                val current = _upiCheckout.value ?: break
+                if (current.status in setOf("paid", "expired", "failed", "cancelled")) break
+
+                try {
+                    val client = withContext(Dispatchers.IO) { service }
+                    val resp = client.getUpiOrderStatus(orderRef)
+                    ensureActive()
+                    val nextStatus = resp.body()?.resolvedData()?.status?.lowercase()
+                    if (!nextStatus.isNullOrBlank()) {
+                        _upiCheckout.value = current.copy(status = nextStatus, error = null)
+                        if (nextStatus == "paid") {
+                            refreshRemoteWalletBalance()
+                            break
+                        }
+                        if (nextStatus in setOf("expired", "failed", "cancelled")) {
+                            break
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Keep polling gently until user dismisses or leaves session
+                }
+            }
+        }
+    }
+
+    fun dismissUpiCheckout() {
+        upiPollingJob?.cancel()
+        _upiCheckout.value = null
+    }
+
+    fun refreshRemoteWalletBalance() {
+        if (_isUsingMockBackend.value) return
+        withAccount { repository ->
+            try {
+                val client = withContext(Dispatchers.IO) { service }
+                val resp = client.getWalletBalance()
+                val balance = resp.body()?.data?.balance
+                val current = repository.getProfile()
+                if (resp.isSuccessful && balance != null && current != null) {
+                    repository.saveProfile(current.copy(walletBalance = balance))
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun searchLocations(query: String) {
+        geocodeJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 3) {
+            _geocodeResults.value = emptyList()
+            return
+        }
+        geocodeJob = sessionScope.launch {
+            delay(450L)
+            _geocodeResults.value = GeocodingService.searchPlaces(trimmed)
+        }
+    }
+
+    private suspend fun recordDeviceConsentProof(userEmail: String) {
+        if (userEmail.isBlank()) return
+        try {
+            val rawDeviceInput = "${Build.BRAND}|${Build.MODEL}|${Build.FINGERPRINT}|$userEmail"
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(rawDeviceInput.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            val consentId = "cns-${UUID.randomUUID().toString().take(8)}"
+            val client = withContext(Dispatchers.IO) { service }
+            client.recordPrivacyConsent(
+                PrivacyConsentRequest(
+                    user_id = userEmail,
+                    consent_id = consentId,
+                    device_fingerprint = digest,
+                    policy_types = "terms,privacy,refund,cookies,security",
+                    purpose = "ACCOUNT_REGISTRATION_AND_PARKING_OPERATIONS",
+                    data_categories = "account,vehicle,booking,wallet",
+                    status = "GRANTED",
+                    version = "1.0",
+                    source = "ANDROID_APP"
+                )
+            )
+        } catch (_: Exception) {
+            // Non-blocking audit log
         }
     }
 
@@ -866,4 +1109,14 @@ data class ChatMessage(
     val text: String,
     val isUser: Boolean,
     val timestamp: Long = System.currentTimeMillis()
+)
+
+data class UpiCheckoutState(
+    val orderNo: String? = null,
+    val clientOrderId: String? = null,
+    val amount: Double = 0.0,
+    val status: String = "pending",
+    val paymentUrl: String? = null,
+    val isCreating: Boolean = false,
+    val error: String? = null
 )

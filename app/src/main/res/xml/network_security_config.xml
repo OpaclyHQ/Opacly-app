@@ -17,9 +17,10 @@
     </base-config>
 
     <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="false">opacly-backend-development.up.railway.app</domain>
-        <domain includeSubdomains="false">generativelanguage.googleapis.com</domain>
         <domain includeSubdomains="false">opacly.vercel.app</domain>
+        <domain includeSubdomains="false">opacly.onrender.com</domain>
+        <domain includeSubdomains="false">generativelanguage.googleapis.com</domain>
+        <domain includeSubdomains="false">photon.komoot.io</domain>
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

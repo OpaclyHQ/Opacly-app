@@ -24,6 +24,44 @@ interface OpaclyApi {
         @Body request: RegisterRequest
     ): Response<RegisterResponse>
 
+    // --- Live Render / Vercel BFF Customer Auth & Wallet Endpoints ---
+    @POST("api/v1/auth/customer/login")
+    suspend fun loginCustomer(
+        @Body request: CustomerLoginRequest
+    ): Response<CustomerAuthResponse>
+
+    @POST("api/v1/auth/customer/signup")
+    suspend fun signupCustomer(
+        @Body request: CustomerSignupRequest
+    ): Response<CustomerAuthResponse>
+
+    @POST("api/v1/auth/customer/logout")
+    suspend fun logoutCustomer(): Response<SimpleSuccessResponse>
+
+    @RequiresSession
+    @GET("api/v1/wallet/balance")
+    suspend fun getWalletBalance(): Response<WalletBalanceResponse>
+
+    @RequiresSession
+    @POST("api/v1/payments/upi/create-order")
+    suspend fun createUpiOrder(
+        @Body request: CreateUpiOrderRequest
+    ): Response<UpiOrderResponse>
+
+    @RequiresSession
+    @GET("api/v1/payments/upi/status/{orderNo}")
+    suspend fun getUpiOrderStatus(
+        @Path("orderNo") orderNo: String
+    ): Response<UpiOrderResponse>
+
+    @POST("api/v1/privacy/consent")
+    suspend fun recordPrivacyConsent(
+        @Body request: PrivacyConsentRequest
+    ): Response<PrivacyConsentResponse>
+
+    @GET("api/v1/health")
+    suspend fun getHealth(): Response<HealthStatusResponse>
+
     @GET("api/v1/feature-flags")
     suspend fun getFeatureFlags(): Response<List<FeatureFlag>>
 
@@ -91,4 +129,146 @@ data class AdminUserItem(
     val name: String,
     val role: String,
     val is_protected: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class CustomerLoginRequest(
+    val email: String,
+    val password: String
+)
+
+@JsonClass(generateAdapter = true)
+data class CustomerSignupRequest(
+    val full_name: String,
+    val email: String,
+    val password: String,
+    val phone: String = "",
+    val vehicle_number: String = "",
+    val city: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class CustomerUserDto(
+    val id: String,
+    val email: String,
+    val role: String = "CUSTOMER",
+    val full_name: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CustomerProfileDto(
+    val id: String? = null,
+    val user_id: String? = null,
+    val full_name: String? = null,
+    val email: String? = null,
+    val phone: String? = null,
+    val vehicle_number: String? = null,
+    val wallet_balance: Double = 0.0
+)
+
+@JsonClass(generateAdapter = true)
+data class CustomerAuthResponse(
+    val success: Boolean = false,
+    val user: CustomerUserDto? = null,
+    val profile: CustomerProfileDto? = null,
+    val profileToken: String? = null,
+    val detail: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class SimpleSuccessResponse(
+    val success: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class WalletBalanceData(
+    val balance: Double = 0.0
+)
+
+@JsonClass(generateAdapter = true)
+data class WalletTransactionDto(
+    val id: String,
+    val type: String,
+    val title: String,
+    val amount: Double,
+    val status: String,
+    val created_at: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class WalletBalanceResponse(
+    val success: Boolean = false,
+    val data: WalletBalanceData? = null,
+    val transactions: List<WalletTransactionDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateUpiOrderRequest(
+    val amount: Double,
+    val customer_name: String? = null,
+    val customer_email: String? = null,
+    val customer_mobile: String? = null,
+    val note: String = "OPACLY Wallet Top-up"
+)
+
+@JsonClass(generateAdapter = true)
+data class UpiOrderData(
+    val order_no: String? = null,
+    val client_order_id: String? = null,
+    val amount: Double? = null,
+    val status: String? = null,
+    val payment_url: String? = null,
+    val checkout_url: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpiOrderResponse(
+    val success: Boolean = false,
+    val data: UpiOrderData? = null,
+    val order_no: String? = null,
+    val client_order_id: String? = null,
+    val amount: Double? = null,
+    val status: String? = null,
+    val payment_url: String? = null,
+    val checkout_url: String? = null,
+    val walletCredited: Boolean = false,
+    val detail: String? = null,
+    val message: String? = null
+) {
+    fun resolvedData(): UpiOrderData {
+        return data ?: UpiOrderData(
+            order_no = order_no,
+            client_order_id = client_order_id,
+            amount = amount,
+            status = status,
+            payment_url = payment_url,
+            checkout_url = checkout_url
+        )
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class PrivacyConsentRequest(
+    val user_id: String,
+    val consent_id: String,
+    val device_fingerprint: String,
+    val policy_types: String,
+    val purpose: String,
+    val data_categories: String,
+    val status: String = "GRANTED",
+    val version: String = "1.0",
+    val source: String = "ANDROID_APP"
+)
+
+@JsonClass(generateAdapter = true)
+data class PrivacyConsentResponse(
+    val success: Boolean = false,
+    val consent_id: String? = null,
+    val retention_days: Int = 30
+)
+
+@JsonClass(generateAdapter = true)
+data class HealthStatusResponse(
+    val status: String = "unknown",
+    val overall_status: String = "unknown"
 )

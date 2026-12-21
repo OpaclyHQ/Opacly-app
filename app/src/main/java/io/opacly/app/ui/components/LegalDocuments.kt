@@ -28,7 +28,7 @@ val OPACLY_LEGAL_DOCS = listOf(
     LegalDocMeta("terms", "Terms & Conditions", "legal/terms.txt"),
     LegalDocMeta("privacy", "Privacy Policy", "legal/privacy.txt"),
     LegalDocMeta("refund", "Cancellation & Refund Policy", "legal/refund.txt"),
-    LegalDocMeta("dpdp", "DPDP Act 2023 Data Rights", "legal/dpdp.txt"),
+    LegalDocMeta("dpdp", "Privacy & Data Rights", "legal/dpdp.txt"),
     LegalDocMeta("cookies", "Local Storage & Cookie Policy", "legal/cookies.txt"),
     LegalDocMeta("security", "Security Policy", "legal/security.txt"),
     LegalDocMeta("notices", "Third-Party Notices", "legal/notices.txt")
