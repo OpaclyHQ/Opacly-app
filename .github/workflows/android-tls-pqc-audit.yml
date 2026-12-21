@@ -9,7 +9,7 @@ on:
       api_domains:
         description: "Space-separated API domains to audit (defaults to active OPACLY + Gemini endpoints)"
         required: false
-        default: "opacly-backend-development.up.railway.app generativelanguage.googleapis.com"
+        default: "opacly.vercel.app generativelanguage.googleapis.com"
   push:
     paths:
       - "scripts/verify-api-pqc-tls.sh"
@@ -52,7 +52,7 @@ jobs:
 
       - name: Run PQC TLS & ECDSA P-256 CA Audit Script
         env:
-          API_DOMAINS: ${{ github.event.inputs.api_domains || vars.TARGET_API_DOMAINS || 'opacly-backend-development.up.railway.app generativelanguage.googleapis.com' }}
+          API_DOMAINS: ${{ github.event.inputs.api_domains || vars.TARGET_API_DOMAINS || 'opacly.vercel.app generativelanguage.googleapis.com' }}
         run: |
           chmod +x scripts/verify-api-pqc-tls.sh
           ./scripts/verify-api-pqc-tls.sh ${API_DOMAINS}
@@ -77,7 +77,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run TlsPqcSecurityTest
+      - name: Run Android Security & Unit Tests
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest --tests "io.opacly.app.TlsPqcSecurityTest"
+          ./gradlew :app:testDebugUnitTest --stacktrace

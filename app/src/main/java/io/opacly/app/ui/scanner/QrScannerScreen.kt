@@ -164,7 +164,7 @@ fun QrScannerScreen(
                 OutlinedTextField(
                     value = manualOtp,
                     onValueChange = { manualOtp = it },
-                    placeholder = { Text("Enter OTP (e.g. $expectedCode)", fontFamily = JetBrainsMonoFontFamily) },
+                    placeholder = { Text("Enter 4-digit gate pass code", fontFamily = JetBrainsMonoFontFamily) },
                     shape = OpaclyShapes.InputShape,
                     singleLine = true,
                     modifier = Modifier
