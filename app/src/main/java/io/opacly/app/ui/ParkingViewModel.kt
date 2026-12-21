@@ -31,6 +31,7 @@ import io.opacly.app.data.network.PrivacyConsentRequest
 import io.opacly.app.data.network.initializeApi
 import io.opacly.app.data.network.RetrofitClient
 import io.opacly.app.data.network.OpaclyApi
+import io.opacly.app.data.network.OpaclyPlatformApi
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.RegisterRequest
@@ -99,6 +100,9 @@ class ParkingViewModel internal constructor(
 
     // Kotlin lazy retries a failed initializer without caching the exception.
     private val service by lazy { initializeApi(apiFactory) }
+    private val platformService: OpaclyPlatformApi by lazy {
+        initializeApi { RetrofitClient.getPlatformApi(application) }
+    }
     private val session by lazy { application.getSharedPreferences("opacly_session", Context.MODE_PRIVATE) }
     private val credentialLock = Mutex()
     private val _sessionFailure = MutableStateFlow<SessionFailure?>(null)
@@ -404,7 +408,7 @@ class ParkingViewModel internal constructor(
                 val client = withContext(Dispatchers.IO) { service }
                 val legacyResponse = client.login(trimmedEmail, password)
                 val response = if (legacyResponse.code() == 404) {
-                    val customerResp = client.loginCustomer(CustomerLoginRequest(trimmedEmail.lowercase(), password))
+                    val customerResp = platformService.loginCustomer(CustomerLoginRequest(trimmedEmail.lowercase(), password))
                     val cBody = customerResp.body()
                     if (customerResp.isSuccessful && cBody?.user != null) {
                         val user = cBody.user
@@ -527,7 +531,7 @@ class ParkingViewModel internal constructor(
                                 okhttp3.ResponseBody.create(null, "{}")
                             )
                         }
-                        val signupResp = client.signupCustomer(
+                        val signupResp = platformService.signupCustomer(
                             CustomerSignupRequest(
                                 full_name = submitted.name,
                                 email = submitted.email.lowercase(),
@@ -763,7 +767,7 @@ class ParkingViewModel internal constructor(
                 isCreating = true
             )
             try {
-                val client = withContext(Dispatchers.IO) { service }
+                val client = withContext(Dispatchers.IO) { platformService }
                 val response = client.createUpiOrder(
                     CreateUpiOrderRequest(
                         amount = amount,
@@ -821,7 +825,7 @@ class ParkingViewModel internal constructor(
                 if (current.status in setOf("paid", "expired", "failed", "cancelled")) break
 
                 try {
-                    val client = withContext(Dispatchers.IO) { service }
+                    val client = withContext(Dispatchers.IO) { platformService }
                     val resp = client.getUpiOrderStatus(orderRef)
                     ensureActive()
                     val nextStatus = resp.body()?.resolvedData()?.status?.lowercase()
@@ -853,7 +857,7 @@ class ParkingViewModel internal constructor(
         if (_isUsingMockBackend.value) return
         withAccount { repository ->
             try {
-                val client = withContext(Dispatchers.IO) { service }
+                val client = withContext(Dispatchers.IO) { platformService }
                 val resp = client.getWalletBalance()
                 val balance = resp.body()?.data?.balance
                 val current = repository.getProfile()
@@ -886,7 +890,7 @@ class ParkingViewModel internal constructor(
                 .digest(rawDeviceInput.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
             val consentId = "cns-${UUID.randomUUID().toString().take(8)}"
-            val client = withContext(Dispatchers.IO) { service }
+            val client = withContext(Dispatchers.IO) { platformService }
             client.recordPrivacyConsent(
                 PrivacyConsentRequest(
                     user_id = userEmail,

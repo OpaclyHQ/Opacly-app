@@ -136,6 +136,9 @@ object RetrofitClient {
             chain.proceed(outgoing.build())
         }
 
+    @Volatile
+    private var platformService: OpaclyPlatformApi? = null
+
     internal fun createService(baseUrl: String, client: OkHttpClient): OpaclyApi =
         Retrofit.Builder()
             .baseUrl(baseUrl)
@@ -145,8 +148,27 @@ object RetrofitClient {
             .build()
             .create(OpaclyApi::class.java)
 
+    internal fun createPlatformService(baseUrl: String, client: OkHttpClient): OpaclyPlatformApi =
+        Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(client)
+            .addConverterFactory(MoshiConverterFactory.create())
+            .validateEagerly(true)
+            .build()
+            .create(OpaclyPlatformApi::class.java)
+
     fun getApi(context: Context): OpaclyApi = cache.get {
         val baseUrl = resolveBaseUrl()
         createService(baseUrl, createOkHttpClient(context, baseUrl))
+    }
+
+    fun getPlatformApi(context: Context): OpaclyPlatformApi {
+        platformService?.let { return it }
+        return synchronized(this) {
+            platformService ?: initializeApi {
+                val baseUrl = resolveBaseUrl()
+                createPlatformService(baseUrl, createOkHttpClient(context, baseUrl))
+            }.also { platformService = it }
+        }
     }
 }
