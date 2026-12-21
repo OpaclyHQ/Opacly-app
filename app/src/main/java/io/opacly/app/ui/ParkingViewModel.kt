@@ -13,6 +13,9 @@ import android.net.NetworkRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.opacly.app.data.*
+import io.opacly.app.data.security.BiometricGate
+import io.opacly.app.data.security.BiometricVerifier
+import io.opacly.app.data.security.deleteBiometricKey
 import io.opacly.app.data.security.SecureStorage
 import io.opacly.app.data.security.StorageException
 import io.opacly.app.data.security.StorageFailure
@@ -64,12 +67,13 @@ class ParkingViewModel internal constructor(
     private val database: AppDatabase,
     apiFactory: () -> OpaclyApi,
     private val tokens: SessionTokens,
+    private val removeBiometricKey: suspend (String) -> Unit = ::deleteBiometricKey,
     private val chat: suspend (String, String, String) -> String
 ) : AndroidViewModel(application) {
     internal constructor(
         application: Application, database: AppDatabase, api: OpaclyApi, tokens: SessionTokens,
         chat: suspend (String, String, String) -> String
-    ) : this(application, database, { api }, tokens, chat)
+    ) : this(application, database, { api }, tokens, chat = chat)
 
     constructor(application: Application) : this(
         application, AppDatabase.getInstance(application), { RetrofitClient.getApi(application) },
@@ -79,7 +83,7 @@ class ParkingViewModel internal constructor(
             override fun clear() = SecureStorage.clearToken(application).getOrThrow()
             override fun invalidate() = SecureStorage.clearToken(application, invalidate = true).getOrThrow()
         },
-        ::requestChat
+        chat = ::requestChat
     )
 
     // Kotlin lazy retries a failed initializer without caching the exception.
@@ -90,6 +94,9 @@ class ParkingViewModel internal constructor(
     internal val sessionFailure = _sessionFailure.asStateFlow()
     private var sessionScope = newSessionScope()
     private var activeRepository: ParkingRepository? = null
+    private val biometrics = BiometricGate()
+    internal val biometricState = biometrics.state
+    private var recoveryAccount: String? = null
 
     // Clear replayed data synchronously, even when its screen has no active collectors.
     private val _parkingListings = MutableStateFlow<List<ParkingListing>>(emptyList())
@@ -256,6 +263,7 @@ class ParkingViewModel internal constructor(
         sessionScope.cancel()
         sessionScope = newSessionScope()
         activeRepository = null
+        biometrics.bind(null, enabled = false)
         _sessionFailure.value = null
         _mutationPending.value = false
         _mutationError.value = null
@@ -296,14 +304,24 @@ class ParkingViewModel internal constructor(
             observe(repository.notifications, _notifications)
         )
         currentCoroutineContext().ensureActive()
+        recoveryAccount = null
+        biometrics.bind(profile.email, profile.isBiometricEnabled)
         activeRepository = repository
         _userProfile.value = profile
-        observe(repository.userProfile, _userProfile)
+        observe(repository.userProfile.onEach { refreshed ->
+            // A different activity can enable this account's lock. A refresh must never
+            // lower the gate or turn a verified local enable into a second prompt.
+            val lock = biometricState.value
+            if (activeRepository === repository && refreshed?.isBiometricEnabled == true &&
+                !lock.enabled && !lock.busy
+            ) biometrics.bind(refreshed.email, enabled = true)
+        }, _userProfile)
         fetchFeatureFlags()
         if (profile.role == "ADMIN") fetchAdminUsers()
     }
 
     private fun withAccount(action: suspend (ParkingRepository) -> Unit) {
+        if (biometricState.value.locked) return
         val repository = activeRepository ?: return
         sessionScope.launch { action(repository) }
     }
@@ -370,7 +388,19 @@ class ParkingViewModel internal constructor(
                     persistCredentials(token, user.email)
                     repository.saveProfile(current)
                     ensureActive()
-                    profile = current
+                    // Only an explicit recovery followed by a new, verified login for this
+                    // account may reset an unusable key. Session restoration never comes here.
+                    if (recoveryAccount == user.email && current.isBiometricEnabled) {
+                        try {
+                            removeBiometricKey(user.email)
+                            repository.updateBiometric(false)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            throw StorageException(StorageFailure.KEYSTORE)
+                        }
+                    }
+                    profile = repository.getProfile()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -458,6 +488,7 @@ class ParkingViewModel internal constructor(
     }
 
     fun logOut(onComplete: () -> Unit) {
+        recoveryAccount = null
         resetSession()
         sessionScope.launch {
             try {
@@ -574,8 +605,30 @@ class ParkingViewModel internal constructor(
         }
     }
 
+    internal suspend fun serveBiometrics(verifier: BiometricVerifier) = biometrics.serve(verifier)
+
+    internal fun onBackground() = biometrics.onBackground()
+
+    internal fun unlockBiometric() {
+        sessionScope.launch { biometrics.unlock() }
+    }
+
+    internal fun recoverBiometrics() {
+        if (!biometricState.value.canRecover) return
+        val email = userProfile.value?.email ?: return
+        logOut {}
+        recoveryAccount = email
+    }
+
     fun updateBiometric(enabled: Boolean) {
-        withAccount { it.updateBiometric(enabled) }
+        val email = userProfile.value?.email ?: return
+        if (mutationPending.value || (enabled && featureFlags.value.any { it.name == "biometrics_enabled" && !it.value })) return
+        withAccount { repository ->
+            biometrics.change(enabled) { verifiedSetting ->
+                if (!verifiedSetting) removeBiometricKey(email)
+                repository.updateBiometric(verifiedSetting)
+            }
+        }
     }
 
     fun addVehicle(licensePlate: String, type: String) {
@@ -593,6 +646,7 @@ class ParkingViewModel internal constructor(
     private suspend fun <T : Any> ParkingRepository.runMutation(action: suspend () -> Result<T>): T? {
         if (activeRepository !== this || !_mutationPending.compareAndSet(false, true)) return null
         try {
+            if (!biometrics.authorizeAction() || activeRepository !== this) return null
             val result = action()
             if (activeRepository !== this) return null
             _mutationError.value = result.exceptionOrNull()?.message

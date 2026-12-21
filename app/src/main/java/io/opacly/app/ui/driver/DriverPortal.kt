@@ -1346,6 +1346,16 @@ fun DriverAiScreen(viewModel: ParkingViewModel) {
 
 // --- DRIVER PROFILE & SECURITY SCREEN ---
 @Composable
+internal fun BiometricLockSwitch(checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Switch(
+        checked = checked,
+        enabled = enabled,
+        onCheckedChange = onCheckedChange,
+        modifier = Modifier.testTag("biometric_lock_switch")
+    )
+}
+
+@Composable
 fun DriverProfileScreen(
     viewModel: ParkingViewModel,
     onLogOut: () -> Unit
@@ -1492,9 +1502,14 @@ fun DriverProfileScreen(
                         color = colors.textSecondary
                     )
                 }
-                Switch(
-                    checked = profile?.isBiometricEnabled ?: false,
-                    onCheckedChange = { viewModel.updateBiometric(it) }
+                val lock by viewModel.biometricState.collectAsStateWithLifecycle()
+                val flags by viewModel.featureFlags.collectAsStateWithLifecycle()
+                val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
+                val canEnable = flags.none { it.name == "biometrics_enabled" && !it.value }
+                BiometricLockSwitch(
+                    checked = lock.enabled,
+                    enabled = !pending && !lock.busy && (lock.enabled || canEnable),
+                    onCheckedChange = viewModel::updateBiometric
                 )
             }
         }

@@ -11,19 +11,23 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.ParkingListing
+import io.opacly.app.data.security.BiometricResult
 import io.opacly.app.ui.admin.AdminPortal
 import io.opacly.app.ui.auth.WelcomeScreen
 import io.opacly.app.ui.driver.BookingSetupScreen
@@ -33,6 +37,18 @@ import io.opacly.app.ui.scanner.QrScannerScreen
 import io.opacly.app.ui.theme.InterFontFamily
 import io.opacly.app.ui.theme.OpaclyTheme
 import kotlinx.coroutines.launch
+
+private fun BiometricResult.feedback(): String = when (this) {
+    BiometricResult.NO_HARDWARE -> "This device has no supported biometric sensor."
+    BiometricResult.UNAVAILABLE -> "Biometrics are unavailable. Check your device settings and try again."
+    BiometricResult.NOT_ENROLLED -> "Enroll a strong biometric in device settings first."
+    BiometricResult.CANCELLED -> "Verification cancelled."
+    BiometricResult.FAILED -> "Biometric verification failed. Try again."
+    BiometricResult.LOCKED_OUT -> "Biometrics are locked. Unlock your device with its PIN or password and try again."
+    BiometricResult.INVALIDATED -> "The biometric key is no longer valid. Sign in again to reset the lock."
+    BiometricResult.KEY_ERROR -> "The biometric key could not be used. Try again or sign in to reset the lock."
+    BiometricResult.VERIFIED -> "Verified"
+}
 
 @Composable
 fun AppNavigation(
@@ -45,6 +61,28 @@ fun AppNavigation(
     val coroutineScope = rememberCoroutineScope()
     val colors = OpaclyTheme.colors
 
+    // Keep collecting while paused so the portal, booking and scanner all leave composition.
+    val lock by viewModel.biometricState.collectAsState()
+    if (lock.locked) {
+        Column(
+            modifier = modifier.fillMaxSize().padding(24.dp).testTag("biometric_lock_gate"),
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("OPACLY is locked", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 24.sp)
+            Text(lock.error?.feedback() ?: "Verify your identity to continue.", color = colors.textSecondary)
+            Button(enabled = !lock.busy, onClick = viewModel::unlockBiometric) { Text("Unlock") }
+            if (lock.canRecover) {
+                TextButton(onClick = viewModel::recoverBiometrics) { Text("Sign in to reset Biometric Lock") }
+            }
+            TextButton(onClick = { viewModel.logOut {} }) { Text("Sign out") }
+        }
+        return
+    }
+    LaunchedEffect(lock.error) {
+        lock.error?.let { Toast.makeText(context, it.feedback(), Toast.LENGTH_LONG).show() }
+    }
+
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isUsingMockBackend by viewModel.isUsingMockBackend.collectAsStateWithLifecycle()
@@ -56,7 +94,7 @@ fun AppNavigation(
     var qrScannerMode by remember { mutableStateOf("entry") }
 
     LaunchedEffect(initialEmailFromDeepLink, initialRoleFromDeepLink, profile) {
-        if (!initialEmailFromDeepLink.isNullOrBlank()) {
+        if (profile != null && !initialEmailFromDeepLink.isNullOrBlank()) {
             val role = initialRoleFromDeepLink ?: "DRIVER"
             viewModel.switchRole(role)
             Toast.makeText(context, "Signed in via deep link as $role", Toast.LENGTH_LONG).show()
@@ -125,6 +163,20 @@ fun AppNavigation(
     ) { innerPadding ->
         Box(modifier = modifier.padding(innerPadding)) {
             when {
+                profile == null || currentScreen == "welcome" -> {
+                    WelcomeScreen(
+                        viewModel = viewModel,
+                        onLoginSuccess = { _, role ->
+                            currentScreen = when (role) {
+                                "DRIVER" -> "driver_main"
+                                "OWNER" -> "owner_main"
+                                "ADMIN" -> "admin_main"
+                                else -> "welcome"
+                            }
+                        }
+                    )
+                }
+
                 isQrScannerOpen -> {
                     QrScannerScreen(
                         onCodeScanned = { code ->
@@ -158,20 +210,6 @@ fun AppNavigation(
                         onBookingConfirmed = {
                             selectedListingForBooking = null
                             Toast.makeText(context, "Reservation confirmed.", Toast.LENGTH_LONG).show()
-                        }
-                    )
-                }
-
-                currentScreen == "welcome" -> {
-                    WelcomeScreen(
-                        viewModel = viewModel,
-                        onLoginSuccess = { _, role ->
-                            currentScreen = when (role) {
-                                "DRIVER" -> "driver_main"
-                                "OWNER" -> "owner_main"
-                                "ADMIN" -> "admin_main"
-                                else -> "driver_main"
-                            }
                         }
                     )
                 }
