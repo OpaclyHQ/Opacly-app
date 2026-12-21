@@ -776,7 +776,7 @@ class ParkingViewModel internal constructor(
                 val body = response.body()
                 val orderData = body?.resolvedData()
                 val orderRef = orderData?.order_no ?: orderData?.client_order_id
-                if (!response.isSuccessful || orderRef.isNullOrBlank()) {
+                if (!response.isSuccessful || orderData == null || orderRef.isNullOrBlank()) {
                     _upiCheckout.value = UpiCheckoutState(
                         amount = amount,
                         status = "failed",
