@@ -63,20 +63,26 @@ fun WelcomeScreen(
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val flags by viewModel.featureFlags.collectAsStateWithLifecycle()
     val failure by viewModel.sessionFailure.collectAsStateWithLifecycle()
+    val authError by viewModel.authError.collectAsStateWithLifecycle()
     val context = LocalContext.current
     WelcomeContent(
         isDarkMode = isDarkMode,
         onToggleTheme = viewModel::setDarkMode,
-        quickFillEnabled = flags.any { it.name == "seed_accounts_quickfill_enabled" && it.value },
+        quickFillEnabled = BuildConfig.DEBUG && flags.any { it.name == "seed_accounts_quickfill_enabled" && it.value },
         onRegister = viewModel::registerUser,
         onLogin = { email, password, complete ->
             viewModel.loginUser(email, password) { profile ->
                 if (profile == null && viewModel.sessionFailure.value == null) {
-                    Toast.makeText(context, "Login failed. Verify credentials or connection.", Toast.LENGTH_LONG).show()
+                    val msg = viewModel.authError.value ?: "Login failed. Verify credentials or connection."
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                 }
                 complete(profile)
             }
         },
+        authError = authError,
+        onClearAuthError = viewModel::clearAuthError,
+        onForgotPassword = viewModel::requestPasswordReset,
+        onDemoLogin = if (BuildConfig.DEBUG) viewModel::loginDebugDemo else null,
         sessionFailure = failure,
         onRetry = viewModel::retrySession,
         onLoginSuccess = onLoginSuccess
@@ -92,6 +98,10 @@ internal fun WelcomeContent(
     onLogin: (String, String, (UserProfile?) -> Unit) -> Unit,
     sessionFailure: SessionFailure? = null,
     onRetry: () -> Unit = {},
+    authError: String? = null,
+    onClearAuthError: () -> Unit = {},
+    onForgotPassword: ((String, (Boolean, String) -> Unit) -> Unit)? = null,
+    onDemoLogin: ((String, (UserProfile?) -> Unit) -> Unit)? = null,
     onLoginSuccess: (String, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -99,13 +109,13 @@ internal fun WelcomeContent(
 
     var isRegisterMode by remember { mutableStateOf(false) }
 
-    // Developer gesture states
+    // Developer gesture states (strictly gated on BuildConfig.DEBUG)
     var logoTapCount by remember { mutableStateOf(0) }
     var developerModeUnlocked by remember { mutableStateOf(false) }
 
-    // Sign In states
-    var email by remember { mutableStateOf("customer@demo.io") }
-    var password by remember { mutableStateOf("••••••••") }
+    // Sign In states (empty by default; never pre-fill demo credentials)
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
 
     // Register states
     var regEmail by remember { mutableStateOf("") }
@@ -141,13 +151,13 @@ internal fun WelcomeContent(
         ) {
             Box(
                 modifier = Modifier
-                    .clickable {
+                    .clickable(enabled = BuildConfig.DEBUG) {
                         logoTapCount++
                         if (logoTapCount >= 7 && !developerModeUnlocked) {
                             developerModeUnlocked = true
-                            Toast.makeText(context, "Developer tools unlocked.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "Debug developer tools unlocked.", Toast.LENGTH_LONG).show()
                         } else if (logoTapCount < 7 && (7 - logoTapCount) <= 3) {
-                            Toast.makeText(context, "Tap ${7 - logoTapCount} more times for developer tools.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Tap ${7 - logoTapCount} more times for debug tools.", Toast.LENGTH_SHORT).show()
                         }
                     }
                     .testTag("app_logo_canvas")
@@ -215,7 +225,7 @@ internal fun WelcomeContent(
                 )
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "LIVE TELEMETRY",
+                        text = "SMART PARKING ECOSYSTEM",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -307,7 +317,11 @@ internal fun WelcomeContent(
             if (!isRegisterMode) {
                 OutlinedTextField(
                     value = email,
-                    onValueChange = { email = it },
+                    onValueChange = {
+                        email = it
+                        onClearAuthError()
+                    },
+                    enabled = !isAuthenticating,
                     label = { Text("Email Address", fontFamily = InterFontFamily) },
                     colors = fieldColors,
                     shape = OpaclyShapes.InputShape,
@@ -322,7 +336,11 @@ internal fun WelcomeContent(
 
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = {
+                        password = it
+                        onClearAuthError()
+                    },
+                    enabled = !isAuthenticating,
                     label = { Text("Password", fontFamily = InterFontFamily) },
                     colors = fieldColors,
                     shape = OpaclyShapes.InputShape,
@@ -333,6 +351,17 @@ internal fun WelcomeContent(
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
                 )
+
+                if (!authError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = authError,
+                        fontFamily = InterFontFamily,
+                        color = colors.sysError,
+                        fontSize = 12.sp,
+                        modifier = Modifier.fillMaxWidth().testTag("auth_error_text")
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -387,11 +416,18 @@ internal fun WelcomeContent(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     TextButton(
+                        enabled = !isAuthenticating,
                         onClick = {
-                            if (email.isBlank() || email == "customer@demo.io") {
+                            if (email.isBlank()) {
                                 Toast.makeText(context, "Enter your email address to receive a reset link.", Toast.LENGTH_LONG).show()
+                            } else if (onForgotPassword != null) {
+                                isAuthenticating = true
+                                onForgotPassword(email) { _, message ->
+                                    isAuthenticating = false
+                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                }
                             } else {
-                                Toast.makeText(context, "Password recovery link sent to $email.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "Password recovery is unavailable.", Toast.LENGTH_LONG).show()
                             }
                         },
                         modifier = Modifier
@@ -690,8 +726,8 @@ internal fun WelcomeContent(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Seed Accounts Quick-Access Panel
-        val shouldShowQuickFill = BuildConfig.DEBUG || developerModeUnlocked || quickFillEnabled
+        // Seed Accounts Quick-Access Panel (strictly gated on BuildConfig.DEBUG)
+        val shouldShowQuickFill = BuildConfig.DEBUG && (developerModeUnlocked || quickFillEnabled)
 
         AnimatedVisibility(
             visible = shouldShowQuickFill,
@@ -707,7 +743,7 @@ internal fun WelcomeContent(
                 borderColor = colors.borderDefault
             ) {
                 Text(
-                    text = "DEMO & AUDIT ACCOUNTS",
+                    text = "DEBUG SANDBOX ACCOUNTS",
                     fontFamily = JetBrainsMonoFontFamily,
                     color = colors.textSecondary,
                     fontSize = 10.sp,
@@ -726,11 +762,19 @@ internal fun WelcomeContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(enabled = !isAuthenticating) {
-                                    email = seedEmail
-                                    regPassword = ""
-                                    password = "••••••••"
-                                    isRegisterMode = false
-                                    Toast.makeText(context, "Filled $seedEmail", Toast.LENGTH_SHORT).show()
+                                    if (onDemoLogin != null) {
+                                        isAuthenticating = true
+                                        onDemoLogin(seedEmail) { profile ->
+                                            isAuthenticating = false
+                                            if (profile != null) {
+                                                onLoginSuccess(profile.email, profile.role)
+                                            }
+                                        }
+                                    } else {
+                                        email = seedEmail
+                                        password = ""
+                                        isRegisterMode = false
+                                    }
                                 },
                             shape = OpaclyShapes.InputShape,
                             color = colors.surfaceElevated,

@@ -1,6 +1,7 @@
 package io.opacly.app.ui
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,6 +18,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -84,35 +86,58 @@ fun AppNavigation(
     }
 
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isUsingMockBackend by viewModel.isUsingMockBackend.collectAsStateWithLifecycle()
 
     var currentScreen by remember { mutableStateOf("welcome") }
     var selectedListingForBooking by remember { mutableStateOf<ParkingListing?>(null) }
     var isQrScannerOpen by remember { mutableStateOf(false) }
+    var isQrVerifying by remember { mutableStateOf(false) }
+    var qrErrorMessage by remember { mutableStateOf<String?>(null) }
     var activeQrBookingId by remember { mutableStateOf<Long?>(null) }
     var qrScannerMode by remember { mutableStateOf("entry") }
+    var deepLinkHandled by rememberSaveable(initialEmailFromDeepLink, initialRoleFromDeepLink) { mutableStateOf(false) }
+    var driverTabIndex by rememberSaveable(profile?.email) { mutableIntStateOf(0) }
+    var exploreSearchQuery by rememberSaveable(profile?.email) { mutableStateOf("") }
 
-    LaunchedEffect(initialEmailFromDeepLink, initialRoleFromDeepLink, profile) {
-        if (profile != null && !initialEmailFromDeepLink.isNullOrBlank()) {
-            val role = initialRoleFromDeepLink ?: "DRIVER"
-            viewModel.switchRole(role)
-            Toast.makeText(context, "Signed in via deep link as $role", Toast.LENGTH_LONG).show()
-            currentScreen = when (role) {
-                "DRIVER" -> "driver_main"
-                "OWNER" -> "owner_main"
-                "ADMIN" -> "admin_main"
-                else -> "driver_main"
-            }
-        } else if (profile != null) {
-            currentScreen = when (profile?.role) {
-                "DRIVER" -> "driver_main"
-                "OWNER" -> "owner_main"
-                "ADMIN" -> "admin_main"
-                else -> "welcome"
-            }
-        } else {
+    LaunchedEffect(initialEmailFromDeepLink, initialRoleFromDeepLink, profile, allowedRoles) {
+        val currentProfile = profile
+        if (currentProfile == null) {
+            selectedListingForBooking = null
+            isQrScannerOpen = false
+            isQrVerifying = false
+            qrErrorMessage = null
+            activeQrBookingId = null
             currentScreen = "welcome"
+            return@LaunchedEffect
+        }
+
+        if (!deepLinkHandled && !initialRoleFromDeepLink.isNullOrBlank()) {
+            deepLinkHandled = true
+            val requestedRole = initialRoleFromDeepLink.trim().uppercase()
+            if (requestedRole in allowedRoles && viewModel.switchRole(requestedRole)) {
+                currentScreen = when (requestedRole) {
+                    "DRIVER" -> "driver_main"
+                    "OWNER" -> "owner_main"
+                    "ADMIN" -> "admin_main"
+                    else -> "driver_main"
+                }
+                return@LaunchedEffect
+            } else {
+                Toast.makeText(
+                    context,
+                    "Requested role ($requestedRole) is not authorized for this account.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+        currentScreen = when (currentProfile.role) {
+            "DRIVER" -> "driver_main"
+            "OWNER" -> "owner_main"
+            "ADMIN" -> "admin_main"
+            else -> "welcome"
         }
     }
 
@@ -146,9 +171,9 @@ fun AppNavigation(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = if (isUsingMockBackend) {
-                                    "Offline Fallback Mode: Local cache active"
+                                    "Debug Sandbox Mode: Local prototype data active"
                                 } else {
-                                    "Offline: Changes saved to local cache"
+                                    "Offline: Showing cached data. Live actions require a connection."
                                 },
                                 fontFamily = InterFontFamily,
                                 color = Color.White,
@@ -179,37 +204,52 @@ fun AppNavigation(
 
                 isQrScannerOpen -> {
                     QrScannerScreen(
+                        modeLabel = if (qrScannerMode == "entry") "ENTRY VERIFICATION" else "EXIT VERIFICATION",
+                        isVerifying = isQrVerifying,
+                        errorMessage = qrErrorMessage,
                         onCodeScanned = { code ->
-                            isQrScannerOpen = false
-                            val bId = activeQrBookingId
-                            if (bId != null) {
-                                coroutineScope.launch {
-                                    val success = if (qrScannerMode == "entry") {
-                                        viewModel.checkInVehicle(bId, code)
-                                    } else {
-                                        viewModel.checkOutVehicle(bId, code)
-                                    }
-                                    if (success) {
-                                        Toast.makeText(context, "Verification successful.", Toast.LENGTH_LONG).show()
-                                    } else {
-                                        Toast.makeText(context, "Invalid OTP code. Try again.", Toast.LENGTH_LONG).show()
-                                    }
+                            if (isQrVerifying) return@QrScannerScreen
+                            val bId = activeQrBookingId ?: return@QrScannerScreen
+                            isQrVerifying = true
+                            qrErrorMessage = null
+                            viewModel.clearMutationError()
+                            coroutineScope.launch {
+                                val success = if (qrScannerMode == "entry") {
+                                    viewModel.checkInVehicle(bId, code)
+                                } else {
+                                    viewModel.checkOutVehicle(bId, code)
+                                }
+                                isQrVerifying = false
+                                if (success) {
+                                    isQrScannerOpen = false
+                                    qrErrorMessage = null
+                                    Toast.makeText(context, "Verification successful.", Toast.LENGTH_LONG).show()
+                                } else {
+                                    qrErrorMessage = viewModel.mutationError.value
+                                        ?: "Invalid gate code or OTP. Please try again."
                                 }
                             }
                         },
-                        onBack = { isQrScannerOpen = false },
-                        expectedCode = if (qrScannerMode == "entry") "XXXX" else "YYYY"
+                        onBack = {
+                            if (!isQrVerifying) {
+                                isQrScannerOpen = false
+                                qrErrorMessage = null
+                            }
+                        }
                     )
                 }
 
                 selectedListingForBooking != null -> {
+                    BackHandler {
+                        selectedListingForBooking = null
+                    }
                     BookingSetupScreen(
                         listing = selectedListingForBooking!!,
                         viewModel = viewModel,
                         onBack = { selectedListingForBooking = null },
-                        onBookingConfirmed = {
+                        onBookingConfirmed = { bookingId ->
                             selectedListingForBooking = null
-                            Toast.makeText(context, "Reservation confirmed.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "Booking #$bookingId confirmed.", Toast.LENGTH_LONG).show()
                         }
                     )
                 }
@@ -217,16 +257,22 @@ fun AppNavigation(
                 currentScreen == "driver_main" -> {
                     DriverPortal(
                         viewModel = viewModel,
+                        selectedTab = driverTabIndex,
+                        onSelectTab = { driverTabIndex = it },
+                        searchQuery = exploreSearchQuery,
+                        onSearchQueryChange = { exploreSearchQuery = it },
                         onLogOut = { currentScreen = "welcome" },
                         onBookListing = { listing -> selectedListingForBooking = listing },
                         onScanEntry = { booking ->
                             activeQrBookingId = booking.id
                             qrScannerMode = "entry"
+                            qrErrorMessage = null
                             isQrScannerOpen = true
                         },
                         onScanExit = { booking ->
                             activeQrBookingId = booking.id
                             qrScannerMode = "exit"
+                            qrErrorMessage = null
                             isQrScannerOpen = true
                         }
                     )

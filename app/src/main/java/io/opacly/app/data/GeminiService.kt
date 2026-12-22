@@ -1,9 +1,12 @@
 package io.opacly.app.data
 
-// [SPEC VERIFIED: /.app/app_overview.md & /.app/app_product_requirements.md - AI Copilot via Gemini]
+// [SPEC VERIFIED: /.app/app_overview.md & /.app/app_product_requirements.md - AI Copilot via Backend Proxy / Gemini]
 import android.util.Log
 import io.opacly.app.BuildConfig
+import io.opacly.app.data.network.AiChatRequest
+import io.opacly.app.data.network.OpaclyPlatformApi
 import io.opacly.app.data.network.TlsSecurityConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -12,6 +15,19 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+
+data class AiChatResult(
+    val success: Boolean,
+    val message: String,
+    val sources: List<String> = emptyList()
+)
+
+data class PricingSuggestion(
+    val success: Boolean,
+    val rationale: String,
+    val recommendedRateInr: Double? = null,
+    val error: String? = null
+)
 
 object GeminiService {
     private const val TAG = "GeminiService"
@@ -25,110 +41,227 @@ object GeminiService {
         )
     }
 
+    fun isDirectKeyConfigured(): Boolean {
+        val key = try {
+            BuildConfig.GEMINI_API_KEY
+        } catch (_: Throwable) {
+            ""
+        }
+        return key.isNotBlank() && key != "MY_GEMINI_API_KEY"
+    }
+
+    /**
+     * Routes Copilot queries through the authenticated OPACLY backend proxy first;
+     * falls back to direct Gemini REST only in local/debug builds when a local key is explicitly configured.
+     */
+    suspend fun chat(
+        mode: String,
+        prompt: String,
+        systemInstruction: String,
+        platformApi: OpaclyPlatformApi? = null
+    ): AiChatResult {
+        if (platformApi != null) {
+            try {
+                val proxyResp = platformApi.aiChat(AiChatRequest(mode = mode, message = prompt))
+                if (proxyResp.isSuccessful) {
+                    val body = proxyResp.body()
+                    val reply = body?.reply?.trim()
+                    if (!reply.isNullOrBlank()) {
+                        return AiChatResult(
+                            success = true,
+                            message = reply,
+                            sources = body.sources + body.places
+                        )
+                    }
+                } else if (proxyResp.code() == 400 || proxyResp.code() == 422 || proxyResp.code() == 501) {
+                    return AiChatResult(
+                        success = false,
+                        message = "Selected Copilot mode is currently unavailable on the server."
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Exception) {
+                // Fall through to direct fallback only if local key is explicitly configured
+            }
+        }
+
+        if (!isDirectKeyConfigured()) {
+            return AiChatResult(
+                success = false,
+                message = "Copilot service is unavailable. Connect to the OPACLY server to use AI assistance."
+            )
+        }
+
+        val model = when (mode) {
+            "high_thinking" -> "gemini-3.1-pro-preview"
+            else -> "gemini-3.5-flash"
+        }
+        return callGeminiApi(
+            model = model,
+            prompt = prompt,
+            systemInstruction = systemInstruction,
+            enableSearchGrounding = mode == "search"
+        )
+    }
+
+    suspend fun requestPricingSuggestion(
+        listingId: String,
+        listingName: String,
+        address: String,
+        currentRateInr: Double,
+        availableSlots: Int,
+        totalSlots: Int,
+        platformApi: OpaclyPlatformApi? = null
+    ): PricingSuggestion {
+        if (platformApi != null) {
+            try {
+                val resp = platformApi.getPricingRecommendation(listingId)
+                if (resp.isSuccessful) {
+                    val body = resp.body()
+                    val rateMinor = body?.rate_minor
+                    if (rateMinor != null && rateMinor > 0) {
+                        val rateInr = rateMinor / 100.0
+                        if (rateInr.isFinite() && rateInr > 0.0) {
+                            return PricingSuggestion(
+                                success = true,
+                                rationale = body.rationale?.takeIf { it.isNotBlank() }
+                                    ?: "Recommended rate based on current bay demand.",
+                                recommendedRateInr = rateInr
+                            )
+                        }
+                    }
+                    return PricingSuggestion(
+                        success = false,
+                        rationale = "",
+                        error = body?.detail ?: "Invalid pricing recommendation returned."
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Exception) {
+                // Fall through if backend pricing proxy is unavailable
+            }
+        }
+
+        val prompt = """
+            For parking facility '$listingName' ($address), current rate is ₹$currentRateInr/hr with $availableSlots/$totalSlots slots available.
+            Recommend a fair dynamic hourly rate in INR in at most 2 concise sentences, ending with:
+            RECOMMENDED_RATE: <positive_number>
+        """.trimIndent()
+        val result = chat(
+            mode = "high_thinking",
+            prompt = prompt,
+            systemInstruction = "You are OPACLY's pricing assistant. Provide fair, concise INR hourly rate recommendations.",
+            platformApi = null
+        )
+        if (!result.success) {
+            return PricingSuggestion(success = false, rationale = "", error = result.message)
+        }
+
+        val match = Regex("RECOMMENDED_RATE:\\s*([0-9]+(?:\\.[0-9]+)?)").find(result.message)
+        val parsedRate = match?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        if (parsedRate == null || !parsedRate.isFinite() || parsedRate <= 0.0 || parsedRate > 10000.0) {
+            return PricingSuggestion(
+                success = false,
+                rationale = "",
+                error = "Unable to validate a safe recommended rate from the AI response."
+            )
+        }
+        return PricingSuggestion(
+            success = true,
+            rationale = result.message,
+            recommendedRateInr = parsedRate
+        )
+    }
+
     private suspend fun callGeminiApi(
         model: String,
         prompt: String,
         systemInstruction: String?,
         enableSearchGrounding: Boolean = false
-    ): String = withContext(Dispatchers.IO) {
+    ): AiChatResult = withContext(Dispatchers.IO) {
         val apiKey = BuildConfig.GEMINI_API_KEY
-        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            Log.e(TAG, "Gemini API key is not set or is the placeholder.")
-            return@withContext "Error: Gemini API key is not configured. Please add your API key in the Secrets panel."
+        if (!isDirectKeyConfigured()) {
+            return@withContext AiChatResult(
+                success = false,
+                message = "Copilot service is not configured."
+            )
         }
 
         try {
-            // Build request payload using native JSON
             val requestJson = JSONObject()
-            
-            val contentsArray = JSONArray()
-            val contentObj = JSONObject()
-            val partsArray = JSONArray()
-            val partObj = JSONObject()
-            partObj.put("text", prompt)
-            partsArray.put(partObj)
-            contentObj.put("parts", partsArray)
-            contentsArray.put(contentObj)
+            val contentsArray = JSONArray().apply {
+                put(JSONObject().apply {
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().put("text", prompt))
+                    })
+                })
+            }
             requestJson.put("contents", contentsArray)
 
             if (!systemInstruction.isNullOrBlank()) {
-                val sysObj = JSONObject()
-                val sysParts = JSONArray()
-                val sysPart = JSONObject()
-                sysPart.put("text", systemInstruction)
-                sysParts.put(sysPart)
-                sysObj.put("parts", sysParts)
-                requestJson.put("systemInstruction", sysObj)
+                requestJson.put("systemInstruction", JSONObject().apply {
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().put("text", systemInstruction))
+                    })
+                })
             }
 
             if (enableSearchGrounding) {
-                val toolsArray = JSONArray()
-                val toolObj = JSONObject()
-                toolObj.put("googleSearch", JSONObject())
-                toolsArray.put(toolObj)
-                requestJson.put("tools", toolsArray)
+                requestJson.put("tools", JSONArray().apply {
+                    put(JSONObject().put("googleSearch", JSONObject()))
+                })
             }
 
-            val configObj = JSONObject()
-            configObj.put("temperature", 0.7)
-            requestJson.put("generationConfig", configObj)
+            requestJson.put("generationConfig", JSONObject().put("temperature", 0.7))
 
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
             val request = Request.Builder()
                 .url(url)
+                .header("x-goog-api-key", apiKey)
                 .post(requestJson.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
             client.newCall(request).execute().use { response ->
                 val bodyString = response.body?.string() ?: ""
                 if (!response.isSuccessful) {
-                    Log.e(TAG, "API call failed with code ${response.code}: $bodyString")
-                    return@withContext "Error calling Gemini API: HTTP ${response.code}"
+                    Log.w(TAG, "AI request rejected with HTTP ${response.code}")
+                    return@withContext AiChatResult(
+                        success = false,
+                        message = "Copilot request failed (HTTP ${response.code})."
+                    )
                 }
 
                 val responseJson = JSONObject(bodyString)
-                val candidates = responseJson.optJSONArray("candidates")
-                val firstCandidate = candidates?.optJSONObject(0)
-                val contentElement = firstCandidate?.optJSONObject("content")
-                val parts = contentElement?.optJSONArray("parts")
-                val text = parts?.optJSONObject(0)?.optString("text")
+                val text = responseJson.optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text")
+                    ?.takeIf { it.isNotBlank() }
 
-                text ?: "No response generated from model."
+                if (text != null) {
+                    AiChatResult(success = true, message = text)
+                } else {
+                    AiChatResult(success = false, message = "No response generated from Copilot.")
+                }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Exception during Gemini API call", e)
-            "Error: Unable to connect to Gemini service (${e.localizedMessage})"
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            Log.w(TAG, "Unable to reach AI service")
+            AiChatResult(success = false, message = "Unable to connect to Copilot right now.")
         }
     }
 
-    suspend fun getLowLatencyResponse(prompt: String, systemInstruction: String): String {
-        return callGeminiApi(
-            model = "gemini-3.5-flash",
-            prompt = prompt,
-            systemInstruction = systemInstruction
-        )
-    }
+    suspend fun getLowLatencyResponse(prompt: String, systemInstruction: String): String =
+        chat("low_latency", prompt, systemInstruction).message
 
-    suspend fun getHighThinkingResponse(prompt: String, systemInstruction: String): String {
-        return callGeminiApi(
-            model = "gemini-3.1-pro-preview",
-            prompt = prompt,
-            systemInstruction = systemInstruction
-        )
-    }
+    suspend fun getHighThinkingResponse(prompt: String, systemInstruction: String): String =
+        chat("high_thinking", prompt, systemInstruction).message
 
-    suspend fun getSearchGroundingResponse(prompt: String, systemInstruction: String, useMaps: Boolean): String {
-        val searchPrompt = if (useMaps) {
-            "$prompt (Include Google Maps locations/grounding info in India)"
-        } else {
-            prompt
-        }
-        return callGeminiApi(
-            model = "gemini-3.5-flash",
-            prompt = searchPrompt,
-            systemInstruction = systemInstruction,
-            enableSearchGrounding = true
-        )
-    }
+    suspend fun getSearchGroundingResponse(prompt: String, systemInstruction: String, useMaps: Boolean): String =
+        chat(if (useMaps) "maps" else "search", prompt, systemInstruction).message
 }
