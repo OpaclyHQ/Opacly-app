@@ -157,6 +157,20 @@ object RetrofitClient {
             .build()
             .create(OpaclyPlatformApi::class.java)
 
+    internal fun createBookingService(baseUrl: String, client: OkHttpClient): BookingApi =
+        Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(client)
+            .addConverterFactory(MoshiConverterFactory.create())
+            .validateEagerly(true)
+            .build()
+            .create(BookingApi::class.java)
+
+    internal fun getBookingApi(context: Context): BookingApi = initializeApi {
+        val origin = resolveBaseUrl()
+        createBookingService(origin, createOkHttpClient(context, origin))
+    }
+
     fun getApi(context: Context): OpaclyApi = cache.get {
         val baseUrl = resolveBaseUrl()
         createService(baseUrl, createOkHttpClient(context, baseUrl))

@@ -17,20 +17,18 @@ import io.opacly.app.BuildConfig
 import io.opacly.app.data.*
 import io.opacly.app.data.security.BiometricGate
 import io.opacly.app.data.security.BiometricVerifier
-import io.opacly.app.data.security.GateCodeDecoder
 import io.opacly.app.data.security.PasswordPolicy
 import io.opacly.app.data.security.deleteBiometricKey
 import io.opacly.app.data.security.SecureStorage
 import io.opacly.app.data.security.StorageException
 import io.opacly.app.data.security.StorageFailure
 import io.opacly.app.data.network.ApiInitializationException
-import io.opacly.app.data.network.CreateBookingRequest
+import io.opacly.app.data.network.BookingApi
 import io.opacly.app.data.network.CreateListingRequest
 import io.opacly.app.data.network.CreateUpiOrderRequest
 import io.opacly.app.data.network.CreateVehicleRequest
 import io.opacly.app.data.network.CustomerLoginRequest
 import io.opacly.app.data.network.CustomerSignupRequest
-import io.opacly.app.data.network.GateVerifyRequest
 import io.opacly.app.data.network.GeocodePlace
 import io.opacly.app.data.network.GeocodingService
 import io.opacly.app.data.network.OpaclyApi
@@ -94,6 +92,7 @@ class ParkingViewModel internal constructor(
     private val tokens: SessionTokens,
     private val removeBiometricKey: suspend (String) -> Unit = ::deleteBiometricKey,
     private val platformApiFactory: (() -> OpaclyPlatformApi)? = null,
+    private val bookingApiFactory: (() -> BookingApi)? = null,
     private val requestPricing: suspend (ParkingListing, OpaclyPlatformApi?) -> PricingSuggestion = { listing, platform ->
         GeminiService.requestPricingSuggestion(
             listingId = listing.id, listingName = listing.name, address = listing.address,
@@ -117,6 +116,7 @@ class ParkingViewModel internal constructor(
             override fun invalidate() = SecureStorage.clearToken(application, invalidate = true).getOrThrow()
         },
         platformApiFactory = { RetrofitClient.getPlatformApi(application) },
+        bookingApiFactory = { RetrofitClient.getBookingApi(application) },
         chat = { prompt, instruction, mode ->
             requestPlatformChat(application, prompt, instruction, mode)
         }
@@ -127,6 +127,13 @@ class ParkingViewModel internal constructor(
     private val platformService: OpaclyPlatformApi? by lazy {
         platformApiFactory?.let { initializeApi(it) }
     }
+    private val bookingApi by lazy { bookingApiFactory?.let { initializeApi(it) } }
+    private val _bookingsRefreshing = MutableStateFlow(false)
+    val bookingsRefreshing = _bookingsRefreshing.asStateFlow()
+    private val _bookingSyncError = MutableStateFlow<String?>(null)
+    val bookingSyncError = _bookingSyncError.asStateFlow()
+    private val _bookingEscrowSupported = MutableStateFlow(false)
+    val bookingEscrowSupported = _bookingEscrowSupported.asStateFlow()
     private val session by lazy { application.getSharedPreferences("opacly_session", Context.MODE_PRIVATE) }
     private val uiPrefs by lazy { application.getSharedPreferences("opacly_ui_prefs", Context.MODE_PRIVATE) }
     private val credentialLock = Mutex()
@@ -431,6 +438,9 @@ class ParkingViewModel internal constructor(
         _userProfile.value = null
         _parkingListings.value = emptyList()
         _bookings.value = emptyList()
+        _bookingsRefreshing.value = false
+        _bookingSyncError.value = null
+        _bookingEscrowSupported.value = false
         _vehicles.value = emptyList()
         _walletTransactions.value = emptyList()
         _notifications.value = emptyList()
@@ -499,6 +509,16 @@ class ParkingViewModel internal constructor(
         }, _userProfile)
         fetchFeatureFlags()
         refreshMarketplaceListings(repository)
+        if (bookingApiFactory != null && !isUsingMockBackend.value) {
+            refreshBookings()
+            sessionScope.launch {
+                combine(isOnline, biometricState) { online, lock -> online && !lock.locked }
+                    .distinctUntilChanged().drop(1).collect { connected ->
+                        ensureActive()
+                        if (connected) refreshBookings()
+                    }
+            }
+        }
         if (adminConfirmed && "ADMIN" in authorizedRoles && !_isUsingMockBackend.value) {
             admin.setAuthorized(profile.role == "ADMIN" && !biometricState.value.locked)
             sessionScope.launch {
@@ -925,14 +945,19 @@ class ParkingViewModel internal constructor(
         if (!_isOnline.value || _isUsingMockBackend.value) return
         marketplaceRefresh = sessionScope.launch {
             try {
-                val spotsResp = withContext(Dispatchers.IO) { platform.getSpots() }
-                ensureActive()
-                if (spotsResp.isSuccessful) {
-                    val mapped = spotsResp.body()?.allSpots().orEmpty().map { spot ->
-                        spot.toParkingListing()
-                    }
-                    if (mapped.isNotEmpty()) {
-                        repository.upsertListings(mapped)
+                database.bookingSyncLock.withLock {
+                    val response = platform.getSpots()
+                    ensureActive()
+                    val body = response.body()
+                    if (response.isSuccessful && body?.success == true) {
+                        val spots = body.data
+                        if (spots != null) {
+                            repository.cacheBookingSpots(spots)
+                            ensureActive()
+                            _bookingEscrowSupported.value = spots.any { it.escrow_supported }
+                        } else {
+                            repository.upsertListings(body.allSpots().map { it.toParkingListing() })
+                        }
                     }
                 }
             } catch (c: CancellationException) {
@@ -1225,176 +1250,102 @@ class ParkingViewModel internal constructor(
         }
     }
 
+    private suspend fun <T> ParkingRepository.bookingCall(block: suspend BookingSync.() -> T): Result<T> {
+        return try {
+            if (activeRepository !== this || biometricState.value.locked || isUsingMockBackend.value) {
+                throw BookingFailure("Sign in and unlock your account to manage bookings.")
+            }
+            val client = bookingApi ?: throw BookingFailure("Booking service unavailable. Please retry.")
+            Result.success(BookingSync(this, client).block())
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (error !is CancellationException && handleSessionFailure(error)) {
+                throw CancellationException("Session reset")
+            }
+            val message = when (error) {
+                is BookingFailure -> error.message
+                is IOException, is CancellationException ->
+                    "Connection interrupted. Refresh your bookings or retry the same request."
+                else -> "Booking could not be confirmed. Refresh and try again."
+            }
+            Result.failure(BookingFailure(message ?: "Refresh your bookings and retry."))
+        }
+    }
+
+    fun refreshBookings() {
+        val repository = activeRepository ?: return
+        if (biometricState.value.locked || !_bookingsRefreshing.compareAndSet(false, true)) return
+        sessionScope.launch {
+            try {
+                val result = repository.bookingCall { refresh() }
+                ensureActive()
+                if (activeRepository === repository) {
+                    _bookingSyncError.value = result.exceptionOrNull()?.message
+                }
+            } finally {
+                if (activeRepository === repository) _bookingsRefreshing.value = false
+            }
+        }
+    }
+
     fun reserveSlot(
         parkingId: String,
         vehicleNo: String,
-        fromTime: String,
-        toTime: String,
+        durationHours: Int,
         amount: Double,
-        isEscrow: Boolean = featurePolicy.value.escrow,
+        isEscrow: Boolean = false,
         onError: (String) -> Unit = {},
         onComplete: (Long) -> Unit
     ) {
-        fun blocked(): String? = when {
-            !featurePolicy.value.canReserve -> "New bookings are temporarily paused for maintenance."
-            isEscrow && !featurePolicy.value.escrow -> "Escrow is unavailable. Review your payment choice."
-            else -> null
+        fun verifyPolicy() {
+            if (!featurePolicy.value.canReserve) {
+                throw BookingFailure("New bookings are temporarily paused for maintenance.")
+            }
+            if (isEscrow && !featurePolicy.value.escrow) {
+                throw BookingFailure("Escrow is unavailable. Review your payment choice.")
+            }
         }
-        blocked()?.let { msg ->
-            _mutationError.value = msg
-            onError(msg)
+        try {
+            verifyPolicy()
+        } catch (error: BookingFailure) {
+            val message = error.message.orEmpty()
+            _mutationError.value = message
+            onError(message)
             return
         }
-        val cleanVehicle = vehicleNo.trim().uppercase()
-        if (cleanVehicle.isBlank()) {
-            val msg = "Add or select a registered vehicle before booking."
-            _mutationError.value = msg
-            onError(msg)
-            return
-        }
-        if (!amount.isFinite() || amount <= 0.0) {
-            val msg = "Invalid booking amount."
-            _mutationError.value = msg
-            onError(msg)
-            return
-        }
-        val listing = _parkingListings.value.find { it.id == parkingId }
-        if (listing != null && listing.availableSlots <= 0) {
-            val msg = "No parking slots remain at ${listing.name}."
-            _mutationError.value = msg
-            onError(msg)
-            return
-        }
-
         withAccount { repository ->
-            val createdId = repository.runMutation {
-                // Recheck after biometric approval, before any server or Room write.
-                blocked()?.let { return@runMutation Result.failure(IllegalStateException(it)) }
-                val platform = platformService
-                if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
-                    try {
-                        val serverResp = withContext(Dispatchers.IO) {
-                            platform.createBooking(
-                                idempotencyKey = UUID.randomUUID().toString(),
-                                request = CreateBookingRequest(
-                                    spot_id = parkingId,
-                                    duration_hours = kotlin.math.max(
-                                        1,
-                                        kotlin.math.round(amount / (listing?.ratePerHour?.takeIf { it > 0 } ?: amount)).toInt()
-                                    ),
-                                    vehicle_number = cleanVehicle,
-                                    payment_mode = if (isEscrow) "escrow" else "direct"
-                                )
-                            )
-                        }
-                        if (!serverResp.isSuccessful && serverResp.code() != 404) {
-                            val detail = serverResp.body()?.detail
-                                ?: when (serverResp.code()) {
-                                    409 -> "Selected bay is no longer available or duplicate booking exists."
-                                    402, 422 -> "Insufficient balance or invalid booking parameters."
-                                    401, 403 -> "Session expired. Sign in again to continue."
-                                    else -> "Booking rejected by server (HTTP ${serverResp.code()})."
-                                }
-                            return@runMutation Result.failure(IllegalStateException(detail))
-                        }
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (_: IOException) {
-                        // Offline or unreachable backend: allow atomic Room ledger when explicitly permitted
-                    }
+            val localId = repository.runMutation {
+                repository.bookingCall {
+                    create(parkingId, vehicleNo, durationHours, amount, isEscrow, ::verifyPolicy)
                 }
-                repository.createBooking(parkingId, cleanVehicle, fromTime, toTime, amount, isEscrow)
             }
-            if (createdId != null) {
-                onComplete(createdId)
-            } else {
-                _mutationError.value?.let(onError)
-            }
+            if (localId != null) onComplete(localId)
+            else if (activeRepository === repository) _mutationError.value?.let(onError)
         }
     }
 
-    suspend fun checkInVehicle(bookingId: Long, enteredOtp: String): Boolean {
+    private suspend fun submitGate(bookingId: Long, action: BookingAction, proof: String): Boolean {
         val repository = activeRepository ?: return false
-        val code = enteredOtp.trim()
-        if (!GateCodeDecoder.isValidScannedGateCode(code)) {
-            _mutationError.value = "Scan a valid gate QR code or enter the 4-digit OTP."
-            return false
-        }
+        if (biometricState.value.locked || mutationPending.value) return false
         return sessionScope.async {
             repository.runMutation {
-                val platform = platformService
-                if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
-                    try {
-                        val resp = withContext(Dispatchers.IO) {
-                            platform.checkInBooking(bookingId.toString(), GateVerifyRequest(code))
-                        }
-                        if (!resp.isSuccessful && resp.code() != 404) {
-                            val detail = resp.body()?.detail ?: "Check-in rejected by gate controller (HTTP ${resp.code()})."
-                            return@runMutation Result.failure(IllegalStateException(detail))
-                        }
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (_: IOException) {
-                        // Offline gate verification falls back to Room transaction verification
-                    }
-                }
-                repository.checkIn(bookingId, code)
+                repository.bookingCall { transition(bookingId, action, proof.trim()) }
             } != null
         }.await()
     }
 
-    suspend fun checkOutVehicle(bookingId: Long, enteredOtp: String): Boolean {
-        val repository = activeRepository ?: return false
-        val code = enteredOtp.trim()
-        if (!GateCodeDecoder.isValidScannedGateCode(code)) {
-            _mutationError.value = "Scan a valid gate QR code or enter the 4-digit OTP."
-            return false
-        }
-        return sessionScope.async {
-            repository.runMutation {
-                val platform = platformService
-                if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
-                    try {
-                        val resp = withContext(Dispatchers.IO) {
-                            platform.checkoutBooking(bookingId.toString(), GateVerifyRequest(code))
-                        }
-                        if (!resp.isSuccessful && resp.code() != 404) {
-                            val detail = resp.body()?.detail ?: "Checkout rejected by gate controller (HTTP ${resp.code()})."
-                            return@runMutation Result.failure(IllegalStateException(detail))
-                        }
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (_: IOException) {
-                        // Offline checkout falls back to atomic Room escrow settlement
-                    }
-                }
-                repository.checkOut(bookingId, code)
-            } != null
-        }.await()
-    }
+    suspend fun checkInVehicle(bookingId: Long, enteredOtp: String): Boolean =
+        submitGate(bookingId, BookingAction.ENTRY, enteredOtp)
+
+    suspend fun checkOutVehicle(bookingId: Long, enteredOtp: String): Boolean =
+        submitGate(bookingId, BookingAction.EXIT, enteredOtp)
 
     fun cancelBooking(bookingId: Long, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
         withAccount { repository ->
             val ok = repository.runMutation {
-                val platform = platformService
-                if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
-                    try {
-                        val resp = withContext(Dispatchers.IO) {
-                            platform.cancelBooking(bookingId.toString())
-                        }
-                        if (!resp.isSuccessful && resp.code() != 404) {
-                            return@runMutation Result.failure(
-                                IllegalStateException(resp.body()?.detail ?: "Unable to cancel booking (HTTP ${resp.code()}).")
-                            )
-                        }
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (_: IOException) {
-                    }
-                }
-                repository.cancelBooking(bookingId)
+                repository.bookingCall { transition(bookingId, BookingAction.CANCEL) }
             } != null
-            onResult(ok, if (ok) null else _mutationError.value)
+            if (activeRepository === repository) onResult(ok, if (ok) null else _mutationError.value)
         }
     }
 
@@ -1495,7 +1446,7 @@ class ParkingViewModel internal constructor(
             onResult(false, "This facility is unavailable. Refresh and try again.")
             return
         }
-        if (bookings.value.any { it.parkingId == id && (it.status == "PENDING" || it.status == "ACTIVE") }) {
+            if (bookings.value.any { it.serverId != null && it.parkingId == id && (it.status == "PENDING" || it.status == "ACTIVE") }) {
             val msg = "Cannot delete facility while bookings are pending or active."
             _mutationError.value = msg
             onResult(false, msg)

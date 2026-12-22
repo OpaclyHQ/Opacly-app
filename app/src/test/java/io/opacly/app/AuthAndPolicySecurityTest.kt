@@ -12,9 +12,6 @@ import io.opacly.app.data.network.AdminUserItem
 import io.opacly.app.data.network.AiChatRequest
 import io.opacly.app.data.network.AiChatResponse
 import io.opacly.app.data.network.AuthMeResponse
-import io.opacly.app.data.network.BookingActionResponse
-import io.opacly.app.data.network.BookingsResponse
-import io.opacly.app.data.network.CreateBookingRequest
 import io.opacly.app.data.network.CreateListingRequest
 import io.opacly.app.data.network.CreateUpiOrderRequest
 import io.opacly.app.data.network.CreateVehicleRequest
@@ -23,7 +20,6 @@ import io.opacly.app.data.network.CustomerLoginRequest
 import io.opacly.app.data.network.CustomerSignupRequest
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
-import io.opacly.app.data.network.GateVerifyRequest
 import io.opacly.app.data.network.HealthStatusResponse
 import io.opacly.app.data.network.ListingActionResponse
 import io.opacly.app.data.network.MarkNotificationReadRequest
@@ -115,16 +111,6 @@ class AuthAndPolicySecurityTest {
         override suspend fun updateListing(id: String, request: UpdateListingRequest): Response<ListingActionResponse> =
             Response.error(404, "{}".toResponseBody())
         override suspend fun deleteListing(id: String): Response<SimpleSuccessResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun getBookings(): Response<BookingsResponse> =
-            Response.success(BookingsResponse(true))
-        override suspend fun createBooking(idempotencyKey: String, request: CreateBookingRequest): Response<BookingActionResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun cancelBooking(bookingId: String): Response<BookingActionResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun checkInBooking(bookingId: String, request: GateVerifyRequest): Response<BookingActionResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun checkoutBooking(bookingId: String, request: GateVerifyRequest): Response<BookingActionResponse> =
             Response.error(404, "{}".toResponseBody())
         override suspend fun getVehicles(): Response<VehiclesResponse> =
             Response.success(VehiclesResponse(true))

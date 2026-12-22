@@ -34,7 +34,7 @@ class RoomMigrationTest {
         try {
             // Opening via Room runs the production migration and generated schema validation.
             val db = room.openHelper.writableDatabase
-            assertEquals(3, db.version)
+            assertEquals(4, db.version)
             val owner = "owner@example.test"
             val next = "next@example.test"
             val profile = requireNotNull(room.userProfileDao().getProfile(owner))
@@ -55,7 +55,8 @@ class RoomMigrationTest {
             }
             val retained = listOf(
                 "SELECT id FROM parking_listings WHERE id='lot' AND availableSlots=3",
-                "SELECT id FROM bookings WHERE id=7 AND status='PENDING' AND amount=40.5",
+                "SELECT id FROM bookings WHERE id=7 AND status='PENDING' AND amount=40.5 " +
+                    "AND entryOtp='' AND exitOtp='' AND serverId IS NULL",
                 "SELECT licensePlate FROM vehicles WHERE licensePlate='TEST01' AND type='SUV'",
                 "SELECT id FROM wallet_transactions WHERE id=8 AND type='ESCROW_HOLD' AND amount=40.5",
                 "SELECT id FROM notifications WHERE id=9 AND message='Reserved' AND isRead=1"
@@ -82,7 +83,7 @@ class RoomMigrationTest {
             }
         }.exceptionOrNull()
         val missingPath = generateSequence(failure) { it.cause }.any {
-            it.message.orEmpty().contains("migration from 1 to 3", ignoreCase = true)
+            it.message.orEmpty().contains("migration from 1 to 4", ignoreCase = true)
         }
         assertTrue("Expected a missing migration, got $failure", missingPath)
         context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->

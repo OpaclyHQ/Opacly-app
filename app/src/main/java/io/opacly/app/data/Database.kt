@@ -9,6 +9,7 @@ import androidx.room.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
 
 @Entity(tableName = "parking_listings")
 data class ParkingListing(
@@ -26,7 +27,10 @@ data class ParkingListing(
     @ColumnInfo(defaultValue = "0") val isPublic: Boolean = false
 )
 
-@Entity(tableName = "bookings")
+@Entity(
+    tableName = "bookings",
+    indices = [Index(value = ["accountId", "serverId"], unique = true)]
+)
 data class Booking(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val parkingId: String,
@@ -38,11 +42,33 @@ data class Booking(
     val exitTime: String? = null,
     val amount: Double,
     val status: String, // "PENDING", "ACTIVE", "COMPLETED", "CANCELLED"
-    val entryOtp: String,
-    val exitOtp: String,
+    // Reserved for v3 compatibility. Never persist gate proofs.
+    val entryOtp: String = "",
+    val exitOtp: String = "",
     val isEscrow: Boolean = true,
     val dateStr: String,
-    @ColumnInfo(defaultValue = "''") val accountId: String = ""
+    @ColumnInfo(defaultValue = "''") val accountId: String = "",
+    val serverId: Long? = null,
+    val serverUserId: Long? = null,
+    val serverVersion: Long? = null,
+    val paymentStatus: String? = null,
+    @ColumnInfo(defaultValue = "1") val visible: Boolean = true
+)
+
+// Durable replay identity. A gate attempt stores only the operation and its random key.
+@Entity(tableName = "booking_attempts", primaryKeys = ["accountId", "action"])
+data class BookingAttempt(
+    val accountId: String,
+    val action: String,
+    val requestKey: String,
+    val spotId: Long? = null,
+    val vehicle: String? = null,
+    val startTime: String? = null,
+    val endTime: String? = null,
+    val durationHours: Int? = null,
+    val paymentMode: String? = null,
+    val amount: Double? = null,
+    val quoteVersion: Long? = null
 )
 
 @Entity(tableName = "vehicles", primaryKeys = ["accountId", "licensePlate"])
@@ -90,6 +116,9 @@ interface ParkingDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(listings: List<ParkingListing>)
 
+    @Update
+    suspend fun update(listing: ParkingListing): Int
+
     @Query("UPDATE parking_listings SET ratePerHour = :rate, isAiPricingEnabled = :enabled WHERE id = :id AND accountId = :accountId")
     suspend fun updateRate(id: String, accountId: String, rate: Double, enabled: Boolean)
 
@@ -107,23 +136,37 @@ interface ParkingDao {
 
 @Dao
 interface BookingDao {
-    @Query("SELECT * FROM bookings WHERE accountId = :accountId ORDER BY id DESC")
+    @Query("SELECT * FROM bookings WHERE accountId = :accountId AND visible = 1 ORDER BY id DESC")
     fun getAll(accountId: String): Flow<List<Booking>>
 
     @Insert
     suspend fun insert(booking: Booking): Long
 
-    @Query("""UPDATE bookings SET status = 'ACTIVE', entryTime = :time
-        WHERE id = :id AND accountId = :accountId AND status = 'PENDING' AND entryOtp = :otp""")
-    suspend fun checkIn(id: Long, accountId: String, otp: String, time: String): Int
+    @Update
+    suspend fun update(booking: Booking): Int
 
-    @Query("""UPDATE bookings SET status = 'COMPLETED', exitTime = :time
-        WHERE id = :id AND accountId = :accountId AND status = 'ACTIVE' AND exitOtp = :otp""")
-    suspend fun checkOut(id: Long, accountId: String, otp: String, time: String): Int
+    @Query("SELECT * FROM bookings WHERE accountId = :accountId AND serverId = :serverId")
+    suspend fun confirmed(accountId: String, serverId: Long): Booking?
 
-    @Query("""UPDATE bookings SET status = 'CANCELLED'
-        WHERE id = :id AND accountId = :accountId AND status = 'PENDING'""")
-    suspend fun cancel(id: Long, accountId: String): Int
+    @Query("""SELECT EXISTS(SELECT 1 FROM bookings WHERE accountId = :accountId AND visible = 1
+        AND serverId IS NOT NULL AND vehicleNo = :vehicle AND parkingId = :spot
+        AND status IN ('PENDING', 'ACTIVE'))""")
+    suspend fun alreadyReserved(accountId: String, spot: String, vehicle: String): Boolean
+
+    @Query("SELECT serverUserId FROM bookings WHERE accountId = :accountId AND serverUserId IS NOT NULL LIMIT 1")
+    suspend fun serverOwner(accountId: String): Long?
+
+    @Query("UPDATE bookings SET visible = 0 WHERE accountId = :accountId AND serverId IS NOT NULL")
+    suspend fun hideSnapshot(accountId: String)
+
+    @Query("SELECT * FROM booking_attempts WHERE accountId = :accountId AND action = :action")
+    suspend fun attempt(accountId: String, action: String): BookingAttempt?
+
+    @Insert
+    suspend fun begin(attempt: BookingAttempt)
+
+    @Query("DELETE FROM booking_attempts WHERE accountId = :accountId AND action = :action AND requestKey = :key")
+    suspend fun finish(accountId: String, action: String, key: String)
 
     @Query("SELECT * FROM bookings WHERE id = :id AND accountId = :accountId")
     suspend fun getById(id: Long, accountId: String): Booking?
@@ -188,15 +231,19 @@ interface UserProfileDao {
     entities = [
         ParkingListing::class,
         Booking::class,
+        BookingAttempt::class,
         Vehicle::class,
         WalletTransaction::class,
         NotificationItem::class,
         UserProfile::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
+    // Serialize refreshes and writes across activities. Network calls never hold a Room transaction.
+    internal val bookingSyncLock = Mutex()
+
     companion object {
         // V2 had no owner for these rows, even when just one profile remains.
         // The empty account is reserved for unassigned data and cannot sign in.
@@ -217,9 +264,28 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("UPDATE bookings SET entryOtp = '', exitOtp = ''")
+                db.execSQL("""UPDATE notifications SET message = substr(message, 1, instr(message, ' Check-in OTP is ') - 1)
+                    WHERE title = 'Booking Reserved!' AND instr(message, ' Check-in OTP is ') > 0""")
+                db.execSQL("ALTER TABLE bookings ADD COLUMN serverId INTEGER")
+                db.execSQL("ALTER TABLE bookings ADD COLUMN serverUserId INTEGER")
+                db.execSQL("ALTER TABLE bookings ADD COLUMN serverVersion INTEGER")
+                db.execSQL("ALTER TABLE bookings ADD COLUMN paymentStatus TEXT")
+                db.execSQL("ALTER TABLE bookings ADD COLUMN visible INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("CREATE UNIQUE INDEX index_bookings_accountId_serverId ON bookings(accountId, serverId)")
+                db.execSQL("""CREATE TABLE booking_attempts (
+                    accountId TEXT NOT NULL, action TEXT NOT NULL, requestKey TEXT NOT NULL,
+                    spotId INTEGER, vehicle TEXT, startTime TEXT, endTime TEXT,
+                    durationHours INTEGER, paymentMode TEXT, amount REAL, quoteVersion INTEGER,
+                    PRIMARY KEY(accountId, action))""")
+            }
+        }
+
         internal fun open(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_2_3)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                 .build()
 
         @Volatile private var instance: AppDatabase? = null
