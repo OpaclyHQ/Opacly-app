@@ -16,7 +16,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
-import io.opacly.app.data.Booking
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
@@ -130,30 +129,18 @@ class PortalNavigationAndUiTest {
     fun bookingCardAndWalletEnforceEscrowLabels() {
         val (db, vm) = setupDriverViewModel(biometricsEnabled = true)
         try {
-            runBlocking(Dispatchers.Main.immediate) {
+            val completedBooking = runBlocking(Dispatchers.Main.immediate) {
                 val repo = ParkingRepository(db, "driver@example.test")
                 repo.addListing(ParkingListing("lot-ui", "Metro Lot", "Delhi", 28.6, 77.2, 50.0, 2, 2))
                 val bId = repo.createBooking("lot-ui", "DL01AB1234", "Now", "+1h", 50.0, isEscrow = true).getOrThrow()
                 val booking = requireNotNull(db.bookingDao().getById(bId, "driver@example.test"))
                 repo.checkIn(bId, booking.entryOtp)
                 repo.checkOut(bId, booking.exitOtp)
+                requireNotNull(db.bookingDao().getById(bId, "driver@example.test"))
             }
 
             compose.setContent {
                 OpaclyAppTheme(darkTheme = false) {
-                    val completedBooking = Booking(
-                        id = 10L,
-                        accountId = "driver@example.test",
-                        parkingId = "lot-ui",
-                        vehicleNo = "DL01AB1234",
-                        fromTime = "Now",
-                        toTime = "+1h",
-                        amount = 50.0,
-                        status = "COMPLETED",
-                        isEscrow = true,
-                        entryOtp = "1111",
-                        exitOtp = "2222"
-                    )
                     Column {
                         BookingCard(
                             booking = completedBooking,
