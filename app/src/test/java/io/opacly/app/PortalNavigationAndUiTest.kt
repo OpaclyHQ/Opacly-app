@@ -2,6 +2,7 @@ package io.opacly.app
 
 import android.app.Application
 import android.content.Context
+import android.os.Looper
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -33,16 +34,14 @@ import io.opacly.app.ui.driver.DriverProfileScreen
 import io.opacly.app.ui.driver.DriverWalletScreen
 import io.opacly.app.ui.theme.OpaclyAppTheme
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import retrofit2.Response
 
@@ -77,13 +76,25 @@ class PortalNavigationAndUiTest {
 
         val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
         val vm = ParkingViewModel(app, db, api, tokens) { _, _, _ -> "" }
-        runBlocking(Dispatchers.Main.immediate) {
-            val signedIn = CompletableDeferred<UserProfile?>()
-            vm.loginUser("driver@example.test", "Pass123!") { signedIn.complete(it) }
-            signedIn.await()
-            vm.featureFlags.first { list -> list.any { it.name == "biometrics_enabled" } }
+        val signedIn = CompletableDeferred<UserProfile?>()
+        vm.loginUser("driver@example.test", "Pass123!") { signedIn.complete(it) }
+        // Room and login resume on Main. Keep Robolectric's main looper available to them.
+        compose.waitUntil(15_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            signedIn.isCompleted && vm.userProfile.value != null &&
+                vm.featureFlags.value.any { it.name == "biometrics_enabled" }
         }
         return db to vm
+    }
+
+    private fun closeDriver(db: AppDatabase, vm: ParkingViewModel) {
+        val job = vm.viewModelScope.coroutineContext.job
+        job.cancel()
+        compose.waitUntil(15_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            job.isCompleted
+        }
+        db.close()
     }
 
     @Test
@@ -118,10 +129,7 @@ class PortalNavigationAndUiTest {
             compose.onNodeWithText("Switch to Operator Portal").assertDoesNotExist()
             compose.onNodeWithTag("biometric_lock_switch").assertIsNotEnabled()
         } finally {
-            runBlocking {
-                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
-                db.close()
-            }
+            closeDriver(db, vm)
         }
     }
 
@@ -129,7 +137,7 @@ class PortalNavigationAndUiTest {
     fun bookingCardAndWalletEnforceEscrowLabels() {
         val (db, vm) = setupDriverViewModel(biometricsEnabled = true)
         try {
-            val completedBooking = runBlocking(Dispatchers.Main.immediate) {
+            val completedBooking = runBlocking {
                 val repo = ParkingRepository(db, "driver@example.test")
                 repo.addListing(ParkingListing("lot-ui", "Metro Lot", "Delhi", 28.6, 77.2, 50.0, 2, 2))
                 val bId = repo.createBooking("lot-ui", "DL01AB1234", "Now", "+1h", 50.0, isEscrow = true).getOrThrow()
@@ -137,6 +145,10 @@ class PortalNavigationAndUiTest {
                 repo.checkIn(bId, booking.entryOtp)
                 repo.checkOut(bId, booking.exitOtp)
                 requireNotNull(db.bookingDao().getById(bId, "driver@example.test"))
+            }
+            compose.waitUntil(15_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                vm.walletTransactions.value.any { it.type == "ESCROW_RELEASE" }
             }
 
             compose.setContent {
@@ -158,10 +170,7 @@ class PortalNavigationAndUiTest {
             compose.onNodeWithText("ESCROW SETTLED").assertIsDisplayed()
             compose.onNodeWithText("SETTLED ₹50.00").assertExists()
         } finally {
-            runBlocking {
-                vm.viewModelScope.coroutineContext.job.cancelAndJoin()
-                db.close()
-            }
+            closeDriver(db, vm)
         }
     }
 }

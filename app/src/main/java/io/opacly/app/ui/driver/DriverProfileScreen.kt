@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.Vehicle
+import io.opacly.app.ui.FeaturePolicy
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassButton
 import io.opacly.app.ui.components.GlassCard
@@ -42,6 +43,37 @@ internal fun BiometricLockSwitch(checked: Boolean, enabled: Boolean, onCheckedCh
         onCheckedChange = onCheckedChange,
         modifier = Modifier.testTag("biometric_lock_switch")
     )
+}
+
+@Composable
+internal fun BiometricLockSetting(
+    policy: FeaturePolicy, checked: Boolean, busy: Boolean, onCheckedChange: (Boolean) -> Unit
+) {
+    val colors = OpaclyTheme.colors
+    val available = checked || policy.biometricEnrollment
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Biometric Lock",
+                fontFamily = GeistFontFamily,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            )
+            Text(
+                text = if (available) "Require biometric verification on sensitive actions."
+                    else "New biometric enrollment is unavailable.",
+                fontFamily = InterFontFamily,
+                fontSize = 12.sp,
+                color = colors.textSecondary
+            )
+        }
+        BiometricLockSwitch(checked, enabled = !busy && available, onCheckedChange = onCheckedChange)
+    }
 }
 
 @Composable
@@ -254,36 +286,15 @@ fun DriverProfileScreen(
         }
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Biometric Lock",
-                        fontFamily = GeistFontFamily,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "Require biometric verification on sensitive actions.",
-                        fontFamily = InterFontFamily,
-                        fontSize = 12.sp,
-                        color = colors.textSecondary
-                    )
-                }
-                val lock by viewModel.biometricState.collectAsStateWithLifecycle()
-                val flags by viewModel.featureFlags.collectAsStateWithLifecycle()
-                val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
-                val canEnable = flags.none { it.name == "biometrics_enabled" && !it.value }
-                BiometricLockSwitch(
-                    checked = lock.enabled,
-                    enabled = !pending && !lock.busy && (lock.enabled || canEnable),
-                    onCheckedChange = viewModel::updateBiometric
-                )
-            }
+            val lock by viewModel.biometricState.collectAsStateWithLifecycle()
+            val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
+            val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
+            BiometricLockSetting(
+                policy = policy,
+                checked = lock.enabled,
+                busy = pending || lock.busy,
+                onCheckedChange = viewModel::updateBiometric
+            )
         }
 
         if ("OWNER" in allowedRoles) {

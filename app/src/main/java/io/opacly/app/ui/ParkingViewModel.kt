@@ -23,7 +23,6 @@ import io.opacly.app.data.security.deleteBiometricKey
 import io.opacly.app.data.security.SecureStorage
 import io.opacly.app.data.security.StorageException
 import io.opacly.app.data.security.StorageFailure
-import io.opacly.app.data.network.AdminUserItem
 import io.opacly.app.data.network.ApiInitializationException
 import io.opacly.app.data.network.CreateBookingRequest
 import io.opacly.app.data.network.CreateListingRequest
@@ -31,8 +30,6 @@ import io.opacly.app.data.network.CreateUpiOrderRequest
 import io.opacly.app.data.network.CreateVehicleRequest
 import io.opacly.app.data.network.CustomerLoginRequest
 import io.opacly.app.data.network.CustomerSignupRequest
-import io.opacly.app.data.network.FeatureFlag
-import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.GateVerifyRequest
 import io.opacly.app.data.network.GeocodePlace
 import io.opacly.app.data.network.GeocodingService
@@ -97,6 +94,13 @@ class ParkingViewModel internal constructor(
     private val tokens: SessionTokens,
     private val removeBiometricKey: suspend (String) -> Unit = ::deleteBiometricKey,
     private val platformApiFactory: (() -> OpaclyPlatformApi)? = null,
+    private val requestPricing: suspend (ParkingListing, OpaclyPlatformApi?) -> PricingSuggestion = { listing, platform ->
+        GeminiService.requestPricingSuggestion(
+            listingId = listing.id, listingName = listing.name, address = listing.address,
+            currentRateInr = listing.ratePerHour, availableSlots = listing.availableSlots,
+            totalSlots = listing.totalSlots, platformApi = platform
+        )
+    },
     private val chat: suspend (String, String, String) -> String
 ) : AndroidViewModel(application) {
     internal constructor(
@@ -179,26 +183,24 @@ class ParkingViewModel internal constructor(
     private val _isUsingMockBackend = MutableStateFlow(false)
     val isUsingMockBackend: StateFlow<Boolean> = _isUsingMockBackend.asStateFlow()
 
-    // Feature Flags State
-    private val defaultFlags =
-        listOf(
-            FeatureFlag("biometrics_enabled", true, "Enable biometric lock features"),
-            FeatureFlag("ai_pricing_enabled", true, "Enable dynamic dynamic AI predictions"),
-            FeatureFlag("escrow_system_enabled", true, "Secure third-party payment hold system"),
-            FeatureFlag("announcements_enabled", true, "Operator notifications and alerts"),
-            FeatureFlag("maintenance_mode", false, "Disable non-critical booking pathways"),
-            FeatureFlag("seed_accounts_quickfill_enabled", false, "Enable developer quick-fill seed panel on auth screen")
-        )
-    private val _featureFlags = MutableStateFlow(defaultFlags)
-    val featureFlags: StateFlow<List<FeatureFlag>> = _featureFlags.asStateFlow()
-
-    // Admin Panel User List State
-    private val _adminUsersList = MutableStateFlow<List<AdminUserItem>>(emptyList())
-    val adminUsersList: StateFlow<List<AdminUserItem>> = _adminUsersList.asStateFlow()
-    private val _adminUsersLoading = MutableStateFlow(false)
-    val adminUsersLoading: StateFlow<Boolean> = _adminUsersLoading.asStateFlow()
-    private val _adminUsersError = MutableStateFlow<String?>(null)
-    val adminUsersError: StateFlow<String?> = _adminUsersError.asStateFlow()
+    private val admin = AdminControls(
+        session = { sessionScope },
+        canManage = {
+            userProfile.value?.role == "ADMIN" && "ADMIN" in allowedRoles.value &&
+                !biometricState.value.locked && !isUsingMockBackend.value
+        },
+        service = { service },
+        sessionFailure = { handleSessionFailure(it) }
+    )
+    internal val adminState = admin.state
+    internal val featurePolicy = admin.featurePolicy
+    val featureFlags = admin.featureFlags
+    val adminUsersList = admin.directory
+    private val _announcement = MutableStateFlow<NotificationItem?>(null)
+    internal val announcement = _announcement.asStateFlow()
+    val adminUsersLoading = admin.directoryLoading
+    val adminUsersError = admin.directoryError
+    private var marketplaceRefresh: Job? = null
 
     // Unread notification badge count
     val unreadNotificationCount: StateFlow<Int> = _notifications
@@ -345,6 +347,8 @@ class ParkingViewModel internal constructor(
                     var resolvedProfile = localProfile
                     var resolvedRoles = parseAllowedRoles(savedRolesRaw, localProfile.role)
                     val platform = platformService
+                    // A cached portal role alone cannot grant access to the directory.
+                    var adminConfirmed = false
                     if (platform != null) {
                         try {
                             val meResp = withContext(Dispatchers.IO) { platform.getMe() }
@@ -363,6 +367,10 @@ class ParkingViewModel internal constructor(
                                     ?.map { normalizeRole(it) }
                                     ?.filter { it in setOf("DRIVER", "OWNER", "ADMIN") }
                                     ?.toSet()
+                                val confirmedEmail = meBody.session?.email ?: meBody.email
+                                val confirmedRole = meBody.session?.role ?: meBody.role
+                                adminConfirmed = meBody.success && localProfile.email.equals(confirmedEmail, true) &&
+                                    (normalizeRole(confirmedRole) == "ADMIN" || "ADMIN" in serverRolesList.orEmpty())
                                 resolvedRoles = if (!serverRolesList.isNullOrEmpty()) {
                                     serverRolesList + serverRole
                                 } else {
@@ -384,7 +392,7 @@ class ParkingViewModel internal constructor(
                             // Transient decoding/network error preserves cached local profile
                         }
                     }
-                    activate(resolvedProfile, resolvedRoles)
+                    activate(resolvedProfile, resolvedRoles, adminConfirmed)
                 } else {
                     // A legacy token has no reliable association with any one v2 profile.
                     clearCredentials()
@@ -426,10 +434,9 @@ class ParkingViewModel internal constructor(
         _vehicles.value = emptyList()
         _walletTransactions.value = emptyList()
         _notifications.value = emptyList()
-        _adminUsersList.value = emptyList()
-        _adminUsersLoading.value = false
-        _adminUsersError.value = null
-        _featureFlags.value = defaultFlags
+        admin.reset()
+        _announcement.value = null
+        marketplaceRefresh = null
         _chatMessages.value = initialMessages
         _isChatLoading.value = false
         _pricingLoadingIds.value = emptySet()
@@ -450,7 +457,8 @@ class ParkingViewModel internal constructor(
 
     private suspend fun activate(
         profile: UserProfile,
-        authorizedRoles: Set<String> = setOf(normalizeRole(profile.role))
+        authorizedRoles: Set<String>,
+        adminConfirmed: Boolean = false
     ) {
         val repository = ParkingRepository(database, profile.email)
         // Wait for Room's first account snapshots. An immediate write after login must not
@@ -491,7 +499,26 @@ class ParkingViewModel internal constructor(
         }, _userProfile)
         fetchFeatureFlags()
         refreshMarketplaceListings(repository)
-        if (profile.role == "ADMIN") fetchAdminUsers()
+        if (adminConfirmed && "ADMIN" in authorizedRoles && !_isUsingMockBackend.value) {
+            admin.setAuthorized(profile.role == "ADMIN" && !biometricState.value.locked)
+            sessionScope.launch {
+                combine(userProfile, biometricState) { user, lock ->
+                    user != null && user.email == profile.email && user.role == "ADMIN" && !lock.locked
+                }.distinctUntilChanged().collect {
+                    ensureActive()
+                    admin.setAuthorized(it)
+                }
+            }
+        }
+        sessionScope.launch {
+            combine(notifications, featurePolicy, biometricState) { items, policy, lock ->
+                if (!policy.announcements || lock.locked) null
+                else items.firstOrNull { it.accountId == profile.email && !it.isRead }
+            }.collect {
+                ensureActive()
+                _announcement.value = it
+            }
+        }
     }
 
     private fun withAccount(action: suspend (ParkingRepository) -> Unit) {
@@ -574,17 +601,20 @@ class ParkingViewModel internal constructor(
         sessionScope.launch {
             var profile: UserProfile? = null
             var serverRoles: Set<String> = emptySet()
+            var adminConfirmed = false
             var errorMessage: String? = null
             try {
                 clearCredentials()
                 val client = withContext(Dispatchers.IO) { service }
                 val legacyResponse = client.login(trimmedEmail, password)
+                var confirmedCredential = legacyResponse.isSuccessful
                 val response = if (legacyResponse.code() == 404 && platformService != null) {
                     val platform = withContext(Dispatchers.IO) { platformService }
                     val customerResp = platform?.loginCustomer(CustomerLoginRequest(trimmedEmail.lowercase(), password))
                     val cBody = customerResp?.body()
                     if (customerResp != null && customerResp.isSuccessful && cBody?.user != null) {
                         val user = cBody.user
+                        confirmedCredential = cBody.success && cBody.profileToken.isLoginToken()
                         val normalized = normalizeRole(user.role)
                         serverRoles = setOf(normalized)
                         Response.success(
@@ -623,6 +653,7 @@ class ParkingViewModel internal constructor(
                     val normalizedRole = normalizeRole(user.role)
                     val resolvedRoles = (serverRoles + normalizedRole).filter { it in setOf("DRIVER", "OWNER", "ADMIN") }.toSet()
                     serverRoles = resolvedRoles
+                    adminConfirmed = confirmedCredential && "ADMIN" in resolvedRoles
                     val repository = ParkingRepository(database, user.email)
                     val previous = repository.getProfile()
                     val current = user.copy(
@@ -649,9 +680,8 @@ class ParkingViewModel internal constructor(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: IOException) {
-                errorMessage = "Could not reach the server. Check your internet connection."
             } catch (error: Exception) {
+                // Storage and client initialization failures can also be IOExceptions.
                 if (handleSessionFailure(error, discard = true)) {
                     _isAuthLoading.value = false
                     onResult(null)
@@ -665,13 +695,17 @@ class ParkingViewModel internal constructor(
                     onResult(null)
                     return@launch
                 }
-                errorMessage = "Sign-in failed. Please try again."
+                errorMessage = if (error is IOException) {
+                    "Could not reach the server. Check your internet connection."
+                } else {
+                    "Sign-in failed. Please try again."
+                }
             }
             ensureActive()
             _isAuthLoading.value = false
             profile?.let { signedIn ->
                 _authError.value = null
-                activate(signedIn, serverRoles.ifEmpty { setOf(normalizeRole(signedIn.role)) })
+                activate(signedIn, serverRoles.ifEmpty { setOf(normalizeRole(signedIn.role)) }, adminConfirmed)
                 onResult(signedIn)
                 return@launch
             }
@@ -684,8 +718,8 @@ class ParkingViewModel internal constructor(
      * Local sandbox preview login strictly gated to debug builds (`BuildConfig.DEBUG`).
      */
     fun loginDebugDemo(email: String, onResult: (UserProfile?) -> Unit) {
-        if (!BuildConfig.DEBUG) {
-            _authError.value = "Demo accounts are disabled in release builds."
+        if (!BuildConfig.DEBUG || !featurePolicy.value.quickFill) {
+            _authError.value = "Demo accounts are unavailable."
             onResult(null)
             return
         }
@@ -839,143 +873,20 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    fun fetchFeatureFlags() {
-        sessionScope.launch {
-            try {
-                val response = service.getFeatureFlags()
-                ensureActive()
-                if (response.isSuccessful && response.body() != null) {
-                    _featureFlags.value = response.body()!!
-                }
-            } catch (e: Exception) {
-                handleSessionFailure(e)
-            }
-        }
-    }
+    fun fetchFeatureFlags() = admin.fetchFlags()
+
+    fun fetchAdminUsers() = admin.fetchUsers()
 
     fun updateFeatureFlag(name: String, value: Boolean, onComplete: (Boolean) -> Unit = {}) {
-        if (userProfile.value?.role != "ADMIN" || "ADMIN" !in _allowedRoles.value) {
-            _mutationError.value = "Only administrators can modify platform policies."
-            onComplete(false)
-            return
-        }
-        val currentFlag = _featureFlags.value.find { it.name == name }
-        if (currentFlag == null || currentFlag.is_protected) {
-            _mutationError.value = "Protected policy '$name' cannot be modified."
-            onComplete(false)
-            return
-        }
-        sessionScope.launch {
-            val previousFlags = _featureFlags.value
-            _featureFlags.value = previousFlags.map {
-                if (it.name == name) it.copy(value = value) else it
-            }
-
-            try {
-                val response = service.updateFeatureFlag(
-                    name,
-                    FeatureFlagUpdateRequest(value)
-                )
-                ensureActive()
-                if (response.isSuccessful && response.body() != null) {
-                    val serverFlag = response.body()!!
-                    _featureFlags.value = previousFlags.map {
-                        if (it.name == name) serverFlag else it
-                    }
-                    onComplete(true)
-                    return@launch
-                }
-                _featureFlags.value = previousFlags
-                _mutationError.value = when (response.code()) {
-                    401, 403 -> "Unauthorized to change policy '$name'."
-                    else -> "Server rejected update for '$name' (HTTP ${response.code()})."
-                }
-                onComplete(false)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _featureFlags.value = previousFlags
-                if (!handleSessionFailure(e)) {
-                    _mutationError.value = "Could not sync policy '$name' with server. Changes reverted."
-                }
-                onComplete(false)
-            }
-        }
-    }
-
-    fun fetchAdminUsers() {
-        if (userProfile.value?.role != "ADMIN" || "ADMIN" !in _allowedRoles.value) return
-        _adminUsersLoading.value = true
-        _adminUsersError.value = null
-        sessionScope.launch {
-            try {
-                val response = service.getUsers()
-                ensureActive()
-                if (response.isSuccessful && response.body() != null) {
-                    _adminUsersList.value = response.body()!!
-                    _adminUsersError.value = null
-                    _adminUsersLoading.value = false
-                    return@launch
-                }
-                _adminUsersError.value = when (response.code()) {
-                    401, 403 -> "Admin access required to load directory."
-                    else -> "Unable to load users from server (HTTP ${response.code()})."
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (handleSessionFailure(e)) {
-                    _adminUsersLoading.value = false
-                    return@launch
-                }
-                _adminUsersError.value = "Unable to connect to user directory. Check your connection and retry."
-            }
-            _adminUsersLoading.value = false
-        }
+        admin.updateFlag(name, value, onComplete)
     }
 
     fun deleteAdminUser(email: String, onResult: (Boolean, String) -> Unit) {
-        if (userProfile.value?.role != "ADMIN" || "ADMIN" !in _allowedRoles.value) {
-            onResult(false, "Administrator authorization is required.")
-            return
-        }
-        val target = _adminUsersList.value.find { it.email == email }
-        if (target?.is_protected == true) {
-            onResult(false, "Protected administrator account cannot be deleted.")
-            return
-        }
         if (email.equals(userProfile.value?.email, ignoreCase = true)) {
             onResult(false, "You cannot delete your active session account here.")
             return
         }
-        sessionScope.launch {
-            try {
-                val response = service.deleteUser(email)
-                ensureActive()
-                if (response.isSuccessful) {
-                    _adminUsersList.value = _adminUsersList.value.filter { it.email != email }
-                    onResult(true, "User deleted successfully.")
-                    return@launch
-                }
-                onResult(
-                    false,
-                    when (response.code()) {
-                        401, 403 -> "Not authorized to delete $email."
-                        404 -> "User account not found on server."
-                        409 -> "Cannot delete $email while active bookings exist."
-                        else -> "Server rejected deletion (HTTP ${response.code()})."
-                    }
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (handleSessionFailure(e)) {
-                    onResult(false, "Session unavailable. Please sign in again.")
-                } else {
-                    onResult(false, "Network error while deleting user. Please retry.")
-                }
-            }
-        }
+        admin.deleteUser(email, onResult)
     }
 
     fun switchRole(role: String): Boolean {
@@ -995,7 +906,6 @@ class ParkingViewModel internal constructor(
                     SessionStatus.Verified(updated, _allowedRoles.value)
                 }
             }
-            if (normalized == "ADMIN") fetchAdminUsers()
         }
         return true
     }
@@ -1013,7 +923,7 @@ class ParkingViewModel internal constructor(
     private fun refreshMarketplaceListings(repository: ParkingRepository) {
         val platform = platformService ?: return
         if (!_isOnline.value || _isUsingMockBackend.value) return
-        sessionScope.launch {
+        marketplaceRefresh = sessionScope.launch {
             try {
                 val spotsResp = withContext(Dispatchers.IO) { platform.getSpots() }
                 ensureActive()
@@ -1072,9 +982,12 @@ class ParkingViewModel internal constructor(
 
     fun updateBiometric(enabled: Boolean) {
         val email = userProfile.value?.email ?: return
-        if (mutationPending.value || (enabled && featureFlags.value.any { it.name == "biometrics_enabled" && !it.value })) return
+        if (mutationPending.value || (enabled && !featurePolicy.value.biometricEnrollment)) return
         withAccount { repository ->
+            if (enabled && !featurePolicy.value.biometricEnrollment) return@withAccount
             biometrics.change(enabled) { verifiedSetting ->
+                // A refresh may have disabled new enrollment while the prompt was open.
+                check(!verifiedSetting || featurePolicy.value.biometricEnrollment)
                 if (!verifiedSetting) removeBiometricKey(email)
                 repository.updateBiometric(verifiedSetting)
             }
@@ -1107,11 +1020,8 @@ class ParkingViewModel internal constructor(
 
     fun deleteVehicle(vehicle: Vehicle, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
         withAccount { repository ->
-            val inUseLocally = _bookings.value.any {
-                it.vehicleNo.equals(vehicle.licensePlate, ignoreCase = true) &&
-                    (it.status == "PENDING" || it.status == "ACTIVE")
-            }
-            if (inUseLocally || repository.hasActiveBookingForVehicle(vehicle.licensePlate)) {
+            // A committed cancellation may not yet have reached the UI's booking snapshot.
+            if (repository.hasActiveBookingForVehicle(vehicle.licensePlate)) {
                 val msg = "Cannot remove ${vehicle.licensePlate} while it has a pending or active booking."
                 _mutationError.value = msg
                 onResult(false, msg)
@@ -1321,12 +1231,16 @@ class ParkingViewModel internal constructor(
         fromTime: String,
         toTime: String,
         amount: Double,
-        isEscrow: Boolean = true,
+        isEscrow: Boolean = featurePolicy.value.escrow,
         onError: (String) -> Unit = {},
         onComplete: (Long) -> Unit
     ) {
-        if (featureFlags.value.any { it.name == "maintenance_mode" && it.value }) {
-            val msg = "New bookings are temporarily paused for maintenance."
+        fun blocked(): String? = when {
+            !featurePolicy.value.canReserve -> "New bookings are temporarily paused for maintenance."
+            isEscrow && !featurePolicy.value.escrow -> "Escrow is unavailable. Review your payment choice."
+            else -> null
+        }
+        blocked()?.let { msg ->
             _mutationError.value = msg
             onError(msg)
             return
@@ -1354,6 +1268,8 @@ class ParkingViewModel internal constructor(
 
         withAccount { repository ->
             val createdId = repository.runMutation {
+                // Recheck after biometric approval, before any server or Room write.
+                blocked()?.let { return@runMutation Result.failure(IllegalStateException(it)) }
                 val platform = platformService
                 if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
                     try {
@@ -1574,71 +1490,55 @@ class ParkingViewModel internal constructor(
     }
 
     fun deleteListing(id: String, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
-        withAccount { repository ->
-            val hasLocalActive = _bookings.value.any {
-                it.parkingId == id && (it.status == "PENDING" || it.status == "ACTIVE")
-            }
-            if (hasLocalActive) {
-                val msg = "Cannot delete facility while bookings are pending or active."
-                _mutationError.value = msg
-                onResult(false, msg)
-                return@withAccount
-            }
-            val platform = platformService
-            if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
-                try {
-                    val resp = withContext(Dispatchers.IO) { platform.deleteListing(id) }
-                    if (!resp.isSuccessful && resp.code() != 404) {
-                        val msg = when (resp.code()) {
-                            409 -> "Cannot delete facility while active bookings remain on server."
-                            401, 403 -> "You are not authorized to delete this listing."
-                            else -> "Failed to delete facility (HTTP ${resp.code()})."
-                        }
-                        _mutationError.value = msg
-                        onResult(false, msg)
-                        return@withAccount
-                    }
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (_: IOException) {
-                    val msg = "Connect to the internet to delete this facility."
-                    _mutationError.value = msg
-                    onResult(false, msg)
-                    return@withAccount
-                }
-            }
-            _mutationError.value = null
-            repository.deleteListing(id)
-            onResult(true, null)
+        val repository = activeRepository
+        if (repository == null || parkingListings.value.none { it.id == id }) {
+            onResult(false, "This facility is unavailable. Refresh and try again.")
+            return
         }
+        if (bookings.value.any { it.parkingId == id && (it.status == "PENDING" || it.status == "ACTIVE") }) {
+            val msg = "Cannot delete facility while bookings are pending or active."
+            _mutationError.value = msg
+            onResult(false, msg)
+            return
+        }
+        admin.deleteListing(
+            id,
+            send = {
+                val platform = platformService ?: throw IOException()
+                platform.deleteListing(id)
+            },
+            removeConfirmed = {
+                // An older directory response must not restore this row.
+                marketplaceRefresh?.cancel()
+                repository.deleteListing(id)
+            },
+            complete = { ok, message ->
+                _mutationError.value = message
+                onResult(ok, message)
+            }
+        )
     }
 
     fun getAiPricingRecommendation(
         listingId: String,
         onResult: (PricingSuggestion) -> Unit
     ) {
-        if (featureFlags.value.any { it.name == "ai_pricing_enabled" && !it.value }) {
+        if (!featurePolicy.value.pricing || biometricState.value.locked) {
             onResult(PricingSuggestion(success = false, rationale = "", error = "AI pricing is currently disabled by administrator policy."))
             return
         }
         val listing = parkingListings.value.find { it.id == listingId } ?: return
         if (listingId in _pricingLoadingIds.value) return
+        val account = activeRepository ?: return
+        _pricingLoadingIds.value = _pricingLoadingIds.value + listingId
         sessionScope.launch {
-            _pricingLoadingIds.value = _pricingLoadingIds.value + listingId
             try {
-                val suggestion = GeminiService.requestPricingSuggestion(
-                    listingId = listing.id,
-                    listingName = listing.name,
-                    address = listing.address,
-                    currentRateInr = listing.ratePerHour,
-                    availableSlots = listing.availableSlots,
-                    totalSlots = listing.totalSlots,
-                    platformApi = platformService
-                )
+                if (!featurePolicy.value.pricing || biometricState.value.locked) return@launch
+                val suggestion = requestPricing(listing, platformService)
                 ensureActive()
-                onResult(suggestion)
+                if (featurePolicy.value.pricing && !biometricState.value.locked) onResult(suggestion)
             } finally {
-                _pricingLoadingIds.value = _pricingLoadingIds.value - listingId
+                if (activeRepository === account) _pricingLoadingIds.value = _pricingLoadingIds.value - listingId
             }
         }
     }
@@ -1648,6 +1548,12 @@ class ParkingViewModel internal constructor(
         newRate: Double,
         onResult: (Boolean, String?) -> Unit = { _, _ -> }
     ) {
+        if (!featurePolicy.value.pricing) {
+            val msg = "AI pricing is currently disabled by administrator policy."
+            _mutationError.value = msg
+            onResult(false, msg)
+            return
+        }
         if (!newRate.isFinite() || newRate <= 0.0 || newRate > 10000.0) {
             val msg = "Recommended rate must be greater than ₹0 and at most ₹10,000/hr."
             _mutationError.value = msg
@@ -1655,6 +1561,10 @@ class ParkingViewModel internal constructor(
             return
         }
         withAccount { repository ->
+            if (!featurePolicy.value.pricing) {
+                onResult(false, "AI pricing is currently disabled by administrator policy.")
+                return@withAccount
+            }
             val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
             val platform = platformService
             if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
