@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.opacly.app.data.NotificationItem
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.security.BiometricResult
 import io.opacly.app.ui.admin.AdminPortal
@@ -48,6 +50,22 @@ private fun BiometricResult.feedback(): String = when (this) {
     BiometricResult.INVALIDATED -> "The biometric key is no longer valid. Sign in again to reset the lock."
     BiometricResult.KEY_ERROR -> "The biometric key could not be used. Try again or sign in to reset the lock."
     BiometricResult.VERIFIED -> "Verified"
+}
+
+@Composable
+internal fun AnnouncementBanner(policy: FeaturePolicy, item: NotificationItem?) {
+    if (!policy.announcements || item == null) return
+    var dismissed by remember(item.accountId, item.id) { mutableStateOf(false) }
+    if (!dismissed) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("announcement_banner"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Keep private message bodies and check-in codes out of the global banner.
+            Text(item.title, modifier = Modifier.weight(1f), color = OpaclyTheme.colors.textPrimary)
+            TextButton(onClick = { dismissed = true }) { Text("Dismiss") }
+        }
+    }
 }
 
 @Composable
@@ -84,6 +102,9 @@ fun AppNavigation(
     }
 
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
+    val admin by viewModel.adminState.collectAsStateWithLifecycle()
+    val announcement by viewModel.announcement.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isUsingMockBackend by viewModel.isUsingMockBackend.collectAsStateWithLifecycle()
 
@@ -121,6 +142,26 @@ fun AppNavigation(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column {
+                if (!admin.authorized) {
+                    when {
+                        admin.loadingFlags -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        admin.flagError != null -> Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(admin.flagError.orEmpty(), Modifier.weight(1f), color = colors.sysError)
+                            TextButton(onClick = viewModel::fetchFeatureFlags) { Text("Retry") }
+                        }
+                        profile != null && policy.maintenance -> Text(
+                            "New reservations are paused. Existing bookings remain available.",
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = colors.textPrimary
+                        )
+                    }
+                }
+                if (profile != null) {
+                    AnnouncementBanner(policy, announcement?.takeIf { it.accountId == profile?.email })
+                }
                 AnimatedVisibility(
                     visible = !isOnline || isUsingMockBackend,
                     enter = slideInVertically() + fadeIn(),

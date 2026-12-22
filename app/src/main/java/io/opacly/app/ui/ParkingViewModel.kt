@@ -23,12 +23,9 @@ import io.opacly.app.data.network.ApiInitializationException
 import io.opacly.app.data.network.initializeApi
 import io.opacly.app.data.network.RetrofitClient
 import io.opacly.app.data.network.OpaclyApi
-import io.opacly.app.data.network.FeatureFlag
-import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.RegisterRequest
 import io.opacly.app.data.network.RegisterResponse
 import io.opacly.app.data.network.TokenResponse
-import io.opacly.app.data.network.AdminUserItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -133,22 +130,18 @@ class ParkingViewModel internal constructor(
     private val _isUsingMockBackend = MutableStateFlow(false)
     val isUsingMockBackend: StateFlow<Boolean> = _isUsingMockBackend.asStateFlow()
 
-    // Feature Flags State
-    private val defaultFlags =
-        listOf(
-            FeatureFlag("biometrics_enabled", true, "Enable biometric lock features"),
-            FeatureFlag("ai_pricing_enabled", true, "Enable dynamic dynamic AI predictions"),
-            FeatureFlag("escrow_system_enabled", true, "Secure third-party payment hold system"),
-            FeatureFlag("announcements_enabled", true, "Operator notifications and alerts"),
-            FeatureFlag("maintenance_mode", false, "Disable non-critical booking pathways"),
-            FeatureFlag("seed_accounts_quickfill_enabled", false, "Enable developer quick-fill seed panel on auth screen")
-        )
-    private val _featureFlags = MutableStateFlow(defaultFlags)
-    val featureFlags: StateFlow<List<FeatureFlag>> = _featureFlags.asStateFlow()
-
-    // Admin Panel User List State
-    private val _adminUsersList = MutableStateFlow<List<AdminUserItem>>(emptyList())
-    val adminUsersList: StateFlow<List<AdminUserItem>> = _adminUsersList.asStateFlow()
+    private val admin = AdminControls(
+        session = { sessionScope },
+        canManage = { userProfile.value?.role == "ADMIN" && !biometricState.value.locked },
+        service = { service },
+        sessionFailure = { handleSessionFailure(it) }
+    )
+    internal val adminState = admin.state
+    internal val featurePolicy = admin.featurePolicy
+    val featureFlags = admin.featureFlags
+    val adminUsersList = admin.directory
+    private val _announcement = MutableStateFlow<NotificationItem?>(null)
+    internal val announcement = _announcement.asStateFlow()
 
     // Gemini Chat state
     private val initialMessages =
@@ -198,10 +191,12 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    private suspend fun persistCredentials(token: String, email: String) = credentials {
+    private suspend fun persistCredentials(token: String, email: String, serverAdmin: Boolean) = credentials {
         tokens.save(token)
         if (tokens.get() != token) throw StorageException(StorageFailure.DECRYPTION)
-        if (!session.edit().clear().putString(sessionKey(token), email).commit()) {
+        // The local portal role can change. Only the server's login response grants admin access.
+        val key = sessionKey(token)
+        if (!session.edit().clear().putString(key, email).putBoolean("admin:$key", serverAdmin).commit()) {
             throw StorageException(StorageFailure.PERSISTENCE)
         }
     }
@@ -236,13 +231,16 @@ class ParkingViewModel internal constructor(
             try {
                 // Confirm the client (including TLS and DTO adapters) before publishing any account.
                 withContext(Dispatchers.IO) { service }
-                val email = credentials {
-                    tokens.get()?.takeIf { it.isLoginToken() }?.let { session.getString(sessionKey(it), null) }
+                val saved = credentials {
+                    tokens.get()?.takeIf { it.isLoginToken() }?.let { token ->
+                        val key = sessionKey(token)
+                        session.getString(key, null)?.let { it to session.getBoolean("admin:$key", false) }
+                    }
                 }
-                val profile = email?.takeIf { it.isNotBlank() }?.let { database.userProfileDao().getProfile(it) }
+                val profile = saved?.first?.takeIf { it.isNotBlank() }?.let { database.userProfileDao().getProfile(it) }
                 ensureActive()
                 if (profile != null) {
-                    activate(profile)
+                    activate(profile, serverAdmin = saved?.second == true)
                 } else {
                     // A legacy token has no reliable association with any one v2 profile.
                     clearCredentials()
@@ -273,8 +271,8 @@ class ParkingViewModel internal constructor(
         _vehicles.value = emptyList()
         _walletTransactions.value = emptyList()
         _notifications.value = emptyList()
-        _adminUsersList.value = emptyList()
-        _featureFlags.value = defaultFlags
+        admin.reset()
+        _announcement.value = null
         _chatMessages.value = initialMessages
         _isChatLoading.value = false
         _isUsingMockBackend.value = false
@@ -292,7 +290,7 @@ class ParkingViewModel internal constructor(
         return ready
     }
 
-    private suspend fun activate(profile: UserProfile) {
+    private suspend fun activate(profile: UserProfile, serverAdmin: Boolean) {
         val repository = ParkingRepository(database, profile.email)
         // Wait for Room's first account snapshots. An immediate write after login must not
         // race observer registration or leave the UI showing an initial empty list.
@@ -317,7 +315,23 @@ class ParkingViewModel internal constructor(
             ) biometrics.bind(refreshed.email, enabled = true)
         }, _userProfile)
         fetchFeatureFlags()
-        if (profile.role == "ADMIN") fetchAdminUsers()
+        if (serverAdmin) sessionScope.launch {
+            combine(userProfile, biometricState) { user, lock ->
+                user != null && user.email == profile.email && user.role == "ADMIN" && !lock.locked
+            }.distinctUntilChanged().collect {
+                ensureActive()
+                admin.setAuthorized(it)
+            }
+        }
+        sessionScope.launch {
+            combine(notifications, featurePolicy, biometricState) { items, policy, lock ->
+                if (!policy.announcements || lock.locked) null
+                else items.firstOrNull { it.accountId == profile.email && !it.isRead }
+            }.collect {
+                ensureActive()
+                _announcement.value = it
+            }
+        }
     }
 
     private fun withAccount(action: suspend (ParkingRepository) -> Unit) {
@@ -373,6 +387,7 @@ class ParkingViewModel internal constructor(
         sessionScope.launch {
             val trimmedEmail = email.trim()
             var profile: UserProfile? = null
+            var serverAdmin = false
             try {
                 clearCredentials()
                 val client = withContext(Dispatchers.IO) { service }
@@ -385,7 +400,8 @@ class ParkingViewModel internal constructor(
                         isBiometricEnabled = previous?.isBiometricEnabled ?: false,
                         vendorType = previous?.vendorType
                     )
-                    persistCredentials(token, user.email)
+                    serverAdmin = user.role == "ADMIN"
+                    persistCredentials(token, user.email, serverAdmin)
                     repository.saveProfile(current)
                     ensureActive()
                     // Only an explicit recovery followed by a new, verified login for this
@@ -419,7 +435,7 @@ class ParkingViewModel internal constructor(
             }
             ensureActive()
             profile?.let { signedIn ->
-                activate(signedIn)
+                activate(signedIn, serverAdmin)
                 onResult(signedIn)
                 return@launch
             }
@@ -500,102 +516,16 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    fun fetchFeatureFlags() {
-        sessionScope.launch {
-            try {
-                val response = service.getFeatureFlags()
-                ensureActive()
-                if (response.isSuccessful && response.body() != null) {
-                    _featureFlags.value = response.body()!!
-                }
-            } catch (e: Exception) {
-                handleSessionFailure(e)
-            }
-        }
-    }
+    fun fetchFeatureFlags() = admin.fetchFlags()
+
+    fun fetchAdminUsers() = admin.fetchUsers()
 
     fun updateFeatureFlag(name: String, value: Boolean, onComplete: (Boolean) -> Unit = {}) {
-        sessionScope.launch {
-            // Update local state first (Optimistic UI update)
-            val updatedList = _featureFlags.value.map {
-                if (it.name == name) it.copy(value = value) else it
-            }
-            _featureFlags.value = updatedList
-
-            try {
-                val response = service.updateFeatureFlag(
-                    name,
-                    FeatureFlagUpdateRequest(value)
-                )
-                ensureActive()
-                if (response.isSuccessful && response.body() != null) {
-                    // Sync state from server response
-                    val serverFlags = _featureFlags.value.map {
-                        if (it.name == name) response.body()!! else it
-                    }
-                    _featureFlags.value = serverFlags
-                    onComplete(true)
-                    return@launch
-                }
-            } catch (e: Exception) {
-                if (handleSessionFailure(e)) {
-                    onComplete(false)
-                    return@launch
-                }
-            }
-            // Keep local updated state as fallback
-            onComplete(true)
-        }
-    }
-
-    fun fetchAdminUsers() {
-        if (userProfile.value?.role != "ADMIN") return
-        sessionScope.launch {
-            try {
-                val response = service.getUsers()
-                ensureActive()
-                if (response.isSuccessful && response.body() != null) {
-                    _adminUsersList.value = response.body()!!
-                    return@launch
-                }
-            } catch (e: Exception) {
-                if (handleSessionFailure(e)) return@launch
-            }
-            // Fallback mock users list matching seed accounts
-            _adminUsersList.value = listOf(
-                AdminUserItem("opacly.main.1@gmail.com", "Primary Administrator", "ADMIN", is_protected = true),
-                AdminUserItem("demo.admin@demo.io", "Demo Administrator", "ADMIN", is_protected = false),
-                AdminUserItem("customer@demo.io", "Demo Customer", "DRIVER", is_protected = false),
-                AdminUserItem("vendor@demo.io", "Demo Vendor", "OWNER", is_protected = false)
-            )
-        }
+        admin.updateFlag(name, value, onComplete)
     }
 
     fun deleteAdminUser(email: String, onResult: (Boolean, String) -> Unit) {
-        sessionScope.launch {
-            if (email == "opacly.main.1@gmail.com") {
-                onResult(false, "Critical Failure: Primary Administrator cannot be modified or deleted.")
-                return@launch
-            }
-            try {
-                val response = service.deleteUser(email)
-                ensureActive()
-                if (response.isSuccessful) {
-                    _adminUsersList.value = _adminUsersList.value.filter { it.email != email }
-                    onResult(true, "User deleted successfully.")
-                    return@launch
-                }
-            } catch (e: Exception) {
-                if (handleSessionFailure(e)) {
-                    onResult(false, "Session unavailable. Please sign in again.")
-                    return@launch
-                }
-            }
-
-            // Fallback mock deletion
-            _adminUsersList.value = _adminUsersList.value.filter { it.email != email }
-            onResult(true, "Mock Fallback Mode: User profile deleted locally.")
-        }
+        admin.deleteUser(email, onResult)
     }
 
     fun switchRole(role: String) {
@@ -622,9 +552,12 @@ class ParkingViewModel internal constructor(
 
     fun updateBiometric(enabled: Boolean) {
         val email = userProfile.value?.email ?: return
-        if (mutationPending.value || (enabled && featureFlags.value.any { it.name == "biometrics_enabled" && !it.value })) return
+        if (mutationPending.value || (enabled && !featurePolicy.value.biometricEnrollment)) return
         withAccount { repository ->
+            if (enabled && !featurePolicy.value.biometricEnrollment) return@withAccount
             biometrics.change(enabled) { verifiedSetting ->
+                // A refresh may have disabled new enrollment while the prompt was open.
+                check(!verifiedSetting || featurePolicy.value.biometricEnrollment)
                 if (!verifiedSetting) removeBiometricKey(email)
                 repository.updateBiometric(verifiedSetting)
             }
@@ -643,10 +576,15 @@ class ParkingViewModel internal constructor(
         _mutationError.value = null
     }
 
-    private suspend fun <T : Any> ParkingRepository.runMutation(action: suspend () -> Result<T>): T? {
+    private suspend fun <T : Any> ParkingRepository.runMutation(
+        blocked: () -> String? = { null },
+        action: suspend () -> Result<T>
+    ): T? {
         if (activeRepository !== this || !_mutationPending.compareAndSet(false, true)) return null
         try {
+            blocked()?.let { _mutationError.value = it; return null }
             if (!biometrics.authorizeAction() || activeRepository !== this) return null
+            blocked()?.let { _mutationError.value = it; return null }
             val result = action()
             if (activeRepository !== this) return null
             _mutationError.value = result.exceptionOrNull()?.message
@@ -662,9 +600,19 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    fun reserveSlot(parkingId: String, vehicleNo: String, fromTime: String, toTime: String, amount: Double, isEscrow: Boolean = true, onComplete: (Long) -> Unit) {
+    fun reserveSlot(
+        parkingId: String, vehicleNo: String, fromTime: String, toTime: String,
+        amount: Double, isEscrow: Boolean = featurePolicy.value.escrow, onComplete: (Long) -> Unit
+    ) {
         withAccount { repository ->
-            repository.runMutation {
+            repository.runMutation(blocked = {
+                val policy = featurePolicy.value
+                when {
+                    !policy.canReserve -> "New reservations are paused. Try again later."
+                    isEscrow && !policy.escrow -> "Escrow is unavailable. Review your payment choice."
+                    else -> null
+                }
+            }) {
                 repository.createBooking(parkingId, vehicleNo, fromTime, toTime, amount, isEscrow)
             }?.let(onComplete)
         }
@@ -704,8 +652,9 @@ class ParkingViewModel internal constructor(
 
     // AI-Assisted dynamic pricing recommendation from Gemini Pro
     fun getAiPricingRecommendation(listingId: String, onRecommendationReady: (String, Double) -> Unit) {
-        sessionScope.launch {
-            val listing = parkingListings.value.find { it.id == listingId } ?: return@launch
+        withAccount { repository ->
+            if (!featurePolicy.value.pricing) return@withAccount
+            val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
             _isChatLoading.value = true
             
             val prompt = """
@@ -724,8 +673,13 @@ class ParkingViewModel internal constructor(
             """.trimIndent()
 
             val systemInstruction = "You are OPACLY's AI parking pricing coordinator. You recommend fair dynamic pricing based on occupancy."
-            val recommendation = GeminiService.getHighThinkingResponse(prompt, systemInstruction)
-            ensureActive()
+            val recommendation = try {
+                chat(prompt, systemInstruction, "high_thinking")
+            } finally {
+                if (activeRepository === repository) _isChatLoading.value = false
+            }
+            currentCoroutineContext().ensureActive()
+            if (!featurePolicy.value.pricing || biometricState.value.locked) return@withAccount
             
             // Try to extract recommended rate from the text
             var recommendedRate = listing.ratePerHour
@@ -739,12 +693,12 @@ class ParkingViewModel internal constructor(
             }
 
             onRecommendationReady(recommendation, recommendedRate)
-            _isChatLoading.value = false
         }
     }
 
     fun saveDynamicPricing(listingId: String, newRate: Double) {
         withAccount { repository ->
+            if (!featurePolicy.value.pricing) return@withAccount
             val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
             repository.updateListing(listing.copy(ratePerHour = newRate, isAiPricingEnabled = true))
         }

@@ -21,6 +21,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.opacly.app.ui.FeaturePolicy
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassButton
 import io.opacly.app.ui.components.GlassCard
@@ -28,6 +29,26 @@ import io.opacly.app.ui.components.OpaclyLogo
 import io.opacly.app.ui.components.OpaclyLogoSize
 import io.opacly.app.ui.components.ThemeToggle
 import io.opacly.app.ui.theme.*
+
+@Composable
+internal fun PricingAction(
+    policy: FeaturePolicy,
+    active: Boolean,
+    onDisable: () -> Unit,
+    onOptimize: () -> Unit
+) {
+    val colors = OpaclyTheme.colors
+    if (active) {
+        GlassButton(text = "Disable AI Rate", onClick = onDisable, isOutlined = true)
+    } else if (policy.pricing) {
+        GlassButton(
+            text = "Optimize Rate",
+            onClick = onOptimize,
+            containerColor = colors.brandPurple,
+            contentColor = colors.brandChartreuse
+        )
+    }
+}
 
 @Composable
 fun OwnerPortal(
@@ -39,6 +60,7 @@ fun OwnerPortal(
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
     val bookings by viewModel.bookings.collectAsStateWithLifecycle()
+    val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }
     var newListingName by remember { mutableStateOf("") }
@@ -167,24 +189,15 @@ fun OwnerPortal(
                             color = colors.textSecondary
                         )
 
-                        if (listing.isAiPricingEnabled) {
-                            GlassButton(
-                                text = "Disable AI Rate",
-                                onClick = { viewModel.disableDynamicPricing(listing.id) },
-                                isOutlined = true
-                            )
-                        } else {
-                            GlassButton(
-                                text = "Optimize Rate",
-                                onClick = {
-                                    viewModel.getAiPricingRecommendation(listing.id) { recommendation, suggestedRate ->
-                                        viewModel.saveDynamicPricing(listing.id, suggestedRate)
-                                        Toast.makeText(context, recommendation, Toast.LENGTH_LONG).show()
-                                    }
-                                },
-                                containerColor = colors.brandPurple,
-                                contentColor = colors.brandChartreuse
-                            )
+                        PricingAction(
+                            policy = policy,
+                            active = listing.isAiPricingEnabled,
+                            onDisable = { viewModel.disableDynamicPricing(listing.id) }
+                        ) {
+                            viewModel.getAiPricingRecommendation(listing.id) { recommendation, suggestedRate ->
+                                viewModel.saveDynamicPricing(listing.id, suggestedRate)
+                                Toast.makeText(context, recommendation, Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
                 }

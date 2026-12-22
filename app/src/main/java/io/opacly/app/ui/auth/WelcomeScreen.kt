@@ -59,13 +59,13 @@ fun WelcomeScreen(
     onLoginSuccess: (String, String) -> Unit
 ) {
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
-    val flags by viewModel.featureFlags.collectAsStateWithLifecycle()
+    val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val failure by viewModel.sessionFailure.collectAsStateWithLifecycle()
     val context = LocalContext.current
     WelcomeContent(
         isDarkMode = isDarkMode,
         onToggleTheme = viewModel::setDarkMode,
-        quickFillEnabled = flags.any { it.name == "seed_accounts_quickfill_enabled" && it.value },
+        quickFillEnabled = policy.quickFill,
         onRegister = viewModel::registerUser,
         onLogin = { email, password, complete ->
             viewModel.loginUser(email, password) { profile ->
@@ -96,10 +96,6 @@ internal fun WelcomeContent(
     val colors = OpaclyTheme.colors
 
     var isRegisterMode by remember { mutableStateOf(false) }
-
-    // Developer gesture states
-    var logoTapCount by remember { mutableStateOf(0) }
-    var developerModeUnlocked by remember { mutableStateOf(false) }
 
     // Sign In states
     var email by remember { mutableStateOf("customer@demo.io") }
@@ -137,19 +133,7 @@ internal fun WelcomeContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .clickable {
-                        logoTapCount++
-                        if (logoTapCount >= 7 && !developerModeUnlocked) {
-                            developerModeUnlocked = true
-                            Toast.makeText(context, "Developer tools unlocked.", Toast.LENGTH_LONG).show()
-                        } else if (logoTapCount < 7 && (7 - logoTapCount) <= 3) {
-                            Toast.makeText(context, "Tap ${7 - logoTapCount} more times for developer tools.", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    .testTag("app_logo_canvas")
-            ) {
+            Box(modifier = Modifier.testTag("app_logo_canvas")) {
                 OpaclyLogo(
                     size = OpaclyLogoSize.SM,
                     framed = true,
@@ -226,7 +210,7 @@ internal fun WelcomeContent(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         TrustPill("OTP entry & exit", modifier = Modifier.weight(1f))
-                        TrustPill("Escrow payments", modifier = Modifier.weight(1f))
+                        TrustPill("Wallet payments", modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -639,7 +623,7 @@ internal fun WelcomeContent(
         Spacer(modifier = Modifier.height(16.dp))
 
         // Seed Accounts Quick-Access Panel
-        val shouldShowQuickFill = BuildConfig.DEBUG || developerModeUnlocked || quickFillEnabled
+        val shouldShowQuickFill = BuildConfig.DEBUG && quickFillEnabled
 
         AnimatedVisibility(
             visible = shouldShowQuickFill,
@@ -673,7 +657,7 @@ internal fun WelcomeContent(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = !isAuthenticating) {
+                                .clickable(enabled = shouldShowQuickFill && !isAuthenticating) {
                                     email = seedEmail
                                     regPassword = ""
                                     password = "••••••••"

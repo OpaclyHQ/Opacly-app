@@ -13,10 +13,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.opacly.app.data.network.AdminUserItem
+import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.components.OpaclyLogo
@@ -31,16 +35,24 @@ fun AdminPortal(
 ) {
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
+    val admin by viewModel.adminState.collectAsStateWithLifecycle()
+    if (!admin.authorized) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text("Administrator access required.", color = colors.textPrimary)
+            TextButton(onClick = { viewModel.logOut(onLogOut) }) { Text("Sign out") }
+        }
+        return
+    }
+
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
     val bookings by viewModel.bookings.collectAsStateWithLifecycle()
     val featureFlags by viewModel.featureFlags.collectAsStateWithLifecycle()
     val adminUsers by viewModel.adminUsersList.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) {
-        viewModel.fetchAdminUsers()
-        viewModel.fetchFeatureFlags()
-    }
 
     Scaffold(
         containerColor = colors.canvasEditorial,
@@ -108,9 +120,15 @@ fun AdminPortal(
                         Text("Switch to Driver", fontFamily = InterFontFamily, color = colors.interactiveDefault)
                     }
                 }
+                AdminSectionStatus(
+                    admin.loadingFlags, admin.flagError,
+                    emptyMessage = if (featureFlags.isEmpty()) "No feature flags." else null,
+                    retry = { viewModel.fetchFeatureFlags() }
+                )
             }
 
-            items(featureFlags) { flag ->
+            items(featureFlags, key = { "flag:${it.name}" }) { flag ->
+                val pending = flag.name in admin.pendingFlags
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -120,26 +138,32 @@ fun AdminPortal(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(flag.name, fontFamily = JetBrainsMonoFontFamily, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                             Text(flag.description, fontFamily = InterFontFamily, fontSize = 12.sp, color = colors.textSecondary)
+                            if (pending) Text("Saving…", color = colors.textSecondary)
+                            if (flag.is_protected) Text("Protected", color = colors.textSecondary)
                         }
-                        Switch(
-                            checked = flag.value,
-                            onCheckedChange = { isChecked ->
-                                viewModel.updateFeatureFlag(flag.name, isChecked) { success ->
-                                    if (!success) {
-                                        Toast.makeText(context, "Failed to update flag.", Toast.LENGTH_SHORT).show()
-                                    }
+                        AdminFlagSwitch(flag, pending || admin.loadingFlags) { value ->
+                            viewModel.updateFeatureFlag(flag.name, value) { success ->
+                                if (!success) {
+                                    val reason = viewModel.adminState.value.flagError ?: "Flag unchanged. Please retry."
+                                    Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
                                 }
                             }
-                        )
+                        }
                     }
                 }
             }
 
             item {
                 Text("Registered Users (${adminUsers.size})", fontFamily = GeistFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                AdminSectionStatus(
+                    admin.loadingUsers, admin.userError,
+                    emptyMessage = if (adminUsers.isEmpty()) "No registered users." else null,
+                    retry = { viewModel.fetchAdminUsers() }
+                )
             }
 
-            items(adminUsers) { user ->
+            items(adminUsers, key = { "user:${it.email}" }) { user ->
+                val pending = user.email in admin.pendingUsers
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -149,14 +173,12 @@ fun AdminPortal(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(user.name, fontFamily = GeistFontFamily, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
                             Text("${user.email} • ${user.role}", fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = colors.textSecondary)
+                            if (pending) Text("Deleting…", color = colors.textSecondary)
+                            if (user.is_protected) Text("Protected", color = colors.textSecondary)
                         }
-                        if (!user.is_protected) {
-                            IconButton(onClick = {
-                                viewModel.deleteAdminUser(user.email) { _, msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete User", tint = colors.sysError)
+                        AdminDeleteUser(user, pending || admin.loadingUsers) {
+                            viewModel.deleteAdminUser(user.email) { success, message ->
+                                Toast.makeText(context, message, if (success) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
                             }
                         }
                     }
@@ -169,21 +191,58 @@ fun AdminPortal(
 
             items(listings) { listing ->
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(listing.name, fontFamily = GeistFontFamily, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-                            Text(listing.address, fontFamily = InterFontFamily, fontSize = 12.sp, color = colors.textSecondary)
-                        }
-                        IconButton(onClick = { viewModel.deleteListing(listing.id) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete Listing", tint = colors.sysError)
-                        }
-                    }
+                    Text(listing.name, fontFamily = GeistFontFamily, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                    Text(listing.address, fontFamily = InterFontFamily, fontSize = 12.sp, color = colors.textSecondary)
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun AdminSectionStatus(loading: Boolean, error: String?, emptyMessage: String?, retry: () -> Unit) {
+    val colors = OpaclyTheme.colors
+    when {
+        loading -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(error, color = colors.sysError, modifier = Modifier.weight(1f))
+            TextButton(onClick = retry) { Text("Retry") }
+        }
+        emptyMessage != null -> Text(emptyMessage, color = colors.textSecondary)
+    }
+}
+
+@Composable
+internal fun AdminFlagSwitch(flag: FeatureFlag, pending: Boolean, onChange: (Boolean) -> Unit) {
+    Switch(
+        checked = flag.value,
+        enabled = !flag.is_protected && !pending,
+        onCheckedChange = onChange,
+        modifier = Modifier.semantics { contentDescription = flag.name }
+    )
+}
+
+@Composable
+internal fun AdminDeleteUser(user: AdminUserItem, pending: Boolean, onDelete: () -> Unit) {
+    var confirming by remember(user, pending) { mutableStateOf(false) }
+    val allowed = !user.is_protected && !pending
+    IconButton(enabled = allowed, onClick = { confirming = true }) {
+        Icon(Icons.Default.Delete, contentDescription = "Delete ${user.name}")
+    }
+    if (allowed && confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("Delete user?") },
+            text = { Text("Permanently delete ${user.email}? This cannot be undone.") },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text("Cancel") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = false
+                    onDelete()
+                }) { Text("Delete", color = OpaclyTheme.colors.sysError) }
+            }
+        )
     }
 }

@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.R
 import io.opacly.app.data.Booking
 import io.opacly.app.data.ParkingListing
+import io.opacly.app.ui.FeaturePolicy
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.components.GlassButton
@@ -214,6 +215,7 @@ fun ExploreMapScreen(
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
+    val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     var searchQuery by remember { mutableStateOf("") }
     var selectedListing by remember { mutableStateOf<ParkingListing?>(null) }
 
@@ -463,27 +465,34 @@ fun ExploreMapScreen(
                                 )
                             }
 
-                            Button(
-                                onClick = { onBookListing(listing) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.brandPurple,
-                                    contentColor = colors.brandChartreuse
-                                ),
-                                shape = OpaclyShapes.ButtonShape,
-                                modifier = Modifier.testTag("reserve_slot_button")
-                            ) {
-                                Text(
-                                    text = "Reserve Slot",
-                                    fontFamily = InterFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
-                            }
+                            ReserveSlotButton(policy) { onBookListing(listing) }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun ReserveSlotButton(policy: FeaturePolicy, onClick: () -> Unit) {
+    val colors = OpaclyTheme.colors
+    Button(
+        enabled = policy.canReserve,
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.brandPurple,
+            contentColor = colors.brandChartreuse
+        ),
+        shape = OpaclyShapes.ButtonShape,
+        modifier = Modifier.testTag("reserve_slot_button")
+    ) {
+        Text(
+            text = if (policy.canReserve) "Reserve Slot" else "Bookings paused",
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp
+        )
     }
 }
 
@@ -510,9 +519,9 @@ fun BookingSetupScreen(
 
     MutationFeedback(viewModel)
     val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
+    val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     var selectedVehicle by remember { mutableStateOf("") }
     var selectedHours by remember { mutableStateOf(2) }
-    var useEscrow by remember { mutableStateOf(true) }
 
     LaunchedEffect(vehicles) {
         if (vehicles.isNotEmpty() && selectedVehicle.isBlank()) {
@@ -683,88 +692,112 @@ fun BookingSetupScreen(
                 }
             }
 
-            Surface(
-                color = colors.interactiveDefault.copy(alpha = 0.08f),
-                shape = OpaclyShapes.CardShape,
-                border = BorderStroke(1.dp, colors.interactiveDefault.copy(alpha = 0.25f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = useEscrow,
-                        onCheckedChange = { useEscrow = it },
-                        colors = CheckboxDefaults.colors(checkedColor = colors.interactiveDefault)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Escrow-protected payment",
-                            fontFamily = GeistFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            color = colors.interactiveDefault
-                        )
-                        Text(
-                            text = "Funds are held securely and released to the operator upon verified exit.",
-                            fontFamily = InterFontFamily,
-                            fontSize = 12.sp,
-                            color = colors.textSecondary
-                        )
-                    }
-                }
-            }
-
-            val walletBalance = profile?.walletBalance ?: 0.0
-            val isBalanceSufficient = walletBalance >= totalAmount
-
-            if (!isBalanceSufficient) {
-                Text(
-                    text = "Insufficient wallet balance (₹${walletBalance.toInt()}). Add funds in the Wallet tab.",
-                    fontFamily = InterFontFamily,
-                    color = colors.sysError,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            Button(
-                onClick = {
-                    if (selectedVehicle.isNotBlank() && isBalanceSufficient) {
-                        viewModel.reserveSlot(
-                            parkingId = listing.id,
-                            vehicleNo = selectedVehicle,
-                            fromTime = "Now",
-                            toTime = "+$selectedHours hrs",
-                            amount = totalAmount,
-                            isEscrow = useEscrow,
-                            onComplete = { bId -> onBookingConfirmed(bId) }
-                        )
-                    }
-                },
-                enabled = !pending && selectedVehicle.isNotBlank() && isBalanceSufficient,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.brandPurple,
-                    contentColor = colors.brandChartreuse
-                ),
-                shape = OpaclyShapes.ButtonShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("confirm_booking_button")
-            ) {
-                Text(
-                    text = "Confirm Reservation (₹${totalAmount.toInt()})",
-                    fontFamily = GeistFontFamily,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
+            ReservationPaymentControls(
+                policy = policy,
+                pending = pending,
+                hasVehicle = selectedVehicle.isNotBlank(),
+                walletBalance = profile?.walletBalance ?: 0.0,
+                totalAmount = totalAmount
+            ) { useEscrow ->
+                viewModel.reserveSlot(
+                    parkingId = listing.id,
+                    vehicleNo = selectedVehicle,
+                    fromTime = "Now",
+                    toTime = "+$selectedHours hrs",
+                    amount = totalAmount,
+                    isEscrow = useEscrow,
+                    onComplete = onBookingConfirmed
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun ReservationPaymentControls(
+    policy: FeaturePolicy,
+    pending: Boolean,
+    hasVehicle: Boolean,
+    walletBalance: Double,
+    totalAmount: Double,
+    onConfirm: (useEscrow: Boolean) -> Unit
+) {
+    val colors = OpaclyTheme.colors
+    // Never turn an escrow selection into a direct charge when flags change mid-booking.
+    var useEscrow by remember { mutableStateOf(true) }
+    val canPay = policy.canReserve && !pending && (policy.escrow || !useEscrow)
+    Surface(
+        color = colors.interactiveDefault.copy(alpha = 0.08f),
+        shape = OpaclyShapes.CardShape,
+        border = BorderStroke(1.dp, colors.interactiveDefault.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(
+                checked = if (policy.escrow) useEscrow else !useEscrow,
+                enabled = policy.canReserve && !pending,
+                onCheckedChange = { useEscrow = if (policy.escrow) it else !it },
+                colors = CheckboxDefaults.colors(checkedColor = colors.interactiveDefault),
+                modifier = Modifier.testTag(if (policy.escrow) "escrow_option" else "direct_payment_consent")
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (policy.escrow) "Escrow-protected payment" else "Pay directly without escrow",
+                    fontFamily = GeistFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    color = colors.interactiveDefault
+                )
+                Text(
+                    text = when {
+                        !policy.escrow -> "Escrow is unavailable. Confirm that the operator can be paid when you book."
+                        useEscrow -> "Funds are held securely and released to the operator upon verified exit."
+                        else -> "The operator will be paid when you book."
+                    },
+                    fontFamily = InterFontFamily,
+                    fontSize = 12.sp,
+                    color = colors.textSecondary
+                )
+            }
+        }
+    }
+
+    val isBalanceSufficient = walletBalance >= totalAmount
+    if (!isBalanceSufficient) {
+        Text(
+            text = "Insufficient wallet balance (₹${walletBalance.toInt()}). Add funds in the Wallet tab.",
+            fontFamily = InterFontFamily,
+            color = colors.sysError,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+
+    Button(
+        onClick = { onConfirm(useEscrow) },
+        enabled = canPay && hasVehicle && isBalanceSufficient,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.brandPurple,
+            contentColor = colors.brandChartreuse
+        ),
+        shape = OpaclyShapes.ButtonShape,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .testTag("confirm_booking_button")
+    ) {
+        Text(
+            text = if (useEscrow) "Confirm Reservation (₹${totalAmount.toInt()})" else "Pay directly (₹${totalAmount.toInt()})",
+            fontFamily = GeistFontFamily,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
@@ -1032,7 +1065,7 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
             color = colors.textPrimary
         )
         Text(
-            text = "Escrow-backed balance for instant parking reservations.",
+            text = "Wallet balance for parking reservations.",
             fontFamily = InterFontFamily,
             fontSize = 13.sp,
             color = colors.textSecondary
@@ -1356,6 +1389,37 @@ internal fun BiometricLockSwitch(checked: Boolean, enabled: Boolean, onCheckedCh
 }
 
 @Composable
+internal fun BiometricLockSetting(
+    policy: FeaturePolicy, checked: Boolean, busy: Boolean, onCheckedChange: (Boolean) -> Unit
+) {
+    val colors = OpaclyTheme.colors
+    val available = checked || policy.biometricEnrollment
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Biometric Lock",
+                fontFamily = GeistFontFamily,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            )
+            Text(
+                text = if (available) "Require biometric verification on sensitive actions."
+                    else "New biometric enrollment is unavailable.",
+                fontFamily = InterFontFamily,
+                fontSize = 12.sp,
+                color = colors.textSecondary
+            )
+        }
+        BiometricLockSwitch(checked, enabled = !busy && available, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
 fun DriverProfileScreen(
     viewModel: ParkingViewModel,
     onLogOut: () -> Unit
@@ -1482,36 +1546,15 @@ fun DriverProfileScreen(
         }
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Biometric Lock",
-                        fontFamily = GeistFontFamily,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "Require biometric verification on sensitive actions.",
-                        fontFamily = InterFontFamily,
-                        fontSize = 12.sp,
-                        color = colors.textSecondary
-                    )
-                }
-                val lock by viewModel.biometricState.collectAsStateWithLifecycle()
-                val flags by viewModel.featureFlags.collectAsStateWithLifecycle()
-                val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
-                val canEnable = flags.none { it.name == "biometrics_enabled" && !it.value }
-                BiometricLockSwitch(
-                    checked = lock.enabled,
-                    enabled = !pending && !lock.busy && (lock.enabled || canEnable),
-                    onCheckedChange = viewModel::updateBiometric
-                )
-            }
+            val lock by viewModel.biometricState.collectAsStateWithLifecycle()
+            val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
+            val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
+            BiometricLockSetting(
+                policy = policy,
+                checked = lock.enabled,
+                busy = pending || lock.busy,
+                onCheckedChange = viewModel::updateBiometric
+            )
         }
 
         GlassButton(
