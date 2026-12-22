@@ -78,14 +78,48 @@ data class Vehicle(
     val accountId: String = ""
 )
 
-@Entity(tableName = "wallet_transactions")
+@Entity(
+    tableName = "wallet_accounts",
+    indices = [Index(value = ["walletId"], unique = true), Index(value = ["userId"], unique = true)]
+)
+data class WalletAccount(
+    @PrimaryKey val accountId: String,
+    val walletId: Long,
+    val userId: Long,
+    val availableMinor: Long,
+    val heldMinor: Long?,
+    val currency: String,
+    val version: Long?,
+    val updatedAt: Long
+)
+
+// Persist the unresolved intent across restarts, without a checkout URL or payment credentials.
+@Entity(tableName = "wallet_topups")
+data class WalletTopUp(
+    @PrimaryKey val accountId: String,
+    val requestKey: String,
+    val amountMinor: Long,
+    val sessionId: String? = null
+)
+
+@Entity(
+    tableName = "wallet_transactions",
+    indices = [Index(value = ["accountId", "serverId"], unique = true)]
+)
 data class WalletTransaction(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val amount: Double,
     val type: String, // "CREDIT", "DEBIT", "ESCROW_HOLD", "ESCROW_RELEASE"
     val description: String,
     val timestamp: Long = System.currentTimeMillis(),
-    @ColumnInfo(defaultValue = "''") val accountId: String = ""
+    @ColumnInfo(defaultValue = "''") val accountId: String = "",
+    val serverId: Long? = null,
+    val amountMinor: Long? = null,
+    val currency: String? = null,
+    val direction: String? = null,
+    val bookingId: Long? = null,
+    val reference: String? = null,
+    val status: String? = null
 )
 
 @Entity(tableName = "notifications")
@@ -103,7 +137,7 @@ data class UserProfile(
     @PrimaryKey val email: String,
     val name: String,
     val role: String, // "DRIVER", "OWNER", "ADMIN"
-    val walletBalance: Double = 1000.0,
+    val walletBalance: Double = 0.0, // Legacy mirror. Only WalletAccount represents verified funds.
     val isBiometricEnabled: Boolean = false,
     val vendorType: String? = null // "Independent" or "Organization"
 )
@@ -186,6 +220,31 @@ interface VehicleDao {
 
 @Dao
 interface WalletDao {
+    @Query("SELECT * FROM wallet_accounts WHERE accountId = :accountId")
+    suspend fun account(accountId: String): WalletAccount?
+
+    @Query("SELECT * FROM wallet_accounts WHERE accountId = :accountId")
+    fun observeAccount(accountId: String): Flow<WalletAccount?>
+
+    @Upsert
+    suspend fun saveAccount(account: WalletAccount)
+
+    @Query("""SELECT * FROM wallet_transactions WHERE accountId = :accountId AND serverId IS NOT NULL
+        ORDER BY timestamp DESC, serverId DESC""")
+    suspend fun entries(accountId: String): List<WalletTransaction>
+
+    @Update
+    suspend fun updateTransaction(tx: WalletTransaction): Int
+
+    @Query("SELECT * FROM wallet_topups WHERE accountId = :accountId")
+    suspend fun topUp(accountId: String): WalletTopUp?
+
+    @Upsert
+    suspend fun saveTopUp(attempt: WalletTopUp)
+
+    @Query("DELETE FROM wallet_topups WHERE accountId = :accountId AND requestKey = :requestKey")
+    suspend fun clearTopUp(accountId: String, requestKey: String): Int
+
     @Query("SELECT * FROM wallet_transactions WHERE accountId = :accountId ORDER BY timestamp DESC, id DESC")
     fun getAllTransactions(accountId: String): Flow<List<WalletTransaction>>
 
@@ -233,11 +292,13 @@ interface UserProfileDao {
         Booking::class,
         BookingAttempt::class,
         Vehicle::class,
+        WalletAccount::class,
+        WalletTopUp::class,
         WalletTransaction::class,
         NotificationItem::class,
         UserProfile::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -283,9 +344,33 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Keep every legacy row. Client-generated IDs and balances cannot prove settlement.
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN serverId INTEGER")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN amountMinor INTEGER")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN currency TEXT")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN direction TEXT")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN bookingId INTEGER")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN reference TEXT")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN status TEXT")
+                db.execSQL("""CREATE UNIQUE INDEX index_wallet_transactions_accountId_serverId
+                    ON wallet_transactions(accountId, serverId)""")
+                db.execSQL("""CREATE TABLE wallet_accounts (
+                    accountId TEXT NOT NULL PRIMARY KEY, walletId INTEGER NOT NULL, userId INTEGER NOT NULL,
+                    availableMinor INTEGER NOT NULL, heldMinor INTEGER, currency TEXT NOT NULL,
+                    version INTEGER, updatedAt INTEGER NOT NULL)""")
+                db.execSQL("CREATE UNIQUE INDEX index_wallet_accounts_walletId ON wallet_accounts(walletId)")
+                db.execSQL("CREATE UNIQUE INDEX index_wallet_accounts_userId ON wallet_accounts(userId)")
+                db.execSQL("""CREATE TABLE wallet_topups (
+                    accountId TEXT NOT NULL PRIMARY KEY, requestKey TEXT NOT NULL,
+                    amountMinor INTEGER NOT NULL, sessionId TEXT)""")
+            }
+        }
+
         internal fun open(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
 
         @Volatile private var instance: AppDatabase? = null
