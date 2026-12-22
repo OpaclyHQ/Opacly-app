@@ -49,8 +49,9 @@ class BookingMigrationTest {
                 db.userProfileDao().saveProfile(driver)
                 db.userProfileDao().saveProfile(other)
             }
-            // Room creates the unchanged tables. Rebuild only the v3 booking table.
+            // Recreate the v3 tables modified by the v4 booking and v5 wallet migrations.
             app.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+                db.recreateLegacyWalletTables()
                 db.execSQL("DROP TABLE booking_attempts")
                 db.execSQL("DROP TABLE bookings")
                 db.execSQL(

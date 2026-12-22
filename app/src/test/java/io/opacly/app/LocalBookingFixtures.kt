@@ -4,6 +4,8 @@ import io.opacly.app.data.Booking
 import io.opacly.app.data.LedgerConfirmation
 import io.opacly.app.data.NotificationItem
 import io.opacly.app.data.ParkingRepository
+import io.opacly.app.data.UserProfile
+import io.opacly.app.data.WalletTransaction
 import io.opacly.app.data.reject
 import io.opacly.app.data.requireOneChange
 import io.opacly.app.data.validateAmount
@@ -91,4 +93,38 @@ internal suspend fun ParkingRepository.cancelBooking(
     recordLedger(booking.amount, "CREDIT", "Refund for booking #$bookingId", confirmation)
     updateCapacity(listing, 1, confirmation)
     notifyFixture(bookingId, "Booking cancelled")
+}
+
+private suspend fun ParkingRepository.updateBalance(profile: UserProfile, change: Double, confirmation: LedgerConfirmation?) {
+    val balance = confirmation?.walletBalance ?: (profile.walletBalance + change)
+    if (!balance.isFinite() || balance < 0.0 || (confirmation == null && balance == profile.walletBalance)) {
+        reject("Invalid wallet balance.")
+    }
+    database.userProfileDao().updateBalance(accountId, profile.walletBalance, balance).requireOneChange()
+}
+
+private suspend fun ParkingRepository.recordLedger(
+    amount: Double, type: String, description: String, confirmation: LedgerConfirmation?
+) {
+    database.walletDao().insertTransaction(WalletTransaction(
+        id = confirmation?.let { -it.operationId } ?: 0L,
+        accountId = accountId,
+        amount = amount,
+        type = type,
+        description = description
+    ))
+}
+
+// Legacy v4 fixture for transaction rollback tests. No application entry point.
+internal suspend fun ParkingRepository.addWalletFunds(
+    amount: Double, confirmation: LedgerConfirmation? = null
+): Result<Unit> = mutate(confirmation) { profile ->
+    validateAmount(amount)
+    updateBalance(profile, amount, confirmation)
+    recordLedger(amount, "CREDIT", "Self Wallet Reload", confirmation)
+    database.notificationDao().insert(NotificationItem(
+        accountId = accountId,
+        title = "Wallet Reloaded",
+        message = "₹$amount successfully credited to your OPACLY digital wallet."
+    ))
 }

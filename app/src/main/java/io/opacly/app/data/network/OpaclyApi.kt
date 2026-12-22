@@ -46,7 +46,7 @@ interface OpaclyApi {
 }
 
 /**
- * Live Vercel / Render BFF customer auth, UPI wallet checkout, and consent endpoints
+ * Live Vercel / Render BFF customer auth and consent endpoints
  * synchronized with d:\opacly.
  */
 interface OpaclyPlatformApi {
@@ -76,22 +76,6 @@ interface OpaclyPlatformApi {
     suspend fun forgotPassword(
         @Body request: PasswordResetRequest
     ): Response<PasswordResetResponse>
-
-    @RequiresSession
-    @GET("api/v1/wallet/balance")
-    suspend fun getWalletBalance(): Response<WalletBalanceResponse>
-
-    @RequiresSession
-    @POST("api/v1/payments/upi/create-order")
-    suspend fun createUpiOrder(
-        @Body request: CreateUpiOrderRequest
-    ): Response<UpiOrderResponse>
-
-    @RequiresSession
-    @GET("api/v1/payments/upi/status/{orderNo}")
-    suspend fun getUpiOrderStatus(
-        @Path("orderNo") orderNo: String
-    ): Response<UpiOrderResponse>
 
     @GET("api/v1/spots")
     suspend fun getSpots(): Response<SpotsResponse>
@@ -177,7 +161,7 @@ data class TokenResponse(
     val email: String,
     val name: String,
     val role: String,
-    val wallet_balance: Double = 1000.0
+    val wallet_balance: Double? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -250,7 +234,7 @@ data class CustomerProfileDto(
     val email: String? = null,
     val phone: String? = null,
     val vehicle_number: String? = null,
-    val wallet_balance: Double = 0.0
+    val wallet_balance: Double? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -267,72 +251,68 @@ data class SimpleSuccessResponse(
     val success: Boolean = false
 )
 
+// FastAPI's authenticated wallet includes the complete transaction history. Checkout
+// initiation is not proof of payment. Only a matching server ledger credit can settle it.
+interface WalletApi {
+    @RequiresSession
+    @GET("api/v1/wallets/me")
+    suspend fun getWallet(): Response<WalletResponse>
+
+    @RequiresSession
+    @POST("api/v1/wallets/add-funds")
+    suspend fun addFunds(
+        @Header("Idempotency-Key") key: String,
+        @Body request: AddFundsRequest
+    ): Response<CheckoutResponse>
+}
+
 @JsonClass(generateAdapter = true)
-data class WalletBalanceData(
-    val balance: Double = 0.0
+data class WalletResponse(val success: Boolean, val data: WalletDto?)
+
+@JsonClass(generateAdapter = true)
+data class WalletDto(
+    val id: Long,
+    val user_id: Long,
+    val currency: String,
+    val updated_at: String,
+    val transactions: List<WalletTransactionDto>,
+    val balance: Double? = null,
+    val balance_minor: Long? = null,
+    val held_balance_minor: Long? = null,
+    val version: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class WalletTransactionDto(
-    val id: String,
-    val type: String,
-    val title: String,
-    val amount: Double,
+    val id: Long,
+    val wallet_id: Long,
+    val transaction_type: String,
     val status: String,
-    val created_at: String? = null
+    val timestamp: String,
+    val reference_id: String? = null,
+    val amount: Double? = null,
+    val amount_minor: Long? = null,
+    val kind: String? = null,
+    val booking_id: Long? = null,
+    val checkout_session_id: String? = null,
+    val idempotency_key: String? = null
 )
 
 @JsonClass(generateAdapter = true)
-data class WalletBalanceResponse(
-    val success: Boolean = false,
-    val data: WalletBalanceData? = null,
-    val transactions: List<WalletTransactionDto> = emptyList()
-)
+data class AddFundsRequest(val amount: Double)
 
 @JsonClass(generateAdapter = true)
-data class CreateUpiOrderRequest(
+data class CheckoutResponse(val success: Boolean, val data: CheckoutDto?)
+
+@JsonClass(generateAdapter = true)
+data class CheckoutDto(
+    val checkout_session_id: String,
+    val currency: String,
     val amount: Double,
-    val customer_name: String? = null,
-    val customer_email: String? = null,
-    val customer_mobile: String? = null,
-    val note: String = "OPACLY Wallet Top-up"
-)
-
-@JsonClass(generateAdapter = true)
-data class UpiOrderData(
-    val order_no: String? = null,
-    val client_order_id: String? = null,
-    val amount: Double? = null,
-    val status: String? = null,
     val payment_url: String? = null,
-    val checkout_url: String? = null
-)
-
-@JsonClass(generateAdapter = true)
-data class UpiOrderResponse(
-    val success: Boolean = false,
-    val data: UpiOrderData? = null,
-    val order_no: String? = null,
-    val client_order_id: String? = null,
-    val amount: Double? = null,
     val status: String? = null,
-    val payment_url: String? = null,
-    val checkout_url: String? = null,
-    val walletCredited: Boolean = false,
-    val detail: String? = null,
-    val message: String? = null
-) {
-    fun resolvedData(): UpiOrderData {
-        return data ?: UpiOrderData(
-            order_no = order_no,
-            client_order_id = client_order_id,
-            amount = amount,
-            status = status,
-            payment_url = payment_url,
-            checkout_url = checkout_url
-        )
-    }
-}
+    val idempotency_key: String? = null
+)
 
 @JsonClass(generateAdapter = true)
 data class PrivacyConsentRequest(
@@ -517,7 +497,8 @@ data class BookingDto(
     val available_slots: Int? = null,
     val wallet_balance: Double? = null,
     val version: Long? = null,
-    val idempotency_key: String? = null
+    val idempotency_key: String? = null,
+    val wallet: WalletDto? = null
 )
 
 @JsonClass(generateAdapter = true)
