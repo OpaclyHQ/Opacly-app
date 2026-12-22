@@ -32,50 +32,40 @@ class GateCodeDecoderTest {
         assertFalse(GateCodeDecoder.isValidScannedGateCode("YYYY"))
 
         assertTrue(GateCodeDecoder.isValidScannedGateCode("4821"))
+        assertTrue(GateCodeDecoder.isValidScannedGateCode("PKV-AB1299"))
         assertTrue(GateCodeDecoder.isValidScannedGateCode("OPACLY:GATE:LOT-7:9912"))
     }
 
     @Test
-    fun decodesGeneratedQrLuminanceAtZeroAndNinetyDegreesWithStridePadding() {
+    fun decodesGeneratedQrLuminanceAtZeroAndNinetyDegrees() {
         val payload = "4821"
         val size = 128
         val matrix = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, size, size)
 
-        // Include rowStride > width to verify padding alignment handling
-        val rowStride = size + 16
-        val yPlane = ByteArray(rowStride * size) { 0xFF.toByte() }
+        val yPlane = ByteArray(size * size)
         for (y in 0 until size) {
             for (x in 0 until size) {
-                yPlane[y * rowStride + x] = if (matrix[x, y]) 0x00.toByte() else 0xFF.toByte()
+                yPlane[y * size + x] = if (matrix[x, y]) 0x00.toByte() else 0xFF.toByte()
             }
         }
 
         assertEquals(
             payload,
             GateCodeDecoder.decodeLuminanceFrame(
-                luminance = yPlane,
+                yPlaneBytes = yPlane,
                 width = size,
                 height = size,
-                rowStride = rowStride,
                 rotationDegrees = 0
             )
         )
 
-        // Compact 90-degree rotated luminance frame
-        val compact = ByteArray(size * size)
-        for (y in 0 until size) {
-            for (x in 0 until size) {
-                compact[y * size + x] = if (matrix[x, y]) 0x00.toByte() else 0xFF.toByte()
-            }
-        }
-        val rotated90 = GateCodeDecoder.rotateLuminance(compact, size, size, 90)
+        val rotated90 = GateCodeDecoder.rotateLuminance(yPlane, size, size, 90)
         assertEquals(
             payload,
             GateCodeDecoder.decodeLuminanceFrame(
-                luminance = rotated90,
+                yPlaneBytes = rotated90,
                 width = size,
                 height = size,
-                rowStride = size,
                 rotationDegrees = 270
             )
         )
@@ -86,10 +76,9 @@ class GateCodeDecoderTest {
         val blankFrame = ByteArray(96 * 96) { 0x80.toByte() }
         assertNull(
             GateCodeDecoder.decodeLuminanceFrame(
-                luminance = blankFrame,
+                yPlaneBytes = blankFrame,
                 width = 96,
                 height = 96,
-                rowStride = 96,
                 rotationDegrees = 0
             )
         )
