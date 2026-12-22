@@ -114,12 +114,7 @@ class ParkingViewModel internal constructor(
         },
         platformApiFactory = { RetrofitClient.getPlatformApi(application) },
         chat = { prompt, instruction, mode ->
-            GeminiService.chat(
-                mode = mode,
-                prompt = prompt,
-                systemInstruction = instruction,
-                platformApi = runCatching { RetrofitClient.getPlatformApi(application) }.getOrNull()
-            ).message
+            requestPlatformChat(application, prompt, instruction, mode)
         }
     )
 
@@ -1571,8 +1566,7 @@ class ParkingViewModel internal constructor(
                 longitude = lng,
                 ratePerHour = finalRate,
                 totalSlots = finalSlots,
-                availableSlots = finalSlots,
-                accountId = repository.accountId
+                availableSlots = finalSlots
             )
             repository.addListing(listing)
             onResult(true, null)
@@ -1755,6 +1749,25 @@ class ParkingViewModel internal constructor(
             }
         }
     }
+}
+
+private suspend fun requestPlatformChat(
+    application: Application,
+    prompt: String,
+    instruction: String,
+    mode: String
+): String {
+    val platformApi = try {
+        RetrofitClient.getPlatformApi(application)
+    } catch (_: Exception) {
+        null
+    }
+    return GeminiService.chat(
+        mode = mode,
+        prompt = prompt,
+        systemInstruction = instruction,
+        platformApi = platformApi
+    ).message
 }
 
 internal enum class RegistrationResult(val message: String) {

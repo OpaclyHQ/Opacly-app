@@ -325,12 +325,12 @@ fun OwnerPortal(
                                 TextButton(
                                     onClick = {
                                         selectedPlace = place
-                                        newListingAddress = place.displayName
+                                        newListingAddress = place.formattedAddress.ifBlank { place.name }
                                     },
                                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        place.displayName,
+                                        place.formattedAddress.ifBlank { place.name },
                                         fontFamily = InterFontFamily,
                                         fontSize = 11.sp,
                                         color = colors.interactiveDefault,
