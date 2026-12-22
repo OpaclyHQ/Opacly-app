@@ -11,6 +11,10 @@ import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.Vehicle
 import io.opacly.app.data.network.AdminUserItem
+import io.opacly.app.data.network.AddFundsRequest
+import io.opacly.app.data.network.CheckoutResponse
+import io.opacly.app.data.network.WalletApi
+import io.opacly.app.data.network.WalletResponse
 import io.opacly.app.data.network.BookingApi
 import io.opacly.app.data.network.BookingDto
 import io.opacly.app.data.network.CreateBookingRequest
@@ -33,6 +37,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -54,6 +59,7 @@ class BookingWalletVehicleNotificationTest {
     private fun testScenario(
         maintenanceMode: Boolean = false,
         bookingApi: BookingApi = FixtureBookingApi(hourlyRate = 50.0, capacity = 5),
+        walletApi: WalletApi? = null,
         chatImpl: suspend (String, String, String) -> String = { _, _, _ -> "ok" },
         block: suspend (ParkingViewModel, AppDatabase) -> Unit
     ) {
@@ -84,7 +90,8 @@ class BookingWalletVehicleNotificationTest {
                     val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
                     val vm = ParkingViewModel(
                         app, db, { api }, tokens,
-                        bookingApiFactory = { bookingApi }, chat = chatImpl
+                        bookingApiFactory = { bookingApi },
+                        walletApiFactory = walletApi?.let { service -> { service } }, chat = chatImpl
                     )
                     try {
                         withTimeout(15_000) {
@@ -95,6 +102,7 @@ class BookingWalletVehicleNotificationTest {
                                 flags.any { it.name == "maintenance_mode" && it.value == maintenanceMode }
                             }
                             vm.bookingsRefreshing.first { !it }
+                            vm.walletRefreshing.first { !it }
                             block(vm, db)
                         }
                     } finally {
@@ -113,6 +121,66 @@ class BookingWalletVehicleNotificationTest {
         repo.addListing(ParkingListing("2", "CP Lot", "Central Delhi", 28.63, 77.21, 50.0, 5, 5))
         repo.addVehicle(Vehicle("DL01AB1234", "Car"))
         return repo
+    }
+
+    @Test
+    fun offlineAndHttpErrorsExposeRetryWithoutChangingSpendableFunds() {
+        val server = FixtureBookingApi()
+        var failure = 0
+        val api = object : WalletApi by server {
+            override suspend fun getWallet(): Response<WalletResponse> = when (failure) {
+                0 -> server.getWallet()
+                -1 -> throw SocketTimeoutException("private provider data")
+                else -> Response.error(failure, "private provider data".toResponseBody())
+            }
+            override suspend fun addFunds(key: String, request: AddFundsRequest): Response<CheckoutResponse> =
+                throw SocketTimeoutException("private provider data")
+        }
+        testScenario(walletApi = api) { vm, db ->
+            val verified = requireNotNull(vm.wallet.first { it != null })
+            for (status in listOf(-1, 401, 403, 500)) {
+                failure = status
+                vm.refreshRemoteWalletBalance()
+                vm.walletRefreshing.first { !it }
+                assertTrue(!vm.walletError.value.isNullOrBlank())
+                assertFalse(vm.walletError.value.orEmpty().contains("private"))
+                assertEquals(verified, vm.wallet.value)
+            }
+            failure = 0
+            vm.refreshRemoteWalletBalance()
+            vm.walletRefreshing.first { !it }
+            assertTrue(vm.walletError.value == null)
+            vm.startUpiWalletTopup("15.12")
+            val status = requireNotNull(vm.upiCheckout.first { it?.status == "unknown" })
+            assertFalse(status.error.isNullOrBlank())
+            assertFalse(status.error.orEmpty().contains("private"))
+            assertEquals(verified, vm.wallet.value)
+            assertTrue(db.walletDao().entries(verified.accountId).isEmpty())
+        }
+    }
+
+    @Test
+    fun pendingPaymentCannotBeDismissedOrResubmittedAndLogoutClearsSessionState() {
+        val server = FixtureBookingApi(balanceBeforeBooking = 1015.12)
+        testScenario(walletApi = server) { vm, db ->
+            val wallet = requireNotNull(vm.wallet.first { it != null })
+            vm.startUpiWalletTopup("15.12")
+            vm.upiCheckout.first { it?.status == "pending" }
+            vm.dismissUpiCheckout()
+            vm.startUpiWalletTopup("20.00")
+            yield()
+            assertEquals("pending", vm.upiCheckout.value?.status)
+            assertEquals(1, server.orders)
+            assertEquals(wallet, db.walletDao().account(wallet.accountId))
+            val signedOut = CompletableDeferred<Unit>()
+            vm.logOut { signedOut.complete(Unit) }
+            signedOut.await()
+            assertTrue(vm.wallet.value == null)
+            assertTrue(vm.upiCheckout.value == null)
+            assertTrue(vm.walletError.value == null)
+            assertTrue(vm.walletTransactions.value.isEmpty())
+            assertFalse(vm.walletRefreshing.value)
+        }
     }
 
     @Test

@@ -11,6 +11,7 @@ import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.Vehicle
+import io.opacly.app.data.WalletSync
 import io.opacly.app.data.network.BookingActionResponse
 import io.opacly.app.data.network.BookingApi
 import io.opacly.app.data.network.BookingDto
@@ -19,6 +20,12 @@ import io.opacly.app.data.network.BookingsResponse
 import io.opacly.app.data.network.CancelBookingRequest
 import io.opacly.app.data.network.CreateBookingRequest
 import io.opacly.app.data.network.GateVerifyRequest
+import io.opacly.app.data.network.WalletApi
+import io.opacly.app.data.network.WalletResponse
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -81,11 +88,60 @@ class BookingAndGateSyncTest {
     }
 
     @Test
+    fun concurrentRefreshCannotRestoreAStaleBalanceOrFundASecondSpend() = scenario {
+        val finalSlot = FixtureBookingApi(capacity = 4, balanceBeforeBooking = 20.0)
+        finalSlot.statement = finalSlot.statement.copy(balance = 20.0)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val delayed = object : WalletApi by finalSlot {
+            override suspend fun getWallet(): Response<WalletResponse> {
+                val result = finalSlot.getWallet()
+                started.complete(Unit)
+                release.await()
+                return result
+            }
+        }
+        coroutineScope {
+            val refresh = async { WalletSync(repo, delayed).refresh() }
+            started.await()
+            val book = async(start = CoroutineStart.UNDISPATCHED) { client(finalSlot).reserve() }
+            assertFalse(book.isCompleted)
+            release.complete(Unit)
+            refresh.await()
+            book.await()
+        }
+        repo.addVehicle(Vehicle("CAR2", "Car"))
+        rejected { client(finalSlot).create("7", "CAR2", 1, 20.0, false) }
+        assertEquals(0L, db.walletDao().account(email)?.availableMinor)
+        assertEquals(1, db.walletDao().entries(email).size)
+        assertEquals(1, repo.bookings.first().size)
+    }
+
+    @Test
+    fun bookingStatusAndLegacyBalanceAloneCannotCreateWalletReceipts() = scenario {
+        val withoutStatement = object : BookingApi by server {
+            override suspend fun createBooking(key: String, request: CreateBookingRequest): Response<BookingDto> {
+                val reply = requireNotNull(server.createBooking(key, request).body())
+                return Response.success(reply.copy(wallet = null, wallet_balance = 12.0))
+            }
+        }
+        client(withoutStatement).reserve()
+        assertTrue(repo.walletTransactions.first().isEmpty())
+        assertNull(db.walletDao().account(email))
+        assertEquals(1000.0, requireNotNull(repo.getProfile()).walletBalance, 0.0)
+        WalletSync(repo, server).refresh()
+        assertEquals(98000L, db.walletDao().account(email)?.availableMinor)
+        assertEquals(41L, db.walletDao().entries(email).single().bookingId)
+    }
+
+    @Test
     fun acceptedBookingUsesServerIdentityUtcTimesAndAbsoluteTotals() = scenario {
         val api = object : BookingApi by server {
             override suspend fun createBooking(key: String, request: CreateBookingRequest): Response<BookingDto> {
                 val confirmed = requireNotNull(server.createBooking(key, request).body())
-                return Response.success(confirmed.copy(available_slots = 1, wallet_balance = 916.25))
+                return Response.success(confirmed.copy(
+                    available_slots = 1, wallet_balance = 916.25, wallet = server.statement.copy(balance = 916.25)
+                ))
             }
         }
         val localId = client(api).reserve()
@@ -200,7 +256,10 @@ class BookingAndGateSyncTest {
         val api = object : BookingApi by server {
             override suspend fun createBooking(key: String, request: CreateBookingRequest): Response<BookingDto> {
                 charged = requireNotNull(server.createBooking(key, request).body()).copy(
-                    total_amount = 21.0, wallet_balance = 979.0, idempotency_key = null
+                    total_amount = 21.0, wallet_balance = 979.0, idempotency_key = null,
+                    wallet = server.statement.copy(
+                        balance = 979.0, transactions = server.statement.transactions.map { it.copy(amount = 21.0) }
+                    )
                 )
                 return Response.success(charged)
             }
@@ -221,7 +280,7 @@ class BookingAndGateSyncTest {
         assertEquals("CANCELLED", repo.bookings.first().single().status)
         assertEquals(4, repo.parkingListings.first().single().availableSlots)
         assertEquals(1000.0, requireNotNull(repo.getProfile()).walletBalance, 0.0)
-        assertEquals(1, repo.walletTransactions.first().count { it.type == "CREDIT" })
+        assertEquals(1, repo.walletTransactions.first().count { it.type == "REFUND" && it.direction == "CREDIT" })
         val settled = snapshot()
         rejected { sync.transition(localId, BookingAction.CANCEL) }
         rejected { sync.transition(localId, BookingAction.ENTRY, "0123") }
@@ -236,7 +295,7 @@ class BookingAndGateSyncTest {
                 val reserved = requireNotNull(server.getBookings().body()?.data).single()
                 val cancelled = reserved.copy(
                     booking_status = "cancelled", version = 2L, wallet_balance = null,
-                    available_slots = null, idempotency_key = null
+                    available_slots = null, idempotency_key = null, wallet = null
                 )
                 return Response.success(BookingActionResponse(true, cancelled))
             }
@@ -352,7 +411,7 @@ class BookingAndGateSyncTest {
         assertTrue(other.walletTransactions.first().isEmpty())
         assertTrue(other.notifications.first().isEmpty())
         other.saveProfile(UserProfile("other@example.test", "Other", "DRIVER"))
-        rows = listOf(reserved.copy(id = 82L, user_id = 18L, spot_id = 9L, vehicle_number = "CAR2"))
+        rows = listOf(reserved.copy(id = 82L, user_id = 18L, spot_id = 9L, vehicle_number = "CAR2", wallet = null))
         BookingSync(other, api).refresh()
         assertEquals(82L, other.bookings.first().single().serverId)
         assertEquals(41L, repo.bookings.first().single().serverId)

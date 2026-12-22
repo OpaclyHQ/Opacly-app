@@ -119,6 +119,7 @@ data class WalletTransaction(
     val direction: String? = null,
     val bookingId: Long? = null,
     val reference: String? = null,
+    val operationKey: String? = null,
     val status: String? = null
 )
 
@@ -353,6 +354,7 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN direction TEXT")
                 db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN bookingId INTEGER")
                 db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN reference TEXT")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN operationKey TEXT")
                 db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN status TEXT")
                 db.execSQL("""CREATE UNIQUE INDEX index_wallet_transactions_accountId_serverId
                     ON wallet_transactions(accountId, serverId)""")

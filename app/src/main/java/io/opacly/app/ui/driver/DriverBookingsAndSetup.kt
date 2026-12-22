@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.Booking
 import io.opacly.app.data.ParkingListing
+import io.opacly.app.data.formatInr
+import io.opacly.app.data.inrMinor
 import io.opacly.app.ui.FeaturePolicy
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassButton
@@ -47,6 +49,9 @@ fun BookingSetupScreen(
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val escrowSupported by viewModel.bookingEscrowSupported.collectAsStateWithLifecycle()
+    val wallet by viewModel.wallet.collectAsStateWithLifecycle()
+    val checkingWallet by viewModel.walletRefreshing.collectAsStateWithLifecycle()
+    val walletError by viewModel.walletError.collectAsStateWithLifecycle()
 
     val liveListing = listings.find { it.id == listing.id }
     val bookingAccount = remember { profile?.email }
@@ -66,6 +71,7 @@ fun BookingSetupScreen(
         return
     }
 
+    val available = wallet?.takeIf { it.accountId == bookingAccount && it.currency == "INR" }?.availableMinor
     MutationFeedback(viewModel)
     val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
 
@@ -78,7 +84,9 @@ fun BookingSetupScreen(
         if (vehicles.none { it.licensePlate == selectedVehicle }) selectedVehicle = ""
     }
 
-    val totalAmount = liveListing.ratePerHour * selectedHours
+    val totalAmount = java.math.BigDecimal.valueOf(liveListing.ratePerHour)
+        .multiply(java.math.BigDecimal.valueOf(selectedHours.toLong()))
+        .setScale(2, java.math.RoundingMode.HALF_EVEN).toDouble()
     val hasAvailableSlots = liveListing.availableSlots in 1..liveListing.totalSlots
 
     Column(
@@ -291,12 +299,21 @@ fun BookingSetupScreen(
                 TextButton(enabled = !pending, onClick = { reviewedRate = liveListing.ratePerHour }) {
                     Text("Review total of ₹${String.format(Locale.US, "%.2f", totalAmount)}")
                 }
+            } else if (available == null || walletError != null || checkingWallet) {
+                if (checkingWallet) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    Text(walletError ?: "Wallet balance unavailable.", color = colors.sysWarning)
+                    TextButton(enabled = !pending, onClick = { viewModel.refreshRemoteWalletBalance() }) {
+                        Text("Check wallet balance")
+                    }
+                }
             } else key(selectedVehicle, selectedHours, reviewedRate) {
                 ReservationPaymentControls(
                     policy = policy.copy(escrow = policy.escrow && escrowSupported),
                     pending = pending,
                     hasVehicle = selectedVehicle.isNotBlank() && vehicles.any { it.licensePlate == selectedVehicle },
-                    walletBalance = profile?.walletBalance ?: 0.0,
+                    walletBalance = available / 100.0,
                     totalAmount = totalAmount,
                     hasAvailableSlots = hasAvailableSlots
                 ) { useEscrow ->
@@ -327,9 +344,10 @@ internal fun ReservationPaymentControls(
     val colors = OpaclyTheme.colors
     // A policy refresh must never turn an escrow selection into an immediate debit.
     var directPayment by remember(policy.escrow) { mutableStateOf(false) }
-    val isBalanceSufficient = walletBalance >= totalAmount
+    val balanceMinor = inrMinor(walletBalance)
+    val totalMinor = inrMinor(totalAmount)?.takeIf { it > 0 }
+    val isBalanceSufficient = balanceMinor != null && totalMinor != null && balanceMinor >= totalMinor
     val canConfirm = policy.canReserve && !pending && hasAvailableSlots && hasVehicle &&
-        totalAmount.isFinite() && totalAmount > 0 &&
         isBalanceSufficient && (policy.escrow || directPayment)
     Surface(
         color = colors.interactiveDefault.copy(alpha = 0.08f),
@@ -373,7 +391,11 @@ internal fun ReservationPaymentControls(
 
     if (!isBalanceSufficient) {
         Text(
-            text = "Insufficient wallet balance (₹${String.format(Locale.US, "%.2f", walletBalance)}). Add funds in the Wallet tab.",
+            text = when {
+                balanceMinor == null -> "Check your wallet balance before booking."
+                totalMinor == null -> "Refresh the listing to check the price."
+                else -> "Insufficient wallet balance (${formatInr(balanceMinor)}). Add funds in the Wallet tab."
+            },
             fontFamily = InterFontFamily,
             color = colors.sysError,
             fontSize = 12.sp,
@@ -396,13 +418,14 @@ internal fun ReservationPaymentControls(
             .height(52.dp)
             .testTag("confirm_booking_button")
     ) {
-        val amount = String.format(Locale.US, "%.2f", totalAmount)
+        val amount = totalMinor?.let(::formatInr)
         Text(
             text = when {
                 pending -> "Confirming with server..."
                 !hasAvailableSlots -> "No Slots Available"
-                !policy.escrow || directPayment -> "Pay directly (₹$amount)"
-                else -> "Confirm Reservation (₹$amount)"
+                amount == null -> "Price unavailable"
+                !policy.escrow || directPayment -> "Pay directly ($amount)"
+                else -> "Confirm Reservation ($amount)"
             },
             fontFamily = GeistFontFamily,
             fontSize = 15.sp,
@@ -534,11 +557,23 @@ fun BookingCard(
         else -> colors.sysError
     }
 
-    val escrowLabel = when (booking.status) {
-        "PENDING", "ACTIVE" -> "ESCROW LOCKED"
-        "COMPLETED" -> "ESCROW SETTLED"
-        "CANCELLED" -> if (booking.paymentStatus == "refunded") "ESCROW REFUNDED" else "REFUND UNCONFIRMED"
-        else -> "ESCROW"
+    val entries by viewModel.walletTransactions.collectAsStateWithLifecycle()
+    val escrowLabel = remember(booking, entries) {
+        val amount = inrMinor(booking.amount)
+        fun confirmed(type: String, direction: String) = entries.any {
+            it.serverId != null && it.status == "SUCCESS" && it.accountId == booking.accountId &&
+                it.bookingId == serverId && it.type == type && it.direction == direction &&
+                it.currency == "INR" && amount != null && it.amountMinor == amount
+        }
+        when {
+            !booking.isEscrow || serverId == null -> null
+            confirmed("REFUND", "CREDIT") -> "ESCROW REFUNDED"
+            confirmed("ESCROW_RELEASE", "DEBIT") -> "ESCROW SETTLED"
+            booking.status == "CANCELLED" -> "REFUND UNCONFIRMED"
+            booking.status == "COMPLETED" -> "SETTLEMENT UNCONFIRMED"
+            confirmed("ESCROW_HOLD", "DEBIT") -> "ESCROW LOCKED"
+            else -> "HOLD UNCONFIRMED"
+        }
     }
 
     GlassCard(
@@ -600,13 +635,13 @@ fun BookingCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "₹${String.format(Locale.US, "%.2f", booking.amount)}",
+                text = inrMinor(booking.amount)?.let(::formatInr) ?: "Amount unavailable",
                 fontFamily = GeistFontFamily,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = colors.textPrimary
             )
-            if (booking.isEscrow && (serverId == null || paid || booking.paymentStatus == "refunded")) {
+            if (escrowLabel != null) {
                 Surface(
                     shape = OpaclyShapes.BadgeShape,
                     color = statusColor.copy(alpha = 0.1f)

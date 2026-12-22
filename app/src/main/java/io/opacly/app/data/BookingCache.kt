@@ -111,6 +111,8 @@ private suspend fun ParkingRepository.reconcile(
     val previous = dao.confirmed(accountId, remote.id)
     val owner = dao.serverOwner(accountId)
     if (owner != null && owner != remote.user_id) invalidBooking()
+    val wallet = database.walletDao().account(accountId)
+    if (wallet != null && wallet.userId != remote.user_id) invalidBooking()
     val status = remote.localStatus()
     remote.validate(previous, status)
     val parkingId = remote.spot_id.toString()
@@ -148,20 +150,15 @@ private suspend fun ParkingRepository.reconcile(
             parkingId, accountId, listing.availableSlots, remote.available_slots
         ).requireOneChange()
     }
-    if (remote.wallet_balance != null && (!snapshot || attempt != null || previous != null)) {
-        val current = database.userProfileDao().getProfile(accountId) ?: invalidBooking()
-        database.userProfileDao().updateBalance(
-            profile.email, current.walletBalance, remote.wallet_balance
-        ).requireOneChange()
+    // A booking status is not a ledger entry. Only apply a complete server wallet
+    // in a mutation response or when recovering an interrupted submission. Never
+    // roll back a newer wallet by replaying the history of completed bookings.
+    if (!snapshot || attempt != null) {
+        remote.wallet?.let { statement ->
+            if (statement.user_id != remote.user_id) invalidBooking()
+            applyWallet(statement, profile)
+        }
     }
-    val event = when {
-        status == "CANCELLED" && remote.payment_status == "refunded" -> "CREDIT"
-        status == "COMPLETED" && row.isEscrow -> "ESCROW_RELEASE"
-        status == "PENDING" && row.paymentStatus == "paid" && previous?.paymentStatus != "paid" ->
-            if (row.isEscrow) "ESCROW_HOLD" else "DEBIT"
-        else -> null
-    }
-    if (event != null) recordLedger(row.amount, event, "Booking #${remote.id}", null)
     if (!snapshot || attempt != null || previous != null) {
         database.notificationDao().insert(NotificationItem(
             title = "Booking updated",

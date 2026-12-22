@@ -134,7 +134,8 @@ class WalletMigrationTest {
             val entry = WalletTransaction(
                 amount = 2.25, type = "DEBIT", description = "Booking", timestamp = 17,
                 accountId = driver, serverId = 71, amountMinor = 225, currency = "INR",
-                direction = "debit", bookingId = 13, reference = "booking-13", status = "settled"
+                direction = "DEBIT", bookingId = 13, reference = "BOOKING_13", status = "SUCCESS",
+                operationKey = "intent"
             )
             dao.insertTransaction(entry)
             dao.insertTransaction(entry.copy(accountId = other))

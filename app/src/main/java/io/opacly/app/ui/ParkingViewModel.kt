@@ -25,7 +25,7 @@ import io.opacly.app.data.security.StorageFailure
 import io.opacly.app.data.network.ApiInitializationException
 import io.opacly.app.data.network.BookingApi
 import io.opacly.app.data.network.CreateListingRequest
-import io.opacly.app.data.network.CreateUpiOrderRequest
+import io.opacly.app.data.network.WalletApi
 import io.opacly.app.data.network.CreateVehicleRequest
 import io.opacly.app.data.network.CustomerLoginRequest
 import io.opacly.app.data.network.CustomerSignupRequest
@@ -56,7 +56,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -93,6 +92,7 @@ class ParkingViewModel internal constructor(
     private val removeBiometricKey: suspend (String) -> Unit = ::deleteBiometricKey,
     private val platformApiFactory: (() -> OpaclyPlatformApi)? = null,
     private val bookingApiFactory: (() -> BookingApi)? = null,
+    private val walletApiFactory: (() -> WalletApi)? = null,
     private val requestPricing: suspend (ParkingListing, OpaclyPlatformApi?) -> PricingSuggestion = { listing, platform ->
         GeminiService.requestPricingSuggestion(
             listingId = listing.id, listingName = listing.name, address = listing.address,
@@ -117,6 +117,7 @@ class ParkingViewModel internal constructor(
         },
         platformApiFactory = { RetrofitClient.getPlatformApi(application) },
         bookingApiFactory = { RetrofitClient.getBookingApi(application) },
+        walletApiFactory = { RetrofitClient.getWalletApi(application) },
         chat = { prompt, instruction, mode ->
             requestPlatformChat(application, prompt, instruction, mode)
         }
@@ -128,6 +129,7 @@ class ParkingViewModel internal constructor(
         platformApiFactory?.let { initializeApi(it) }
     }
     private val bookingApi by lazy { bookingApiFactory?.let { initializeApi(it) } }
+    private val walletApi by lazy { walletApiFactory?.let { initializeApi(it) } }
     private val _bookingsRefreshing = MutableStateFlow(false)
     val bookingsRefreshing = _bookingsRefreshing.asStateFlow()
     private val _bookingSyncError = MutableStateFlow<String?>(null)
@@ -163,6 +165,12 @@ class ParkingViewModel internal constructor(
     val vehicles = _vehicles.asStateFlow()
     private val _walletTransactions = MutableStateFlow<List<WalletTransaction>>(emptyList())
     val walletTransactions = _walletTransactions.asStateFlow()
+    private val _wallet = MutableStateFlow<WalletAccount?>(null)
+    val wallet = _wallet.asStateFlow()
+    private val _walletRefreshing = MutableStateFlow(false)
+    val walletRefreshing = _walletRefreshing.asStateFlow()
+    private val _walletError = MutableStateFlow<String?>(null)
+    val walletError = _walletError.asStateFlow()
     private val _notifications = MutableStateFlow<List<NotificationItem>>(emptyList())
     val notifications = _notifications.asStateFlow()
     private val _userProfile = MutableStateFlow<UserProfile?>(null)
@@ -434,6 +442,9 @@ class ParkingViewModel internal constructor(
         _mutationPending.value = false
         _mutationError.value = null
         _upiCheckout.value = null
+        _wallet.value = null
+        _walletError.value = null
+        _walletRefreshing.value = false
         _geocodeResults.value = emptyList()
         _userProfile.value = null
         _parkingListings.value = emptyList()
@@ -478,6 +489,7 @@ class ParkingViewModel internal constructor(
             observe(repository.bookings, _bookings),
             observe(repository.vehicles, _vehicles),
             observe(repository.walletTransactions, _walletTransactions),
+            observe(repository.wallet, _wallet),
             observe(repository.notifications, _notifications)
         )
         currentCoroutineContext().ensureActive()
@@ -509,13 +521,17 @@ class ParkingViewModel internal constructor(
         }, _userProfile)
         fetchFeatureFlags()
         refreshMarketplaceListings(repository)
-        if (bookingApiFactory != null && !isUsingMockBackend.value) {
-            refreshBookings()
+        if ((bookingApiFactory != null || walletApiFactory != null) && !isUsingMockBackend.value) {
+            if (bookingApiFactory != null) refreshBookings()
+            refreshRemoteWalletBalance()
             sessionScope.launch {
                 combine(isOnline, biometricState) { online, lock -> online && !lock.locked }
                     .distinctUntilChanged().drop(1).collect { connected ->
                         ensureActive()
-                        if (connected) refreshBookings()
+                        if (connected) {
+                            if (bookingApiFactory != null) refreshBookings()
+                            refreshRemoteWalletBalance()
+                        }
                     }
             }
         }
@@ -644,7 +660,7 @@ class ParkingViewModel internal constructor(
                                 email = user.email,
                                 name = cBody.profile?.full_name ?: user.full_name ?: user.email.substringBefore("@"),
                                 role = normalized,
-                                wallet_balance = cBody.profile?.wallet_balance ?: 0.0
+                                wallet_balance = cBody.profile?.wallet_balance
                             )
                         )
                     } else if (customerResp != null) {
@@ -767,8 +783,7 @@ class ParkingViewModel internal constructor(
             val demoProfile = UserProfile(
                 email = demoAccount,
                 name = displayName,
-                role = mockRole,
-                walletBalance = if (trimmedEmail == "customer@demo.io") 1500.0 else 0.0
+                role = mockRole
             )
             demo.saveProfile(demoProfile)
             ensureActive()
@@ -1075,139 +1090,127 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    fun addFunds(amount: Double, onComplete: () -> Unit = {}) {
-        withAccount { repository ->
-            repository.runMutation { repository.addWalletFunds(amount) }?.let { onComplete() }
+    private suspend fun walletFailure(error: Exception): String {
+        currentCoroutineContext().ensureActive()
+        if (error !is CancellationException && handleSessionFailure(error)) {
+            throw CancellationException("Session reset")
+        }
+        return when (error) {
+            is WalletFailure -> error.message.orEmpty()
+            is IOException, is CancellationException -> "Connection interrupted. Check your wallet before retrying."
+            else -> "Your wallet could not be verified. Refresh and try again."
         }
     }
 
-    fun startUpiWalletTopup(amount: Double, onPaymentUrlReady: (String) -> Unit = {}) {
-        if (amount < 1.0 || amount > 100000.0) {
-            _upiCheckout.value = UpiCheckoutState(
-                amount = amount,
-                status = "failed",
-                error = "Enter an amount between ₹1 and ₹1,00,000."
-            )
-            return
+    private fun walletSync(repository: ParkingRepository): WalletSync {
+        if (repository !== activeRepository || biometricState.value.locked || isUsingMockBackend.value) {
+            throw WalletFailure("Sign in and unlock your account to use the wallet.")
         }
+        val client = walletApi ?: throw WalletFailure("Verified wallet service is unavailable.")
+        return WalletSync(repository, client)
+    }
 
-        upiPollingJob?.cancel()
+    fun refreshRemoteWalletBalance() {
+        val repository = activeRepository ?: return
+        if (walletApiFactory == null || biometricState.value.locked || isUsingMockBackend.value ||
+            !_walletRefreshing.compareAndSet(false, true)
+        ) return
         sessionScope.launch {
-            val profile = userProfile.value
-            _upiCheckout.value = UpiCheckoutState(
-                amount = amount,
-                status = "pending",
-                isCreating = true
-            )
             try {
-                val client = withContext(Dispatchers.IO) { platformService }
-                if (client == null) {
-                    _upiCheckout.value = UpiCheckoutState(
-                        amount = amount,
-                        status = "failed",
-                        error = "UPI payment service is not initialized."
-                    )
-                    return@launch
-                }
-                val response = client.createUpiOrder(
-                    CreateUpiOrderRequest(
-                        amount = amount,
-                        customer_name = profile?.name,
-                        customer_email = profile?.email,
-                        note = "OPACLY Wallet Top-up"
-                    )
-                )
+                val payment = walletSync(repository).refresh()
                 ensureActive()
-                val body = response.body()
-                val orderData = body?.resolvedData()
-                val orderRef = orderData?.order_no ?: orderData?.client_order_id
-                if (!response.isSuccessful || orderData == null || orderRef.isNullOrBlank()) {
-                    _upiCheckout.value = UpiCheckoutState(
-                        amount = amount,
-                        status = "failed",
-                        error = body?.detail ?: body?.message ?: "Unable to start UPI payment right now."
-                    )
-                    return@launch
+                if (activeRepository !== repository) return@launch
+                _walletError.value = null
+                if (payment != null) {
+                    val previous = _upiCheckout.value
+                    _upiCheckout.value = payment.uiState(previous?.paymentUrl)
                 }
-
-                val paymentUrl = orderData.payment_url ?: orderData.checkout_url
-                val initialStatus = (orderData.status ?: "pending").lowercase()
-                _upiCheckout.value = UpiCheckoutState(
-                    orderNo = orderData.order_no,
-                    clientOrderId = orderData.client_order_id,
-                    amount = orderData.amount ?: amount,
-                    status = initialStatus,
-                    paymentUrl = paymentUrl
-                )
-                if (!paymentUrl.isNullOrBlank()) {
-                    onPaymentUrlReady(paymentUrl)
-                }
-                startUpiStatusPolling(orderRef)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!handleSessionFailure(e)) {
-                    _upiCheckout.value = UpiCheckoutState(
-                        amount = amount,
-                        status = "failed",
-                        error = "UPI payment service is temporarily unavailable."
-                    )
-                }
+            } catch (error: Exception) {
+                val message = walletFailure(error)
+                if (activeRepository === repository) _walletError.value = message
+            } finally {
+                if (activeRepository === repository) _walletRefreshing.value = false
             }
         }
     }
 
-    private fun startUpiStatusPolling(orderRef: String) {
+    private fun WalletPayment.uiState(previousUrl: String? = null): UpiCheckoutState =
+        UpiCheckoutState(
+            amountMinor = amountMinor,
+            status = if (status == "pending" && paymentUrl == null && previousUrl == null) "unknown" else status,
+            paymentUrl = if (status == "pending") paymentUrl ?: previousUrl else null
+        )
+
+    fun startUpiWalletTopup(raw: String) {
+        if (upiCheckout.value != null || mutationPending.value) return
+        val minor = parseTopUpMinor(raw)
+        if (minor == null) {
+            _upiCheckout.value = UpiCheckoutState(0, "failed", error = "Enter ₹1.00 to ₹100,000.00 with up to two decimals.")
+            return
+        }
+        submitTopUp(minor, retry = false)
+    }
+
+    fun retryWalletTopUp() {
+        val intent = upiCheckout.value ?: return
+        if (intent.status !in setOf("timeout", "unknown") || mutationPending.value) return
+        submitTopUp(intent.amountMinor, retry = true)
+    }
+
+    private fun submitTopUp(amount: Long, retry: Boolean) {
+        withAccount { repository ->
+            val result = repository.runMutation {
+                _upiCheckout.value = UpiCheckoutState(amount, "creating")
+                try {
+                    val sync = walletSync(repository)
+                    // Check for a lost acknowledgement before replaying the original intent.
+                    val recovered = if (retry) sync.refresh() else null
+                    val payment = if (recovered != null && recovered.status !in setOf("unknown", "pending")) {
+                        recovered
+                    } else {
+                        sync.start(amount, retry)
+                    }
+                    Result.success(payment)
+                } catch (error: Exception) {
+                    val message = walletFailure(error)
+                    val unresolved = database.walletDao().topUp(repository.accountId)
+                    ensureActive()
+                    if (activeRepository === repository) {
+                        _upiCheckout.value = UpiCheckoutState(
+                            unresolved?.amountMinor ?: amount, if (unresolved == null) "failed" else "unknown",
+                            error = message
+                        )
+                    }
+                    Result.failure(WalletFailure(message))
+                }
+            } ?: return@withAccount
+            if (repository !== activeRepository) return@withAccount
+            _upiCheckout.value = result.uiState()
+            if (result.status == "pending") pollWallet(repository, result.amountMinor)
+        }
+    }
+
+    private fun pollWallet(repository: ParkingRepository, amount: Long) {
         upiPollingJob?.cancel()
         upiPollingJob = sessionScope.launch {
-            while (isActive) {
-                delay(4000L)
-                val current = _upiCheckout.value ?: break
-                if (current.status in setOf("paid", "expired", "failed", "cancelled")) break
-
-                try {
-                    val client = withContext(Dispatchers.IO) { platformService } ?: break
-                    val resp = client.getUpiOrderStatus(orderRef)
-                    ensureActive()
-                    val nextStatus = resp.body()?.resolvedData()?.status?.lowercase()
-                    if (!nextStatus.isNullOrBlank()) {
-                        _upiCheckout.value = current.copy(status = nextStatus, error = null)
-                        if (nextStatus == "paid") {
-                            refreshRemoteWalletBalance()
-                            break
-                        }
-                        if (nextStatus in setOf("expired", "failed", "cancelled")) {
-                            break
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Keep polling gently until user dismisses or leaves session
-                }
+            repeat(12) {
+                delay(4_000L)
+                if (activeRepository !== repository || biometricState.value.locked ||
+                    upiCheckout.value?.status !in setOf("pending", "unknown")
+                ) return@launch
+                refreshRemoteWalletBalance()
+                walletRefreshing.first { !it }
+            }
+            if (activeRepository === repository && upiCheckout.value?.status in setOf("pending", "unknown")) {
+                _upiCheckout.value = UpiCheckoutState(amount, "timeout", error = "Confirmation delayed. Check status before retrying.")
             }
         }
     }
 
     fun dismissUpiCheckout() {
+        if (upiCheckout.value?.status !in setOf("paid", "expired", "failed", "cancelled")) return
         upiPollingJob?.cancel()
         _upiCheckout.value = null
-    }
-
-    fun refreshRemoteWalletBalance() {
-        if (_isUsingMockBackend.value) return
-        withAccount { repository ->
-            try {
-                val client = withContext(Dispatchers.IO) { platformService } ?: return@withAccount
-                val resp = client.getWalletBalance()
-                val balance = resp.body()?.data?.balance
-                val current = repository.getProfile()
-                if (resp.isSuccessful && balance != null && current != null) {
-                    repository.saveProfile(current.copy(walletBalance = balance))
-                }
-            } catch (_: Exception) {
-            }
-        }
     }
 
     fun searchLocations(query: String) {
@@ -1301,6 +1304,9 @@ class ParkingViewModel internal constructor(
             if (!featurePolicy.value.canReserve) {
                 throw BookingFailure("New bookings are temporarily paused for maintenance.")
             }
+            if (walletApiFactory != null && (wallet.value == null || walletError.value != null)) {
+                throw BookingFailure("Refresh your wallet to verify available funds.")
+            }
             if (isEscrow && !featurePolicy.value.escrow) {
                 throw BookingFailure("Escrow is unavailable. Review your payment choice.")
             }
@@ -1319,19 +1325,23 @@ class ParkingViewModel internal constructor(
                     create(parkingId, vehicleNo, durationHours, amount, isEscrow, ::verifyPolicy)
                 }
             }
-            if (localId != null) onComplete(localId)
-            else if (activeRepository === repository) _mutationError.value?.let(onError)
+            if (localId != null) {
+                refreshRemoteWalletBalance()
+                onComplete(localId)
+            } else if (activeRepository === repository) _mutationError.value?.let(onError)
         }
     }
 
     private suspend fun submitGate(bookingId: Long, action: BookingAction, proof: String): Boolean {
         val repository = activeRepository ?: return false
         if (biometricState.value.locked || mutationPending.value) return false
-        return sessionScope.async {
+        val accepted = sessionScope.async {
             repository.runMutation {
                 repository.bookingCall { transition(bookingId, action, proof.trim()) }
             } != null
         }.await()
+        if (accepted) refreshRemoteWalletBalance()
+        return accepted
     }
 
     suspend fun checkInVehicle(bookingId: Long, enteredOtp: String): Boolean =
@@ -1345,6 +1355,7 @@ class ParkingViewModel internal constructor(
             val ok = repository.runMutation {
                 repository.bookingCall { transition(bookingId, BookingAction.CANCEL) }
             } != null
+            if (ok) refreshRemoteWalletBalance()
             if (activeRepository === repository) onResult(ok, if (ok) null else _mutationError.value)
         }
     }
@@ -1689,7 +1700,7 @@ internal suspend fun Response<TokenResponse>.authenticatedProfile(
         email = login.email,
         name = login.name,
         role = login.role,
-        walletBalance = login.wallet_balance
+        walletBalance = login.wallet_balance?.takeIf { inrMinor(it) != null } ?: 0.0
     )
     saveSession(login.access_token, profile)
     return profile
@@ -1702,11 +1713,8 @@ data class ChatMessage(
 )
 
 data class UpiCheckoutState(
-    val orderNo: String? = null,
-    val clientOrderId: String? = null,
-    val amount: Double = 0.0,
-    val status: String = "pending",
+    val amountMinor: Long,
+    val status: String,
     val paymentUrl: String? = null,
-    val isCreating: Boolean = false,
     val error: String? = null
 )

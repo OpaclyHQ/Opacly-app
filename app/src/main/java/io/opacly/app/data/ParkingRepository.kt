@@ -43,6 +43,7 @@ class ParkingRepository internal constructor(
     val bookings: Flow<List<Booking>> = database.bookingDao().getAll(accountId)
     val vehicles: Flow<List<Vehicle>> = database.vehicleDao().getAll(accountId)
     val walletTransactions: Flow<List<WalletTransaction>> = database.walletDao().getAllTransactions(accountId)
+    val wallet: Flow<WalletAccount?> = database.walletDao().observeAccount(accountId)
     val notifications: Flow<List<NotificationItem>> = database.notificationDao().getAll(accountId)
     val userProfile: Flow<UserProfile?> = database.userProfileDao().getProfileFlow(accountId)
 
@@ -126,7 +127,8 @@ class ParkingRepository internal constructor(
         // Sync and role refreshes must never overwrite the device's verified lock policy.
         val dao = database.userProfileDao()
         val enabled = dao.getProfile(accountId)?.isBiometricEnabled ?: false
-        dao.saveProfile(profile.copy(isBiometricEnabled = enabled))
+        val balance = database.walletDao().account(accountId)?.availableMinor?.let { it / 100.0 }
+        dao.saveProfile(profile.copy(isBiometricEnabled = enabled, walletBalance = balance ?: profile.walletBalance))
     }
 
     suspend fun getProfile(): UserProfile? = withContext(Dispatchers.IO) {
@@ -236,39 +238,5 @@ class ParkingRepository internal constructor(
     internal suspend fun updateCapacity(listing: ParkingListing, change: Int, confirmation: LedgerConfirmation?) {
         val slots = confirmation?.availableSlots ?: (listing.availableSlots + change)
         database.parkingDao().updateSlots(listing.id, accountId, listing.availableSlots, slots).requireOneChange()
-    }
-
-    internal suspend fun updateBalance(profile: UserProfile, change: Double, confirmation: LedgerConfirmation?) {
-        val balance = confirmation?.walletBalance ?: (profile.walletBalance + change)
-        if (!balance.isFinite() || balance < 0.0 || (confirmation == null && balance == profile.walletBalance)) {
-            reject("Invalid wallet balance.")
-        }
-        database.userProfileDao().updateBalance(accountId, profile.walletBalance, balance).requireOneChange()
-    }
-
-    internal suspend fun recordLedger(
-        amount: Double, type: String, description: String, confirmation: LedgerConfirmation?
-    ) {
-        database.walletDao().insertTransaction(WalletTransaction(
-            id = confirmation?.let { -it.operationId } ?: 0L,
-            accountId = accountId,
-            amount = amount,
-            type = type,
-            description = description
-        ))
-    }
-
-    // --- Wallet Functions ---
-    suspend fun addWalletFunds(
-        amount: Double, confirmation: LedgerConfirmation? = null
-    ): Result<Unit> = mutate(confirmation) { profile ->
-        validateAmount(amount)
-        updateBalance(profile, amount, confirmation)
-        recordLedger(amount, "CREDIT", "Self Wallet Reload", confirmation)
-        database.notificationDao().insert(NotificationItem(
-            accountId = accountId,
-            title = "Wallet Reloaded",
-            message = "₹$amount successfully credited to your OPACLY digital wallet."
-        ))
     }
 }

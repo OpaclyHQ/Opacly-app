@@ -109,6 +109,12 @@ internal class BookingSync(
             ) throw BookingFailure("Your previous reservation is unconfirmed. Refresh or retry the same booking.")
             pending
         } else {
+            // A replay may already have spent the funds. Only preflight new intents.
+            val available = db.walletDao().account(account)?.availableMinor
+            val cost = inrMinor(amount) ?: invalidBooking()
+            if (available != null && cost > available) {
+                throw BookingFailure("Insufficient verified funds. Refresh your wallet.")
+            }
             val listing = db.parkingDao().getById(spot, account)
                 ?: throw BookingFailure("Parking space unavailable. Refresh and choose a listing.")
             if (listing.availableSlots !in 1..listing.totalSlots) throw BookingFailure("No slots remain.")
