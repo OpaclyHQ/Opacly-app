@@ -11,7 +11,9 @@ import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.OpaclyApi
 import io.opacly.app.data.network.RegisterRequest
+import io.opacly.app.data.network.SimpleSuccessResponse
 import io.opacly.app.data.network.TokenResponse
+import io.opacly.app.ui.AdminControls
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.SessionTokens
 import kotlinx.coroutines.CancellationException
@@ -169,15 +171,54 @@ class AdminActionsAndFeatureFlagsTest {
         assertDenied()
         login(driver)
         assertDenied()
-        model.switchRole("ADMIN")
-        model.userProfile.first { it?.role == "ADMIN" }
+        assertFalse(model.switchRole("ADMIN"))
+        assertEquals("DRIVER", model.userProfile.value?.role)
         assertDenied()
         model.retrySession()
-        model.userProfile.first { it?.role == "ADMIN" }
+        model.userProfile.first { it?.role == "DRIVER" }
         model.featureFlags.first { it == flags }
         assertDenied()
         assertEquals(0, api.directoryLoads)
         assertTrue(api.puts.isEmpty() && api.deletes.isEmpty())
+    }
+
+    @Test
+    fun cachedAdminRoleAloneCannotReopenTheDirectory() = scenario {
+        login()
+        model.adminUsersList.first { it == users }
+        model.retrySession()
+        model.userProfile.first { it?.role == "ADMIN" }
+        model.featureFlags.first { it == flags }
+        model.fetchAdminUsers()
+        assertFalse(model.adminState.value.authorized)
+        assertFalse(toggle().await())
+        assertTrue(model.adminUsersList.value.isEmpty())
+        assertEquals(1, api.directoryLoads)
+    }
+
+    @Test
+    fun facilityDeletionRequiresPositiveAcknowledgementAndRejectsDuplicates() = scenario {
+        val controls = AdminControls({ model.viewModelScope }, { true }, { api }, { false })
+        controls.setAuthorized(true)
+        var removed = 0
+        fun submit(send: suspend () -> Response<SimpleSuccessResponse>) = CompletableDeferred<Boolean>().also { done ->
+            controls.deleteListing("lot", send, { removed++ }) { success, _ -> done.complete(success) }
+        }
+        assertFalse(submit { reject(404) }.await())
+        assertFalse(submit { reject(409) }.await())
+        assertFalse(submit { throw IOException() }.await())
+        assertFalse(submit { Response.success(SimpleSuccessResponse(false)) }.await())
+        val barrier = Barrier()
+        val accepted = submit { barrier.pause(); Response.success(SimpleSuccessResponse(true)) }
+        barrier.started.await()
+        assertFalse(submit { error("Duplicate request") }.await())
+        assertEquals(0, removed)
+        assertEquals(setOf("lot"), controls.state.value.pendingListings)
+        barrier.release.complete(Unit)
+        assertTrue(accepted.await())
+        assertEquals(1, removed)
+        assertTrue(controls.state.value.pendingListings.isEmpty())
+        controls.reset()
     }
 
     @Test

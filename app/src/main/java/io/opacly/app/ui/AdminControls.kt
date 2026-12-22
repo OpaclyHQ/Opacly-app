@@ -4,6 +4,7 @@ import io.opacly.app.data.network.AdminUserItem
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.OpaclyApi
+import io.opacly.app.data.network.SimpleSuccessResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -24,7 +25,8 @@ internal data class AdminState(
     val flagError: String? = null,
     val userError: String? = null,
     val pendingFlags: Set<String> = emptySet(),
-    val pendingUsers: Set<String> = emptySet()
+    val pendingUsers: Set<String> = emptySet(),
+    val pendingListings: Set<String> = emptySet()
 )
 
 // Until the first confirmed snapshot, leave optional features and new reservations off.
@@ -64,6 +66,18 @@ internal class AdminControls(
 ) {
     private val status = MutableStateFlow(AdminState())
     val state = status.asStateFlow()
+    // Keep the existing directory observers in sync before publishing load completion.
+    private val userError = MutableStateFlow<String?>(null)
+    val directoryError = userError.asStateFlow()
+    private val loadingUsers = MutableStateFlow(false)
+    val directoryLoading = loadingUsers.asStateFlow()
+    private var current: AdminState
+        get() = status.value
+        set(value) {
+            userError.value = value.userError
+            loadingUsers.value = value.loadingUsers
+            status.value = value
+        }
     private val flags = MutableStateFlow<List<FeatureFlag>>(emptyList())
     val featureFlags = flags.asStateFlow()
     private val policy = MutableStateFlow(FeaturePolicy())
@@ -88,22 +102,22 @@ internal class AdminControls(
         users.value = emptyList()
         flags.value = emptyList()
         policy.value = FeaturePolicy()
-        status.value = AdminState()
+        current = AdminState()
     }
 
     fun setAuthorized(allowed: Boolean) {
-        if (allowed == status.value.authorized) return
+        if (allowed == current.authorized) return
         if (allowed) {
             val context = session().coroutineContext
             adminScope = CoroutineScope(context + SupervisorJob(context[Job]))
-            status.value = status.value.copy(authorized = true)
+            current = current.copy(authorized = true)
             fetchUsers()
         } else {
             adminScope?.cancel()
             adminScope = null
             users.value = emptyList()
-            val interrupted = status.value.pendingFlags.isNotEmpty()
-            status.value = AdminState(loadingFlags = status.value.loadingFlags)
+            val interrupted = current.pendingFlags.isNotEmpty()
+            current = AdminState(loadingFlags = current.loadingFlags)
             if (interrupted) fetchFlags()
         }
     }
@@ -142,9 +156,9 @@ internal class AdminControls(
     }
 
     fun fetchFlags() {
-        if (status.value.pendingFlags.isNotEmpty()) return
+        if (current.pendingFlags.isNotEmpty()) return
         flagRead?.cancel()
-        status.value = status.value.copy(loadingFlags = true, flagError = null)
+        current = current.copy(loadingFlags = true, flagError = null)
         flagRead = session().launch {
             val error = request({ service().getFeatureFlags() }) { rows ->
                 if (rows == null || rows.any { it.name.isBlank() } || rows.distinctBy { it.name }.size != rows.size) {
@@ -153,15 +167,15 @@ internal class AdminControls(
                 publishFlags(rows)
                 true
             }
-            status.value = status.value.copy(loadingFlags = false, flagError = error)
+            current = current.copy(loadingFlags = false, flagError = error)
         }
     }
 
     fun fetchUsers() {
         val scope = authorizedScope() ?: return
-        if (status.value.pendingUsers.isNotEmpty()) return
+        if (current.pendingUsers.isNotEmpty()) return
         userRead?.cancel()
-        status.value = status.value.copy(loadingUsers = true, userError = null)
+        current = current.copy(loadingUsers = true, userError = null)
         userRead = scope.launch {
             val error = request({ service().getUsers() }) { rows ->
                 if (rows == null || rows.any { it.email.isBlank() } ||
@@ -170,7 +184,7 @@ internal class AdminControls(
                 users.value = rows
                 true
             }
-            status.value = status.value.copy(loadingUsers = false, userError = error)
+            current = current.copy(loadingUsers = false, userError = error)
         }
     }
 
@@ -178,17 +192,17 @@ internal class AdminControls(
         val scope = authorizedScope()
         val flag = flags.value.singleOrNull { it.name == name }
         if (scope == null || flag == null || flag.is_protected) {
-            status.value = status.value.copy(flagError = "This flag is unavailable or protected.")
+            current = current.copy(flagError = "This flag is unavailable or protected.")
             complete(false)
             return
         }
-        if (name in status.value.pendingFlags) {
+        if (name in current.pendingFlags) {
             complete(false)
             return
         }
         flagRead?.cancel()
-        status.value = status.value.copy(
-            loadingFlags = false, flagError = null, pendingFlags = status.value.pendingFlags + name
+        current = current.copy(
+            loadingFlags = false, flagError = null, pendingFlags = current.pendingFlags + name
         )
         scope.launch {
             val error = request({ service().updateFeatureFlag(name, FeatureFlagUpdateRequest(value)) }) { saved ->
@@ -196,8 +210,8 @@ internal class AdminControls(
                 publishFlags(flags.value.map { if (it.name == name) saved else it })
                 true
             }
-            status.value = status.value.copy(
-                pendingFlags = status.value.pendingFlags - name, flagError = error ?: status.value.flagError
+            current = current.copy(
+                pendingFlags = current.pendingFlags - name, flagError = error ?: current.flagError
             )
             complete(error == null)
         }
@@ -208,17 +222,17 @@ internal class AdminControls(
         val target = users.value.singleOrNull { it.email == email }
         if (scope == null || target == null || target.is_protected) {
             val error = "This account is unavailable or protected."
-            status.value = status.value.copy(userError = error)
+            current = current.copy(userError = error)
             complete(false, error)
             return
         }
-        if (email in status.value.pendingUsers) {
+        if (email in current.pendingUsers) {
             complete(false, "Deletion is already in progress.")
             return
         }
         userRead?.cancel()
-        status.value = status.value.copy(
-            loadingUsers = false, userError = null, pendingUsers = status.value.pendingUsers + email
+        current = current.copy(
+            loadingUsers = false, userError = null, pendingUsers = current.pendingUsers + email
         )
         scope.launch {
             val error = request({ service().deleteUser(email) }) {
@@ -226,10 +240,41 @@ internal class AdminControls(
                 users.value = users.value.filterNot { it.email == email }
                 true
             }
-            status.value = status.value.copy(
-                pendingUsers = status.value.pendingUsers - email, userError = error ?: status.value.userError
+            current = current.copy(
+                pendingUsers = current.pendingUsers - email, userError = error ?: current.userError
             )
             complete(error == null, error ?: "User deleted.")
+        }
+    }
+
+    fun deleteListing(
+        id: String,
+        send: suspend () -> Response<SimpleSuccessResponse>,
+        removeConfirmed: suspend () -> Unit,
+        complete: (Boolean, String?) -> Unit
+    ) {
+        val scope = authorizedScope()
+        if (scope == null || id in current.pendingListings) {
+            complete(false, if (scope == null) "Administrator access required." else "Deletion is already in progress.")
+            return
+        }
+        current = current.copy(pendingListings = current.pendingListings + id)
+        scope.launch {
+            var error = request({
+                val response = send()
+                if (response.code() == 204) Response.success(SimpleSuccessResponse(true)) else response
+            }) { it?.success == true }
+            if (error == null) {
+                try {
+                    removeConfirmed()
+                } catch (failure: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    error = "Facility deleted on the server. Refresh the local list."
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            current = current.copy(pendingListings = current.pendingListings - id)
+            complete(error == null, error)
         }
     }
 }

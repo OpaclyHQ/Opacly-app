@@ -979,3 +979,23 @@
 - **What Changed:**
   - Replaced unprovisioned `api.opacly.io` / `api.opacly.com` placeholders with the active OPACLY Railway backend domain (`https://opacly-backend-development.up.railway.app/`) across `RetrofitClient.kt`, `.env.example`, `.app/app_technical_architecture.md`, `network_security_config.xml`, `TlsPqcSecurityTest.kt`, and `docs/ANDROID_SECURITY_ARCHITECTURE.md`.
   - Bumped `versionCode` to `5` and `versionName` to `"1.2.0"` in `app/build.gradle.kts` for the PQC & TLS 1.3 security architecture release.
+
+---
+
+## [2026-12-22T02:25:00+05:30] Sync with d:\opacly Web Platform & v1.3.0 Release
+- **What Changed:**
+  - Migrated default `BACKEND_BASE_URL` to `https://opacly.vercel.app/` (Vercel `/api/*` edge proxy to Render + Neon `https://opacly.onrender.com`, preserving TLS 1.3 + `X25519MLKEM768` + RSA 2048/4096 CA chain) with session cookie jar + CSRF header injection in `RetrofitClient.kt` while keeping origin-lock and `@RequiresSession` protections intact.
+  - Synced `OpaclyApi.kt` and `ParkingViewModel.kt` with live `D:\opacly` endpoints (`/api/v1/auth/customer/login`, `/api/v1/auth/customer/signup`, `/api/v1/auth/customer/logout`, `/api/v1/wallet/balance`, `/api/v1/payments/upi/create-order`, `/api/v1/payments/upi/status/{orderNo}`, and `/api/v1/privacy/consent` SHA-256 device consent proof).
+  - Updated `DriverWalletScreen` in `DriverPortal.kt` to use verified UPI gateway checkout with 4s live status polling for real accounts and restrict `Demo Top-up` strictly to demo sandbox mode.
+  - Added `PasswordPolicy.kt` + live password strength checklist in `WelcomeScreen.kt`, added free Photon (`photon.komoot.io`) geocoding fallback (`GeocodingService.kt`) in `ExploreMapScreen`, removed visible `DPDP` UI label in `LegalDocuments.kt`, and removed expected OTP hint from `QrScannerScreen.kt`.
+  - Bumped `versionCode` to `6` and `versionName` to `"1.3.0"` in `app/build.gradle.kts` and updated `scripts/verify-api-pqc-tls.sh` and `.github/workflows/android-tls-pqc-audit.yml` to audit `opacly.vercel.app` and `generativelanguage.googleapis.com`.
+
+
+---
+
+## [2026-12-22T08:38:22+05:30] Comprehensive Security, Platform Sync, Hardware & UI Hardening (#2–#19)
+- **What Changed:**
+  - **Authentication & Role Security (#2, #4):** Removed release fallback from `loginUser` to local mock accounts; gated `loginDebugDemo` and Welcome quick-fill tools strictly behind `BuildConfig.DEBUG` (`WelcomeScreen.kt`); cleared pre-filled credentials and wired `"Forgot Password?"` to `/api/v1/auth/password-reset-request`; introduced `SessionStatus`, server `GET /api/v1/auth/me` session verification, `allowedRoles` gating for `switchRole(...)`, and safe deep-link validation in `MainActivity.kt` / `Screens.kt`.
+  - **Booking, Ledger, Admin Policy & Listing Integrity (#6, #7, #11, #12):** Synced `OpaclyPlatformApi` with customer/owner/admin endpoints (`spots`, `listings`, `bookings`, `vehicles`, `notifications`, `ai/chat`, `pricing-recommendation`); enforced `maintenance_mode` and `escrow_system_enabled` flags on reservations; corrected `BookingCard` escrow badges (`ESCROW LOCKED` / `ESCROW SETTLED` / `ESCROW REFUNDED`), `ESCROW_RELEASE` wallet formatting (`SETTLED ₹...`), and operator settled revenue (`status == "COMPLETED"`); replaced blind AI auto-pricing save with an operator review dialog; removed hardcoded admin user fallbacks and guarded `is_protected` flags with rollback on rejection.
+  - **Vehicles, Offline Sync, Scanner, Map & AI (#13, #14, #15, #16, #17):** Enforced normalized vehicle plate validation, type selection (`Car`/`SUV`/`Bike`), and active-booking deletion guards; removed entry OTP leakage from booking notifications and added unread notification inbox (`NotificationsInboxDialog`) + `NET_CAPABILITY_VALIDATED` monitoring; integrated real CameraX + ZXing QR luminance decoding (`GateCodeDecoder.kt`, `QrScannerScreen.kt`) keeping scanner open until verification succeeds; wired explicit `MapplsInitializer`, real `FusedLocationProviderClient` permission flow, coordinate-projected map pins, and `availableSlots <= 0` guards; routed `GeminiService` through backend proxy first with header auth (`x-goog-api-key`) and single-flight send locking.
+  - **Modularization, Theme Persistence & Regression Suite (#18, #19):** Persisted `isDarkMode` via `opacly_ui_prefs`; extracted `DriverBookingsAndSetup.kt`, `DriverWalletAndAi.kt`, and `DriverProfileScreen.kt` from `DriverPortal.kt`; added `GateCodeDecoderTest.kt`, `AuthAndPolicySecurityTest.kt`, `BookingWalletVehicleNotificationTest.kt`, and `PortalNavigationAndUiTest.kt`; expanded `android-tls-pqc-audit.yml` to run `:app:testDebugUnitTest` and `:app:lintDebug` across all `app/src/**` pushes; bumped version to `7` (`1.4.0`).

@@ -10,7 +10,7 @@ set -euo pipefail
 #   API_DOMAINS   Space-separated list of target API domains (overridden by CLI args)
 #   OPENSSL_BIN   Explicit path to OpenSSL >= 3.5.0 binary (optional)
 
-DEFAULT_DOMAINS="opacly-backend-development.up.railway.app generativelanguage.googleapis.com"
+DEFAULT_DOMAINS="opacly.vercel.app generativelanguage.googleapis.com"
 DOMAINS_INPUT="${*:-${API_DOMAINS:-$DEFAULT_DOMAINS}}"
 
 detect_openssl() {

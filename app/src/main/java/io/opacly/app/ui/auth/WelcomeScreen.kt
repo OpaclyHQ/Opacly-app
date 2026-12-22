@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,6 +43,7 @@ import io.opacly.app.BuildConfig
 import io.opacly.app.R
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.network.RegisterRequest
+import io.opacly.app.data.security.PasswordPolicy
 import io.opacly.app.data.security.StorageFailure
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.RegistrationResult
@@ -61,20 +63,26 @@ fun WelcomeScreen(
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val failure by viewModel.sessionFailure.collectAsStateWithLifecycle()
+    val authError by viewModel.authError.collectAsStateWithLifecycle()
     val context = LocalContext.current
     WelcomeContent(
         isDarkMode = isDarkMode,
         onToggleTheme = viewModel::setDarkMode,
-        quickFillEnabled = policy.quickFill,
+        quickFillEnabled = BuildConfig.DEBUG && policy.quickFill,
         onRegister = viewModel::registerUser,
         onLogin = { email, password, complete ->
             viewModel.loginUser(email, password) { profile ->
                 if (profile == null && viewModel.sessionFailure.value == null) {
-                    Toast.makeText(context, "Login failed. Verify credentials or connection.", Toast.LENGTH_LONG).show()
+                    val msg = viewModel.authError.value ?: "Login failed. Verify credentials or connection."
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                 }
                 complete(profile)
             }
         },
+        authError = authError,
+        onClearAuthError = viewModel::clearAuthError,
+        onForgotPassword = viewModel::requestPasswordReset,
+        onDemoLogin = if (BuildConfig.DEBUG) viewModel::loginDebugDemo else null,
         sessionFailure = failure,
         onRetry = viewModel::retrySession,
         onLoginSuccess = onLoginSuccess
@@ -90,6 +98,10 @@ internal fun WelcomeContent(
     onLogin: (String, String, (UserProfile?) -> Unit) -> Unit,
     sessionFailure: SessionFailure? = null,
     onRetry: () -> Unit = {},
+    authError: String? = null,
+    onClearAuthError: () -> Unit = {},
+    onForgotPassword: ((String, (Boolean, String) -> Unit) -> Unit)? = null,
+    onDemoLogin: ((String, (UserProfile?) -> Unit) -> Unit)? = null,
     onLoginSuccess: (String, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -97,9 +109,9 @@ internal fun WelcomeContent(
 
     var isRegisterMode by remember { mutableStateOf(false) }
 
-    // Sign In states
-    var email by remember { mutableStateOf("customer@demo.io") }
-    var password by remember { mutableStateOf("••••••••") }
+    // Sign In states (empty by default; never pre-fill demo credentials)
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
 
     // Register states
     var regEmail by remember { mutableStateOf("") }
@@ -197,7 +209,7 @@ internal fun WelcomeContent(
                 )
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "LIVE TELEMETRY",
+                        text = "SMART PARKING ECOSYSTEM",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -289,7 +301,11 @@ internal fun WelcomeContent(
             if (!isRegisterMode) {
                 OutlinedTextField(
                     value = email,
-                    onValueChange = { email = it },
+                    onValueChange = {
+                        email = it
+                        onClearAuthError()
+                    },
+                    enabled = !isAuthenticating,
                     label = { Text("Email Address", fontFamily = InterFontFamily) },
                     colors = fieldColors,
                     shape = OpaclyShapes.InputShape,
@@ -304,7 +320,11 @@ internal fun WelcomeContent(
 
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = {
+                        password = it
+                        onClearAuthError()
+                    },
+                    enabled = !isAuthenticating,
                     label = { Text("Password", fontFamily = InterFontFamily) },
                     colors = fieldColors,
                     shape = OpaclyShapes.InputShape,
@@ -315,6 +335,17 @@ internal fun WelcomeContent(
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
                 )
+
+                if (!authError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = authError,
+                        fontFamily = InterFontFamily,
+                        color = colors.sysError,
+                        fontSize = 12.sp,
+                        modifier = Modifier.fillMaxWidth().testTag("auth_error_text")
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -369,11 +400,18 @@ internal fun WelcomeContent(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     TextButton(
+                        enabled = !isAuthenticating,
                         onClick = {
-                            if (email.isBlank() || email == "customer@demo.io") {
+                            if (email.isBlank()) {
                                 Toast.makeText(context, "Enter your email address to receive a reset link.", Toast.LENGTH_LONG).show()
+                            } else if (onForgotPassword != null) {
+                                isAuthenticating = true
+                                onForgotPassword(email) { _, message ->
+                                    isAuthenticating = false
+                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                }
                             } else {
-                                Toast.makeText(context, "Password recovery link sent to $email.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "Password recovery is unavailable.", Toast.LENGTH_LONG).show()
                             }
                         },
                         modifier = Modifier
@@ -429,6 +467,56 @@ internal fun WelcomeContent(
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
                 )
+
+                if (regPassword.isNotEmpty()) {
+                    val passwordEval = remember(regPassword) { PasswordPolicy.validate(regPassword) }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = OpaclyShapes.InputShape,
+                        color = colors.surfaceElevated,
+                        border = BorderStroke(1.dp, colors.borderDefault),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Password strength: ${passwordEval.label}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (passwordEval.isValid) colors.sysSuccess else colors.textSecondary
+                            )
+                            listOf(
+                                passwordEval.checks.minLength to "At least 8 characters",
+                                passwordEval.checks.hasUpper to "One uppercase letter",
+                                passwordEval.checks.hasLower to "One lowercase letter",
+                                passwordEval.checks.hasNumber to "One numeric digit",
+                                passwordEval.checks.hasSpecial to "One special symbol",
+                                passwordEval.checks.notGeneric to "Not a common passphrase"
+                            ).forEach { (met, label) ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (met) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (met) colors.sysSuccess else colors.textSecondary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        fontFamily = InterFontFamily,
+                                        fontSize = 11.sp,
+                                        color = if (met) colors.textPrimary else colors.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -622,7 +710,7 @@ internal fun WelcomeContent(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Seed Accounts Quick-Access Panel
+        // Seed Accounts Quick-Access Panel (strictly gated on BuildConfig.DEBUG)
         val shouldShowQuickFill = BuildConfig.DEBUG && quickFillEnabled
 
         AnimatedVisibility(
@@ -639,7 +727,7 @@ internal fun WelcomeContent(
                 borderColor = colors.borderDefault
             ) {
                 Text(
-                    text = "DEMO & AUDIT ACCOUNTS",
+                    text = "DEBUG SANDBOX ACCOUNTS",
                     fontFamily = JetBrainsMonoFontFamily,
                     color = colors.textSecondary,
                     fontSize = 10.sp,
@@ -658,11 +746,19 @@ internal fun WelcomeContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(enabled = shouldShowQuickFill && !isAuthenticating) {
-                                    email = seedEmail
-                                    regPassword = ""
-                                    password = "••••••••"
-                                    isRegisterMode = false
-                                    Toast.makeText(context, "Filled $seedEmail", Toast.LENGTH_SHORT).show()
+                                    if (onDemoLogin != null) {
+                                        isAuthenticating = true
+                                        onDemoLogin(seedEmail) { profile ->
+                                            isAuthenticating = false
+                                            if (profile != null) {
+                                                onLoginSuccess(profile.email, profile.role)
+                                            }
+                                        }
+                                    } else {
+                                        email = seedEmail
+                                        password = ""
+                                        isRegisterMode = false
+                                    }
                                 },
                             shape = OpaclyShapes.InputShape,
                             color = colors.surfaceElevated,

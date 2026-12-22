@@ -1,0 +1,379 @@
+package io.opacly.app.ui.driver
+
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.opacly.app.data.Vehicle
+import io.opacly.app.ui.FeaturePolicy
+import io.opacly.app.ui.ParkingViewModel
+import io.opacly.app.ui.components.GlassButton
+import io.opacly.app.ui.components.GlassCard
+import io.opacly.app.ui.components.LegalDocumentDialog
+import io.opacly.app.ui.components.OPACLY_LEGAL_DOCS
+import io.opacly.app.ui.theme.*
+
+@Composable
+internal fun BiometricLockSwitch(checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Switch(
+        checked = checked,
+        enabled = enabled,
+        onCheckedChange = onCheckedChange,
+        modifier = Modifier.testTag("biometric_lock_switch")
+    )
+}
+
+@Composable
+internal fun BiometricLockSetting(
+    policy: FeaturePolicy, checked: Boolean, busy: Boolean, onCheckedChange: (Boolean) -> Unit
+) {
+    val colors = OpaclyTheme.colors
+    val available = checked || policy.biometricEnrollment
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Biometric Lock",
+                fontFamily = GeistFontFamily,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            )
+            Text(
+                text = if (available) "Require biometric verification on sensitive actions."
+                    else "New biometric enrollment is unavailable.",
+                fontFamily = InterFontFamily,
+                fontSize = 12.sp,
+                color = colors.textSecondary
+            )
+        }
+        BiometricLockSwitch(checked, enabled = !busy && available, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+fun DriverProfileScreen(
+    viewModel: ParkingViewModel,
+    onLogOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = OpaclyTheme.colors
+    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val vehicles by viewModel.vehicles.collectAsStateWithLifecycle()
+    val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
+    var vehicleInput by remember { mutableStateOf("") }
+    var selectedVehicleType by remember { mutableStateOf("Car") }
+    var vehicleError by remember { mutableStateOf<String?>(null) }
+    var pendingVehicleDelete by remember { mutableStateOf<Vehicle?>(null) }
+    var activeLegalDoc by remember { mutableStateOf<String?>(null) }
+
+    if (activeLegalDoc != null) {
+        LegalDocumentDialog(docType = activeLegalDoc!!, onDismiss = { activeLegalDoc = null })
+    }
+
+    pendingVehicleDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingVehicleDelete = null },
+            containerColor = colors.surfaceDefault,
+            shape = OpaclyShapes.CardShapeLarge,
+            title = {
+                Text("Remove Vehicle?", fontFamily = GeistFontFamily, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+            },
+            text = {
+                Text(
+                    "Remove ${target.licensePlate} (${target.type}) from your saved garage?",
+                    fontFamily = InterFontFamily,
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteVehicle(target) { ok, err ->
+                            if (!ok) {
+                                Toast.makeText(context, err ?: "Cannot delete vehicle.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        pendingVehicleDelete = null
+                    }
+                ) {
+                    Text("Remove", fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, color = colors.sysError)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingVehicleDelete = null }) {
+                    Text("Cancel", fontFamily = InterFontFamily, color = colors.textSecondary)
+                }
+            }
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.canvasEditorial)
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text(
+            text = "Account & Security",
+            fontFamily = GeistFontFamily,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            color = colors.textPrimary
+        )
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(OpaclyShapes.CardShape)
+                        .background(colors.brandPurple),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Person, contentDescription = null, tint = colors.brandChartreuse)
+                }
+                Column {
+                    Text(
+                        text = profile?.name ?: "Driver",
+                        fontFamily = GeistFontFamily,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = profile?.email ?: "",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 12.sp,
+                        color = colors.textSecondary
+                    )
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Registered Vehicles",
+                fontFamily = GeistFontFamily,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Car", "SUV", "Bike").forEach { vType ->
+                    val active = selectedVehicleType == vType
+                    Surface(
+                        modifier = Modifier.clickable { selectedVehicleType = vType },
+                        shape = OpaclyShapes.BadgeShape,
+                        color = if (active) colors.brandPurple else colors.surfaceElevated,
+                        border = BorderStroke(1.dp, if (active) colors.brandPurple else colors.borderDefault)
+                    ) {
+                        Text(
+                            text = vType,
+                            fontFamily = InterFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (active) colors.brandChartreuse else colors.textSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = vehicleInput,
+                    onValueChange = {
+                        vehicleInput = it.uppercase()
+                        vehicleError = null
+                    },
+                    placeholder = { Text("e.g. DL01AB1234", fontFamily = JetBrainsMonoFontFamily) },
+                    isError = vehicleError != null,
+                    shape = OpaclyShapes.InputShape,
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("vehicle_add_input")
+                )
+                GlassButton(
+                    text = "Add",
+                    onClick = {
+                        val added = viewModel.addVehicle(vehicleInput, selectedVehicleType)
+                        if (added) {
+                            vehicleInput = ""
+                            vehicleError = null
+                        } else {
+                            vehicleError = viewModel.mutationError.value
+                                ?: "Enter a valid license plate (4 to 15 letters, numbers, or hyphens)."
+                        }
+                    },
+                    testTag = "vehicle_add_btn",
+                    modifier = Modifier.width(84.dp)
+                )
+            }
+
+            vehicleError?.let { err ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = err,
+                    fontFamily = InterFontFamily,
+                    fontSize = 12.sp,
+                    color = colors.sysError
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            vehicles.forEach { vehicle ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${vehicle.licensePlate} (${vehicle.type})",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary
+                    )
+                    IconButton(onClick = { pendingVehicleDelete = vehicle }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Remove Vehicle", tint = colors.sysError)
+                    }
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            val lock by viewModel.biometricState.collectAsStateWithLifecycle()
+            val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
+            val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
+            BiometricLockSetting(
+                policy = policy,
+                checked = lock.enabled,
+                busy = pending || lock.busy,
+                onCheckedChange = viewModel::updateBiometric
+            )
+        }
+
+        if ("OWNER" in allowedRoles) {
+            GlassButton(
+                text = "Switch to Operator Portal",
+                onClick = { viewModel.switchRole("OWNER") },
+                isOutlined = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Legal & Compliance",
+                fontFamily = GeistFontFamily,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OPACLY_LEGAL_DOCS.forEachIndexed { index, doc ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { activeLegalDoc = doc.key }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = doc.title,
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary
+                    )
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "Open ${doc.title}",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (index < OPACLY_LEGAL_DOCS.lastIndex) {
+                    HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
+                }
+            }
+        }
+
+        GlassButton(
+            text = "Follow OPACLY on LinkedIn",
+            onClick = {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.linkedin.com/company/opacly/"))
+                    context.startActivity(intent)
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+                }
+            },
+            isOutlined = true,
+            testTag = "linkedin_button_profile",
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Button(
+            onClick = { viewModel.logOut { onLogOut() } },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colors.sysError.copy(alpha = 0.12f),
+                contentColor = colors.sysError
+            ),
+            shape = OpaclyShapes.ButtonShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("driver_logout_btn")
+        ) {
+            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Log Out", modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Sign Out", fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}

@@ -36,7 +36,9 @@ fun AdminPortal(
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
     val admin by viewModel.adminState.collectAsStateWithLifecycle()
-    if (!admin.authorized) {
+    val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
+    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+    if (!admin.authorized || profile?.role != "ADMIN" || "ADMIN" !in allowedRoles) {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -53,6 +55,7 @@ fun AdminPortal(
     val bookings by viewModel.bookings.collectAsStateWithLifecycle()
     val featureFlags by viewModel.featureFlags.collectAsStateWithLifecycle()
     val adminUsers by viewModel.adminUsersList.collectAsStateWithLifecycle()
+    var pendingListingId by remember(profile?.email) { mutableStateOf<String?>(null) }
 
     Scaffold(
         containerColor = colors.canvasEditorial,
@@ -116,14 +119,17 @@ fun AdminPortal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Feature Flags", fontFamily = GeistFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                    TextButton(onClick = { viewModel.switchRole("DRIVER") }) {
-                        Text("Switch to Driver", fontFamily = InterFontFamily, color = colors.interactiveDefault)
+                    if ("DRIVER" in allowedRoles) {
+                        TextButton(onClick = { viewModel.switchRole("DRIVER") }) {
+                            Text("Switch to Driver", fontFamily = InterFontFamily, color = colors.interactiveDefault)
+                        }
                     }
                 }
                 AdminSectionStatus(
                     admin.loadingFlags, admin.flagError,
                     emptyMessage = if (featureFlags.isEmpty()) "No feature flags." else null,
-                    retry = { viewModel.fetchFeatureFlags() }
+                    retryEnabled = admin.pendingFlags.isEmpty(),
+                    retry = viewModel::fetchFeatureFlags
                 )
             }
 
@@ -136,10 +142,17 @@ fun AdminPortal(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(flag.name, fontFamily = JetBrainsMonoFontFamily, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(flag.name, fontFamily = JetBrainsMonoFontFamily, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                                if (flag.is_protected) {
+                                    Text("PROTECTED", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colors.sysWarning)
+                                }
+                            }
                             Text(flag.description, fontFamily = InterFontFamily, fontSize = 12.sp, color = colors.textSecondary)
                             if (pending) Text("Saving…", color = colors.textSecondary)
-                            if (flag.is_protected) Text("Protected", color = colors.textSecondary)
                         }
                         AdminFlagSwitch(flag, pending || admin.loadingFlags) { value ->
                             viewModel.updateFeatureFlag(flag.name, value) { success ->
@@ -158,12 +171,14 @@ fun AdminPortal(
                 AdminSectionStatus(
                     admin.loadingUsers, admin.userError,
                     emptyMessage = if (adminUsers.isEmpty()) "No registered users." else null,
-                    retry = { viewModel.fetchAdminUsers() }
+                    retryEnabled = admin.pendingUsers.isEmpty(),
+                    retry = viewModel::fetchAdminUsers
                 )
             }
 
             items(adminUsers, key = { "user:${it.email}" }) { user ->
                 val pending = user.email in admin.pendingUsers
+                val self = user.email.equals(profile?.email, ignoreCase = true)
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -174,9 +189,10 @@ fun AdminPortal(
                             Text(user.name, fontFamily = GeistFontFamily, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
                             Text("${user.email} • ${user.role}", fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = colors.textSecondary)
                             if (pending) Text("Deleting…", color = colors.textSecondary)
+                            if (self) Text("Current account", color = colors.textSecondary)
                             if (user.is_protected) Text("Protected", color = colors.textSecondary)
                         }
-                        AdminDeleteUser(user, pending || admin.loadingUsers) {
+                        AdminDeleteUser(user, pending || admin.loadingUsers || self) {
                             viewModel.deleteAdminUser(user.email) { success, message ->
                                 Toast.makeText(context, message, if (success) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
                             }
@@ -189,24 +205,84 @@ fun AdminPortal(
                 Text("Parking Facilities", fontFamily = GeistFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
             }
 
-            items(listings) { listing ->
+            items(listings, key = { "listing:${it.id}" }) { listing ->
+                val pending = listing.id in admin.pendingListings
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(listing.name, fontFamily = GeistFontFamily, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-                    Text(listing.address, fontFamily = InterFontFamily, fontSize = 12.sp, color = colors.textSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(listing.name, fontFamily = GeistFontFamily, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                            Text(listing.address, fontFamily = InterFontFamily, fontSize = 12.sp, color = colors.textSecondary)
+                            if (pending) Text("Deleting…", color = colors.textSecondary)
+                        }
+                        IconButton(enabled = !pending, onClick = { pendingListingId = listing.id }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete ${listing.name}", tint = colors.sysError)
+                        }
+                    }
                 }
             }
         }
     }
+
+    pendingListingId?.let { id ->
+        val target = listings.firstOrNull { it.id == id } ?: return@let
+        AlertDialog(
+            onDismissRequest = { pendingListingId = null },
+            containerColor = colors.surfaceDefault,
+            shape = OpaclyShapes.CardShapeLarge,
+            title = {
+                Text("Delete Parking Facility?", fontFamily = GeistFontFamily, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+            },
+            text = {
+                Text(
+                    "Remove ${target.name} (${target.address})? Active or pending bookings must be cleared first.",
+                    fontFamily = InterFontFamily,
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = id !in admin.pendingListings,
+                    onClick = {
+                        viewModel.deleteListing(target.id) { ok, err ->
+                            Toast.makeText(
+                                context,
+                                if (ok) "Listing deleted." else (err ?: "Unable to delete listing."),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        pendingListingId = null
+                    }
+                ) {
+                    Text("Delete", fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, color = colors.sysError)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingListingId = null }) {
+                    Text("Cancel", fontFamily = InterFontFamily, color = colors.textSecondary)
+                }
+            }
+        )
+    }
 }
 
 @Composable
-internal fun AdminSectionStatus(loading: Boolean, error: String?, emptyMessage: String?, retry: () -> Unit) {
+internal fun AdminSectionStatus(
+    loading: Boolean,
+    error: String?,
+    emptyMessage: String?,
+    retryEnabled: Boolean = true,
+    retry: () -> Unit
+) {
     val colors = OpaclyTheme.colors
     when {
         loading -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
             Text(error, color = colors.sysError, modifier = Modifier.weight(1f))
-            TextButton(onClick = retry) { Text("Retry") }
+            TextButton(enabled = retryEnabled, onClick = retry) { Text("Retry") }
         }
         emptyMessage != null -> Text(emptyMessage, color = colors.textSecondary)
     }
@@ -224,6 +300,7 @@ internal fun AdminFlagSwitch(flag: FeatureFlag, pending: Boolean, onChange: (Boo
 
 @Composable
 internal fun AdminDeleteUser(user: AdminUserItem, pending: Boolean, onDelete: () -> Unit) {
+    val colors = OpaclyTheme.colors
     var confirming by remember(user, pending) { mutableStateOf(false) }
     val allowed = !user.is_protected && !pending
     IconButton(enabled = allowed, onClick = { confirming = true }) {
@@ -232,16 +309,26 @@ internal fun AdminDeleteUser(user: AdminUserItem, pending: Boolean, onDelete: ()
     if (allowed && confirming) {
         AlertDialog(
             onDismissRequest = { confirming = false },
-            title = { Text("Delete user?") },
-            text = { Text("Permanently delete ${user.email}? This cannot be undone.") },
+            containerColor = colors.surfaceDefault,
+            shape = OpaclyShapes.CardShapeLarge,
+            title = {
+                Text("Delete user?", fontFamily = GeistFontFamily, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+            },
+            text = {
+                Text(
+                    "Remove ${user.name} (${user.email}) from the platform directory? This cannot be undone.",
+                    fontFamily = InterFontFamily,
+                    color = colors.textSecondary
+                )
+            },
             dismissButton = {
-                TextButton(onClick = { confirming = false }) { Text("Cancel") }
+                TextButton(onClick = { confirming = false }) { Text("Cancel", color = colors.textSecondary) }
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirming = false
                     onDelete()
-                }) { Text("Delete", color = OpaclyTheme.colors.sysError) }
+                }) { Text("Delete", color = colors.sysError) }
             }
         )
     }

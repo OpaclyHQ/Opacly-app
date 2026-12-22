@@ -7,6 +7,8 @@ import io.opacly.app.BuildConfig
 import io.opacly.app.data.security.SecureStorage
 import io.opacly.app.data.security.StorageException
 import io.opacly.app.data.security.StorageFailure
+import okhttp3.Cookie
+import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -16,6 +18,7 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import java.io.IOException
 import java.net.URI
 import java.net.UnknownServiceException
+import java.util.concurrent.ConcurrentHashMap
 
 internal class ApiInitializationException : IOException("Secure API setup failed.")
 
@@ -37,7 +40,49 @@ internal class ApiServiceCache {
 }
 
 object RetrofitClient {
+    const val DEFAULT_BASE_URL = "https://opacly.vercel.app/"
     private val cache = ApiServiceCache()
+
+    private val sessionCookieJar = object : CookieJar {
+        private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
+
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (cookies.isEmpty()) return
+            val existing = cookieStore.getOrPut(url.host) { mutableListOf() }
+            synchronized(existing) {
+                for (cookie in cookies) {
+                    existing.removeAll { it.name == cookie.name }
+                    if (cookie.expiresAt > System.currentTimeMillis()) {
+                        existing.add(cookie)
+                    }
+                }
+            }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            val now = System.currentTimeMillis()
+            val stored = cookieStore[url.host] ?: return emptyList()
+            return synchronized(stored) {
+                stored.removeAll { it.expiresAt <= now }
+                stored.filter { it.matches(url) }
+            }
+        }
+
+        fun clear() {
+            cookieStore.clear()
+        }
+
+        fun csrfTokenFor(url: HttpUrl): String? {
+            val stored = cookieStore[url.host] ?: return null
+            return synchronized(stored) {
+                stored.firstOrNull { it.name == "csrf_token" || it.name == "opacly_csrf_token" }?.value
+            }
+        }
+    }
+
+    fun clearSessionCookies() {
+        sessionCookieJar.clear()
+    }
 
     internal fun parseOrigin(value: String, debug: Boolean): HttpUrl = initializeApi {
         // Reject malformed authorities and extra URL components before OkHttp normalizes them.
@@ -54,6 +99,7 @@ object RetrofitClient {
     fun createOkHttpClient(context: Context, baseUrl: String = resolveBaseUrl()): OkHttpClient = initializeApi {
         val origin = parseOrigin(baseUrl, BuildConfig.DEBUG)
         val builder = TlsSecurityConfig.newSecureOkHttpClientBuilder(debugBaseUrl = origin.toString())
+            .cookieJar(sessionCookieJar)
         val app = context.applicationContext
         configureRequests(builder, origin) { SecureStorage.getToken(app).getOrThrow() }.build()
     }
@@ -76,6 +122,9 @@ object RetrofitClient {
                 throw IOException("Request outside the configured API origin.")
             }
             val outgoing = request.newBuilder().removeHeader("Authorization")
+            sessionCookieJar.csrfTokenFor(url)?.let { csrf ->
+                outgoing.header("X-CSRF-Token", csrf)
+            }
             val method = request.tag(Invocation::class.java)?.method()
             if (method?.isAnnotationPresent(RequiresSession::class.java) == true) {
                 val token = readToken()
@@ -87,6 +136,9 @@ object RetrofitClient {
             chain.proceed(outgoing.build())
         }
 
+    @Volatile
+    private var platformService: OpaclyPlatformApi? = null
+
     internal fun createService(baseUrl: String, client: OkHttpClient): OpaclyApi =
         Retrofit.Builder()
             .baseUrl(baseUrl)
@@ -96,8 +148,27 @@ object RetrofitClient {
             .build()
             .create(OpaclyApi::class.java)
 
+    internal fun createPlatformService(baseUrl: String, client: OkHttpClient): OpaclyPlatformApi =
+        Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(client)
+            .addConverterFactory(MoshiConverterFactory.create())
+            .validateEagerly(true)
+            .build()
+            .create(OpaclyPlatformApi::class.java)
+
     fun getApi(context: Context): OpaclyApi = cache.get {
         val baseUrl = resolveBaseUrl()
         createService(baseUrl, createOkHttpClient(context, baseUrl))
+    }
+
+    fun getPlatformApi(context: Context): OpaclyPlatformApi {
+        platformService?.let { return it }
+        return synchronized(this) {
+            platformService ?: initializeApi {
+                val baseUrl = resolveBaseUrl()
+                createPlatformService(baseUrl, createOkHttpClient(context, baseUrl))
+            }.also { platformService = it }
+        }
     }
 }

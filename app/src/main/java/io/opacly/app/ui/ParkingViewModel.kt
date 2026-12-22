@@ -10,22 +10,40 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.opacly.app.BuildConfig
 import io.opacly.app.data.*
 import io.opacly.app.data.security.BiometricGate
 import io.opacly.app.data.security.BiometricVerifier
+import io.opacly.app.data.security.GateCodeDecoder
+import io.opacly.app.data.security.PasswordPolicy
 import io.opacly.app.data.security.deleteBiometricKey
 import io.opacly.app.data.security.SecureStorage
 import io.opacly.app.data.security.StorageException
 import io.opacly.app.data.security.StorageFailure
 import io.opacly.app.data.network.ApiInitializationException
-import io.opacly.app.data.network.initializeApi
-import io.opacly.app.data.network.RetrofitClient
+import io.opacly.app.data.network.CreateBookingRequest
+import io.opacly.app.data.network.CreateListingRequest
+import io.opacly.app.data.network.CreateUpiOrderRequest
+import io.opacly.app.data.network.CreateVehicleRequest
+import io.opacly.app.data.network.CustomerLoginRequest
+import io.opacly.app.data.network.CustomerSignupRequest
+import io.opacly.app.data.network.GateVerifyRequest
+import io.opacly.app.data.network.GeocodePlace
+import io.opacly.app.data.network.GeocodingService
 import io.opacly.app.data.network.OpaclyApi
+import io.opacly.app.data.network.OpaclyPlatformApi
+import io.opacly.app.data.network.PasswordResetRequest
+import io.opacly.app.data.network.PrivacyConsentRequest
 import io.opacly.app.data.network.RegisterRequest
 import io.opacly.app.data.network.RegisterResponse
+import io.opacly.app.data.network.RetrofitClient
+import io.opacly.app.data.network.SpotDto
 import io.opacly.app.data.network.TokenResponse
+import io.opacly.app.data.network.UpdateListingRequest
+import io.opacly.app.data.network.initializeApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -37,8 +55,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +66,7 @@ import kotlinx.coroutines.withContext
 import retrofit2.Response
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.UUID
 
 internal interface SessionTokens {
     fun get(): String?
@@ -59,12 +80,27 @@ internal sealed interface SessionFailure {
     data object ApiInitialization : SessionFailure
 }
 
+sealed interface SessionStatus {
+    data object Restoring : SessionStatus
+    data object SignedOut : SessionStatus
+    data object Locked : SessionStatus
+    data class Verified(val profile: UserProfile, val allowedRoles: Set<String>) : SessionStatus
+}
+
 class ParkingViewModel internal constructor(
     application: Application,
     private val database: AppDatabase,
     apiFactory: () -> OpaclyApi,
     private val tokens: SessionTokens,
     private val removeBiometricKey: suspend (String) -> Unit = ::deleteBiometricKey,
+    private val platformApiFactory: (() -> OpaclyPlatformApi)? = null,
+    private val requestPricing: suspend (ParkingListing, OpaclyPlatformApi?) -> PricingSuggestion = { listing, platform ->
+        GeminiService.requestPricingSuggestion(
+            listingId = listing.id, listingName = listing.name, address = listing.address,
+            currentRateInr = listing.ratePerHour, availableSlots = listing.availableSlots,
+            totalSlots = listing.totalSlots, platformApi = platform
+        )
+    },
     private val chat: suspend (String, String, String) -> String
 ) : AndroidViewModel(application) {
     internal constructor(
@@ -80,20 +116,36 @@ class ParkingViewModel internal constructor(
             override fun clear() = SecureStorage.clearToken(application).getOrThrow()
             override fun invalidate() = SecureStorage.clearToken(application, invalidate = true).getOrThrow()
         },
-        chat = ::requestChat
+        platformApiFactory = { RetrofitClient.getPlatformApi(application) },
+        chat = { prompt, instruction, mode ->
+            requestPlatformChat(application, prompt, instruction, mode)
+        }
     )
 
     // Kotlin lazy retries a failed initializer without caching the exception.
     private val service by lazy { initializeApi(apiFactory) }
+    private val platformService: OpaclyPlatformApi? by lazy {
+        platformApiFactory?.let { initializeApi(it) }
+    }
     private val session by lazy { application.getSharedPreferences("opacly_session", Context.MODE_PRIVATE) }
+    private val uiPrefs by lazy { application.getSharedPreferences("opacly_ui_prefs", Context.MODE_PRIVATE) }
     private val credentialLock = Mutex()
     private val _sessionFailure = MutableStateFlow<SessionFailure?>(null)
     internal val sessionFailure = _sessionFailure.asStateFlow()
+    private val _sessionStatus = MutableStateFlow<SessionStatus>(SessionStatus.Restoring)
+    val sessionStatus: StateFlow<SessionStatus> = _sessionStatus.asStateFlow()
+    private val _allowedRoles = MutableStateFlow<Set<String>>(emptySet())
+    val allowedRoles: StateFlow<Set<String>> = _allowedRoles.asStateFlow()
     private var sessionScope = newSessionScope()
     private var activeRepository: ParkingRepository? = null
     private val biometrics = BiometricGate()
     internal val biometricState = biometrics.state
     private var recoveryAccount: String? = null
+
+    private val _isAuthLoading = MutableStateFlow(false)
+    val isAuthLoading: StateFlow<Boolean> = _isAuthLoading.asStateFlow()
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError.asStateFlow()
 
     // Clear replayed data synchronously, even when its screen has no active collectors.
     private val _parkingListings = MutableStateFlow<List<ParkingListing>>(emptyList())
@@ -118,12 +170,13 @@ class ParkingViewModel internal constructor(
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
-    // Theme state (defaults to Light editorial mode matching the website)
-    private val _isDarkMode = MutableStateFlow(false)
+    // Theme state (persisted across restarts; defaults to Light editorial mode)
+    private val _isDarkMode = MutableStateFlow(uiPrefs.getBoolean("dark_mode", false))
     val isDarkMode: StateFlow<Boolean> = _isDarkMode.asStateFlow()
 
     fun setDarkMode(dark: Boolean) {
         _isDarkMode.value = dark
+        uiPrefs.edit().putBoolean("dark_mode", dark).apply()
     }
 
     // Track if the app is currently running in a mock backend fallback mode
@@ -132,7 +185,10 @@ class ParkingViewModel internal constructor(
 
     private val admin = AdminControls(
         session = { sessionScope },
-        canManage = { userProfile.value?.role == "ADMIN" && !biometricState.value.locked },
+        canManage = {
+            userProfile.value?.role == "ADMIN" && "ADMIN" in allowedRoles.value &&
+                !biometricState.value.locked && !isUsingMockBackend.value
+        },
         service = { service },
         sessionFailure = { handleSessionFailure(it) }
     )
@@ -142,8 +198,16 @@ class ParkingViewModel internal constructor(
     val adminUsersList = admin.directory
     private val _announcement = MutableStateFlow<NotificationItem?>(null)
     internal val announcement = _announcement.asStateFlow()
+    val adminUsersLoading = admin.directoryLoading
+    val adminUsersError = admin.directoryError
+    private var marketplaceRefresh: Job? = null
 
-    // Gemini Chat state
+    // Unread notification badge count
+    val unreadNotificationCount: StateFlow<Int> = _notifications
+        .map { items -> items.count { !it.isRead } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    // Gemini Chat & AI Pricing state
     private val initialMessages =
         listOf(ChatMessage("Hi there! I am your OPACLY AI Assistant. How can I help you discover, book, or manage parking slots today?", false))
     private val _chatMessages = MutableStateFlow(initialMessages)
@@ -151,6 +215,18 @@ class ParkingViewModel internal constructor(
 
     private val _isChatLoading = MutableStateFlow(false)
     val isChatLoading: StateFlow<Boolean> = _isChatLoading.asStateFlow()
+    private var chatJob: Job? = null
+
+    private val _pricingLoadingIds = MutableStateFlow<Set<String>>(emptySet())
+    val pricingLoadingIds: StateFlow<Set<String>> = _pricingLoadingIds.asStateFlow()
+
+    private val _upiCheckout = MutableStateFlow<UpiCheckoutState?>(null)
+    val upiCheckout: StateFlow<UpiCheckoutState?> = _upiCheckout.asStateFlow()
+    private var upiPollingJob: Job? = null
+
+    private val _geocodeResults = MutableStateFlow<List<GeocodePlace>>(emptyList())
+    val geocodeResults: StateFlow<List<GeocodePlace>> = _geocodeResults.asStateFlow()
+    private var geocodeJob: Job? = null
 
     init {
         monitorNetwork()
@@ -191,12 +267,37 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    private suspend fun persistCredentials(token: String, email: String, serverAdmin: Boolean) = credentials {
+    private fun rolesKey(token: String) = "${sessionKey(token)}_roles"
+
+    private fun parseAllowedRoles(raw: String?, fallbackRole: String): Set<String> {
+        val valid = setOf("DRIVER", "OWNER", "ADMIN")
+        val parsed = raw.orEmpty()
+            .split(",")
+            .map { normalizeRole(it) }
+            .filter { it in valid }
+            .toSet()
+        return parsed.ifEmpty { setOf(normalizeRole(fallbackRole).takeIf { it in valid } ?: "DRIVER") }
+    }
+
+    private fun normalizeRole(raw: String?): String = when (raw?.trim()?.uppercase()) {
+        "CUSTOMER", "DRIVER" -> "DRIVER"
+        "OWNER", "VENDOR" -> "OWNER"
+        "ADMIN" -> "ADMIN"
+        else -> "DRIVER"
+    }
+
+    private suspend fun persistCredentials(
+        token: String,
+        email: String,
+        roles: Set<String> = emptySet()
+    ) = credentials {
         tokens.save(token)
         if (tokens.get() != token) throw StorageException(StorageFailure.DECRYPTION)
-        // The local portal role can change. Only the server's login response grants admin access.
-        val key = sessionKey(token)
-        if (!session.edit().clear().putString(key, email).putBoolean("admin:$key", serverAdmin).commit()) {
+        val editor = session.edit().clear().putString(sessionKey(token), email)
+        if (roles.isNotEmpty()) {
+            editor.putString(rolesKey(token), roles.joinToString(","))
+        }
+        if (!editor.commit()) {
             throw StorageException(StorageFailure.PERSISTENCE)
         }
     }
@@ -223,27 +324,79 @@ class ParkingViewModel internal constructor(
         currentCoroutineContext().ensureActive()
         resetSession()
         _sessionFailure.value = failure
+        _sessionStatus.value = SessionStatus.SignedOut
         return true
     }
 
     private fun checkSavedSession() {
+        _sessionStatus.value = SessionStatus.Restoring
         sessionScope.launch {
             try {
                 // Confirm the client (including TLS and DTO adapters) before publishing any account.
                 withContext(Dispatchers.IO) { service }
-                val saved = credentials {
-                    tokens.get()?.takeIf { it.isLoginToken() }?.let { token ->
-                        val key = sessionKey(token)
-                        session.getString(key, null)?.let { it to session.getBoolean("admin:$key", false) }
-                    }
+                val storedToken = credentials { tokens.get()?.takeIf { it.isLoginToken() } }
+                val email = storedToken?.let { token ->
+                    credentials { session.getString(sessionKey(token), null) }
                 }
-                val profile = saved?.first?.takeIf { it.isNotBlank() }?.let { database.userProfileDao().getProfile(it) }
+                val savedRolesRaw = storedToken?.let { token ->
+                    credentials { session.getString(rolesKey(token), null) }
+                }
+                val localProfile = email?.takeIf { it.isNotBlank() }?.let { database.userProfileDao().getProfile(it) }
                 ensureActive()
-                if (profile != null) {
-                    activate(profile, serverAdmin = saved?.second == true)
+                if (localProfile != null) {
+                    var resolvedProfile = localProfile
+                    var resolvedRoles = parseAllowedRoles(savedRolesRaw, localProfile.role)
+                    val platform = platformService
+                    // A cached portal role alone cannot grant access to the directory.
+                    var adminConfirmed = false
+                    if (platform != null) {
+                        try {
+                            val meResp = withContext(Dispatchers.IO) { platform.getMe() }
+                            ensureActive()
+                            if (meResp.code() == 401 || meResp.code() == 403) {
+                                clearCredentials(invalidate = true)
+                                resetSession()
+                                _sessionStatus.value = SessionStatus.SignedOut
+                                fetchFeatureFlags()
+                                return@launch
+                            }
+                            val meBody = meResp.body()
+                            if (meResp.isSuccessful && meBody != null) {
+                                val serverRole = normalizeRole(meBody.session?.role ?: meBody.role ?: localProfile.role)
+                                val serverRolesList = (meBody.session?.allowed_roles ?: meBody.allowed_roles)
+                                    ?.map { normalizeRole(it) }
+                                    ?.filter { it in setOf("DRIVER", "OWNER", "ADMIN") }
+                                    ?.toSet()
+                                val confirmedEmail = meBody.session?.email ?: meBody.email
+                                val confirmedRole = meBody.session?.role ?: meBody.role
+                                adminConfirmed = meBody.success && localProfile.email.equals(confirmedEmail, true) &&
+                                    (normalizeRole(confirmedRole) == "ADMIN" || "ADMIN" in serverRolesList.orEmpty())
+                                resolvedRoles = if (!serverRolesList.isNullOrEmpty()) {
+                                    serverRolesList + serverRole
+                                } else {
+                                    setOf(serverRole)
+                                }
+                                resolvedProfile = localProfile.copy(
+                                    name = (meBody.session?.name ?: meBody.name)?.takeIf { it.isNotBlank() } ?: localProfile.name,
+                                    role = serverRole
+                                )
+                                if (resolvedProfile != localProfile) {
+                                    database.userProfileDao().saveProfile(resolvedProfile)
+                                }
+                            }
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (_: IOException) {
+                            // Offline restoration keeps cached local profile and persisted allowedRoles
+                        } catch (_: Exception) {
+                            // Transient decoding/network error preserves cached local profile
+                        }
+                    }
+                    activate(resolvedProfile, resolvedRoles, adminConfirmed)
                 } else {
                     // A legacy token has no reliable association with any one v2 profile.
                     clearCredentials()
+                    _sessionStatus.value = SessionStatus.SignedOut
                     fetchFeatureFlags()
                 }
             } catch (error: Exception) {
@@ -258,13 +411,23 @@ class ParkingViewModel internal constructor(
     }
 
     private fun resetSession() {
+        upiPollingJob?.cancel()
+        geocodeJob?.cancel()
+        chatJob?.cancel()
+        RetrofitClient.clearSessionCookies()
         sessionScope.cancel()
         sessionScope = newSessionScope()
         activeRepository = null
         biometrics.bind(null, enabled = false)
         _sessionFailure.value = null
+        _sessionStatus.value = SessionStatus.SignedOut
+        _allowedRoles.value = emptySet()
+        _isAuthLoading.value = false
+        _authError.value = null
         _mutationPending.value = false
         _mutationError.value = null
+        _upiCheckout.value = null
+        _geocodeResults.value = emptyList()
         _userProfile.value = null
         _parkingListings.value = emptyList()
         _bookings.value = emptyList()
@@ -273,8 +436,10 @@ class ParkingViewModel internal constructor(
         _notifications.value = emptyList()
         admin.reset()
         _announcement.value = null
+        marketplaceRefresh = null
         _chatMessages.value = initialMessages
         _isChatLoading.value = false
+        _pricingLoadingIds.value = emptySet()
         _isUsingMockBackend.value = false
     }
 
@@ -290,7 +455,11 @@ class ParkingViewModel internal constructor(
         return ready
     }
 
-    private suspend fun activate(profile: UserProfile, serverAdmin: Boolean) {
+    private suspend fun activate(
+        profile: UserProfile,
+        authorizedRoles: Set<String>,
+        adminConfirmed: Boolean = false
+    ) {
         val repository = ParkingRepository(database, profile.email)
         // Wait for Room's first account snapshots. An immediate write after login must not
         // race observer registration or leave the UI showing an initial empty list.
@@ -303,9 +472,16 @@ class ParkingViewModel internal constructor(
         )
         currentCoroutineContext().ensureActive()
         recoveryAccount = null
+        val effectiveRoles = authorizedRoles + normalizeRole(profile.role)
+        _allowedRoles.value = effectiveRoles
         biometrics.bind(profile.email, profile.isBiometricEnabled)
         activeRepository = repository
         _userProfile.value = profile
+        _sessionStatus.value = if (biometricState.value.locked) {
+            SessionStatus.Locked
+        } else {
+            SessionStatus.Verified(profile, effectiveRoles)
+        }
         observe(repository.userProfile.onEach { refreshed ->
             // A different activity can enable this account's lock. A refresh must never
             // lower the gate or turn a verified local enable into a second prompt.
@@ -313,14 +489,25 @@ class ParkingViewModel internal constructor(
             if (activeRepository === repository && refreshed?.isBiometricEnabled == true &&
                 !lock.enabled && !lock.busy
             ) biometrics.bind(refreshed.email, enabled = true)
+            if (activeRepository === repository && refreshed != null) {
+                _sessionStatus.value = if (biometricState.value.locked) {
+                    SessionStatus.Locked
+                } else {
+                    SessionStatus.Verified(refreshed, _allowedRoles.value)
+                }
+            }
         }, _userProfile)
         fetchFeatureFlags()
-        if (serverAdmin) sessionScope.launch {
-            combine(userProfile, biometricState) { user, lock ->
-                user != null && user.email == profile.email && user.role == "ADMIN" && !lock.locked
-            }.distinctUntilChanged().collect {
-                ensureActive()
-                admin.setAuthorized(it)
+        refreshMarketplaceListings(repository)
+        if (adminConfirmed && "ADMIN" in authorizedRoles && !_isUsingMockBackend.value) {
+            admin.setAuthorized(profile.role == "ADMIN" && !biometricState.value.locked)
+            sessionScope.launch {
+                combine(userProfile, biometricState) { user, lock ->
+                    user != null && user.email == profile.email && user.role == "ADMIN" && !lock.locked
+                }.distinctUntilChanged().collect {
+                    ensureActive()
+                    admin.setAuthorized(it)
+                }
             }
         }
         sessionScope.launch {
@@ -346,19 +533,30 @@ class ParkingViewModel internal constructor(
 
             val activeNetwork = connectivityManager.activeNetwork
             val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
-            _isOnline.value = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            _isOnline.value = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 
             val request = NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 .build()
 
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    _isOnline.value = true
+                    val caps = connectivityManager.getNetworkCapabilities(network)
+                    _isOnline.value = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    _isOnline.value = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 }
 
                 override fun onLost(network: Network) {
-                    _isOnline.value = false
+                    val remaining = connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
+                    _isOnline.value = remaining?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+                        remaining.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 }
             }
             this.networkCallback = callback
@@ -370,6 +568,9 @@ class ParkingViewModel internal constructor(
 
     override fun onCleared() {
         super.onCleared()
+        upiPollingJob?.cancel()
+        geocodeJob?.cancel()
+        chatJob?.cancel()
         networkCallback?.let { callback ->
             try {
                 val connectivityManager = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -382,26 +583,85 @@ class ParkingViewModel internal constructor(
 
     // --- Actions ---
 
+    fun clearAuthError() {
+        _authError.value = null
+    }
+
     fun loginUser(email: String, password: String, onResult: (UserProfile?) -> Unit) {
+        if (_isAuthLoading.value) return
         resetSession()
+        val trimmedEmail = email.trim()
+        if (trimmedEmail.isBlank() || password.isBlank()) {
+            _authError.value = "Enter your email address and password."
+            onResult(null)
+            return
+        }
+        _isAuthLoading.value = true
+        _authError.value = null
         sessionScope.launch {
-            val trimmedEmail = email.trim()
             var profile: UserProfile? = null
-            var serverAdmin = false
+            var serverRoles: Set<String> = emptySet()
+            var adminConfirmed = false
+            var errorMessage: String? = null
             try {
                 clearCredentials()
                 val client = withContext(Dispatchers.IO) { service }
-                val response = client.login(trimmedEmail, password)
+                val legacyResponse = client.login(trimmedEmail, password)
+                var confirmedCredential = legacyResponse.isSuccessful
+                val response = if (legacyResponse.code() == 404 && platformService != null) {
+                    val platform = withContext(Dispatchers.IO) { platformService }
+                    val customerResp = platform?.loginCustomer(CustomerLoginRequest(trimmedEmail.lowercase(), password))
+                    val cBody = customerResp?.body()
+                    if (customerResp != null && customerResp.isSuccessful && cBody?.user != null) {
+                        val user = cBody.user
+                        confirmedCredential = cBody.success && cBody.profileToken.isLoginToken()
+                        val normalized = normalizeRole(user.role)
+                        serverRoles = setOf(normalized)
+                        Response.success(
+                            TokenResponse(
+                                access_token = cBody.profileToken ?: "session_${user.id}",
+                                token_type = "bearer",
+                                email = user.email,
+                                name = cBody.profile?.full_name ?: user.full_name ?: user.email.substringBefore("@"),
+                                role = normalized,
+                                wallet_balance = cBody.profile?.wallet_balance ?: 0.0
+                            )
+                        )
+                    } else if (customerResp != null) {
+                        errorMessage = when (customerResp.code()) {
+                            401, 403 -> "Invalid email or password."
+                            429 -> "Too many sign-in attempts. Please wait a moment and try again."
+                            else -> cBody?.detail ?: "Unable to sign in right now. Please try again."
+                        }
+                        legacyResponse
+                    } else {
+                        legacyResponse
+                    }
+                } else {
+                    if (!legacyResponse.isSuccessful) {
+                        errorMessage = when (legacyResponse.code()) {
+                            401, 403 -> "Invalid email or password."
+                            429 -> "Too many sign-in attempts. Please wait a moment and try again."
+                            404 -> "Sign-in service unavailable. Check your connection and try again."
+                            else -> "Unable to sign in (HTTP ${legacyResponse.code()})."
+                        }
+                    }
+                    legacyResponse
+                }
                 ensureActive()
                 response.authenticatedProfile { token, user ->
+                    val normalizedRole = normalizeRole(user.role)
+                    val resolvedRoles = (serverRoles + normalizedRole).filter { it in setOf("DRIVER", "OWNER", "ADMIN") }.toSet()
+                    serverRoles = resolvedRoles
+                    adminConfirmed = confirmedCredential && "ADMIN" in resolvedRoles
                     val repository = ParkingRepository(database, user.email)
                     val previous = repository.getProfile()
                     val current = user.copy(
+                        role = normalizedRole,
                         isBiometricEnabled = previous?.isBiometricEnabled ?: false,
                         vendorType = previous?.vendorType
                     )
-                    serverAdmin = user.role == "ADMIN"
-                    persistCredentials(token, user.email, serverAdmin)
+                    persistCredentials(token, user.email, resolvedRoles)
                     repository.saveProfile(current)
                     ensureActive()
                     // Only an explicit recovery followed by a new, verified login for this
@@ -420,8 +680,11 @@ class ParkingViewModel internal constructor(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: IOException) {
+                errorMessage = "Could not reach the server. Check your internet connection."
             } catch (error: Exception) {
                 if (handleSessionFailure(error, discard = true)) {
+                    _isAuthLoading.value = false
                     onResult(null)
                     return@launch
                 }
@@ -429,66 +692,154 @@ class ParkingViewModel internal constructor(
                     clearCredentials()
                 } catch (cleanup: StorageException) {
                     handleSessionFailure(cleanup)
+                    _isAuthLoading.value = false
                     onResult(null)
                     return@launch
                 }
+                errorMessage = "Sign-in failed. Please try again."
             }
             ensureActive()
+            _isAuthLoading.value = false
             profile?.let { signedIn ->
-                activate(signedIn, serverAdmin)
+                _authError.value = null
+                activate(signedIn, serverRoles.ifEmpty { setOf(normalizeRole(signedIn.role)) }, adminConfirmed)
                 onResult(signedIn)
                 return@launch
             }
-
-            // Secure local fallback validation for standard Hackathon/Auditing seed accounts
-            val isSeedAccount = when (trimmedEmail) {
-                "opacly.main.1@gmail.com", "demo.admin@demo.io", "customer@demo.io", "vendor@demo.io" -> true
-                else -> false
-            }
-            if (isSeedAccount) {
-                val mockRole = when (trimmedEmail) {
-                    "opacly.main.1@gmail.com" -> "ADMIN"
-                    "demo.admin@demo.io" -> "ADMIN"
-                    "customer@demo.io" -> "DRIVER"
-                    "vendor@demo.io" -> "OWNER"
-                    else -> "DRIVER"
-                }
-                val displayName = when (trimmedEmail) {
-                    "opacly.main.1@gmail.com" -> "Primary Administrator"
-                    "demo.admin@demo.io" -> "Demo Administrator"
-                    "customer@demo.io" -> "Demo Customer"
-                    "vendor@demo.io" -> "Demo Vendor"
-                    else -> "User"
-                }
-                try {
-                    credentials { tokens.save("mock_token_${trimmedEmail}") }
-                } catch (error: StorageException) {
-                    handleSessionFailure(error, discard = true)
-                    onResult(null)
-                    return@launch
-                }
-                val demoAccount = "demo:$trimmedEmail"
-                val demo = ParkingRepository(database, demoAccount)
-                demo.seedDemoPrototypeIfEmpty()
-                demo.saveProfile(UserProfile(
-                    email = demoAccount,
-                    name = displayName,
-                    role = mockRole,
-                    walletBalance = if (trimmedEmail == "customer@demo.io") 1500.0 else 0.0
-                ))
-                ensureActive()
-                _isUsingMockBackend.value = true
-            }
+            _authError.value = errorMessage ?: "Invalid email or password."
             onResult(null)
+        }
+    }
+
+    /**
+     * Local sandbox preview login strictly gated to debug builds (`BuildConfig.DEBUG`).
+     */
+    fun loginDebugDemo(email: String, onResult: (UserProfile?) -> Unit) {
+        if (!BuildConfig.DEBUG || !featurePolicy.value.quickFill) {
+            _authError.value = "Demo accounts are unavailable."
+            onResult(null)
+            return
+        }
+        val trimmedEmail = email.trim()
+        val mockRole = when (trimmedEmail) {
+            "opacly.main.1@gmail.com", "demo.admin@demo.io" -> "ADMIN"
+            "vendor@demo.io" -> "OWNER"
+            "customer@demo.io" -> "DRIVER"
+            else -> {
+                onResult(null)
+                return
+            }
+        }
+        val displayName = when (trimmedEmail) {
+            "opacly.main.1@gmail.com" -> "Primary Administrator"
+            "demo.admin@demo.io" -> "Demo Administrator"
+            "vendor@demo.io" -> "Demo Vendor"
+            else -> "Demo Customer"
+        }
+        resetSession()
+        sessionScope.launch {
+            val demoAccount = "demo:$trimmedEmail"
+            val demo = ParkingRepository(database, demoAccount)
+            demo.seedDemoPrototypeIfEmpty()
+            val demoProfile = UserProfile(
+                email = demoAccount,
+                name = displayName,
+                role = mockRole,
+                walletBalance = if (trimmedEmail == "customer@demo.io") 1500.0 else 0.0
+            )
+            demo.saveProfile(demoProfile)
+            ensureActive()
+            _isUsingMockBackend.value = true
+            activate(demoProfile, setOf(mockRole))
+            onResult(demoProfile)
+        }
+    }
+
+    fun requestPasswordReset(email: String, onResult: (Boolean, String) -> Unit) {
+        val trimmed = email.trim().lowercase()
+        val emailRegex = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+        if (!emailRegex.matches(trimmed)) {
+            onResult(false, "Enter a valid email address to reset your password.")
+            return
+        }
+        if (_isAuthLoading.value) return
+        _isAuthLoading.value = true
+        sessionScope.launch {
+            val result = try {
+                val platform = withContext(Dispatchers.IO) { platformService }
+                if (platform == null) {
+                    false to "Password reset is unavailable right now."
+                } else {
+                    val primary = platform.requestPasswordReset(PasswordResetRequest(trimmed))
+                    val response = if (primary.code() == 404) {
+                        platform.forgotPassword(PasswordResetRequest(trimmed))
+                    } else {
+                        primary
+                    }
+                    when {
+                        response.isSuccessful -> {
+                            true to "If an account exists for $trimmed, password reset instructions have been sent."
+                        }
+                        response.code() == 429 -> {
+                            false to "Too many reset requests. Please wait a few minutes before retrying."
+                        }
+                        else -> {
+                            false to (response.body()?.detail ?: "Unable to process password reset right now.")
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                false to "Check your internet connection and try again."
+            } catch (_: Exception) {
+                false to "Unable to reach the reset service."
+            }
+            _isAuthLoading.value = false
+            onResult(result.first, result.second)
         }
     }
 
     internal fun registerUser(request: RegisterRequest, onResult: (RegistrationResult) -> Unit) {
         sessionScope.launch {
             val result = try {
-                submitRegistration(request) {
+                submitRegistration(request) { submitted ->
                     val client = withContext(Dispatchers.IO) { service }
-                    client.register(it)
+                    val legacyResp = client.register(submitted)
+                    if (legacyResp.code() == 404 && submitted.role == "DRIVER") {
+                        val platform = withContext(Dispatchers.IO) { platformService }
+                            ?: return@submitRegistration legacyResp
+                        if (!PasswordPolicy.validate(submitted.password).isValid) {
+                            return@submitRegistration Response.error(
+                                422,
+                                okhttp3.ResponseBody.create(null, "{}")
+                            )
+                        }
+                        val signupResp = platform.signupCustomer(
+                            CustomerSignupRequest(
+                                full_name = submitted.name,
+                                email = submitted.email.lowercase(),
+                                password = submitted.password
+                            )
+                        )
+                        val body = signupResp.body()
+                        if (signupResp.isSuccessful && body?.success == true) {
+                            Response.success(
+                                RegisterResponse(
+                                    success = true,
+                                    message = "Account created",
+                                    email = body.user?.email ?: submitted.email
+                                )
+                            )
+                        } else {
+                            Response.error(
+                                signupResp.code().coerceAtLeast(400),
+                                okhttp3.ResponseBody.create(null, "{}")
+                            )
+                        }
+                    } else {
+                        legacyResp
+                    }
                 }
             } catch (error: ApiInitializationException) {
                 handleSessionFailure(error)
@@ -496,8 +847,11 @@ class ParkingViewModel internal constructor(
                 return@launch
             }
             ensureActive()
-            if (result == RegistrationResult.CREATED && _sessionFailure.value == SessionFailure.ApiInitialization) {
-                _sessionFailure.value = null
+            if (result == RegistrationResult.CREATED) {
+                if (_sessionFailure.value == SessionFailure.ApiInitialization) {
+                    _sessionFailure.value = null
+                }
+                sessionScope.launch { recordDeviceConsentProof(request.email.trim().lowercase()) }
             }
             onResult(result)
         }
@@ -525,14 +879,87 @@ class ParkingViewModel internal constructor(
     }
 
     fun deleteAdminUser(email: String, onResult: (Boolean, String) -> Unit) {
+        if (email.equals(userProfile.value?.email, ignoreCase = true)) {
+            onResult(false, "You cannot delete your active session account here.")
+            return
+        }
         admin.deleteUser(email, onResult)
     }
 
-    fun switchRole(role: String) {
+    fun switchRole(role: String): Boolean {
+        val normalized = normalizeRole(role)
+        if (normalized !in _allowedRoles.value || normalized !in setOf("DRIVER", "OWNER", "ADMIN")) {
+            _mutationError.value = "You are not authorized to access the $normalized portal."
+            return false
+        }
         withAccount { repository ->
             val current = repository.getProfile() ?: return@withAccount
-            repository.saveProfile(current.copy(role = role))
+            val updated = current.copy(role = normalized)
+            repository.saveProfile(updated)
+            if (activeRepository === repository) {
+                _sessionStatus.value = if (biometricState.value.locked) {
+                    SessionStatus.Locked
+                } else {
+                    SessionStatus.Verified(updated, _allowedRoles.value)
+                }
+            }
         }
+        return true
+    }
+
+    fun markNotificationRead(id: Long) {
+        withAccount { repository ->
+            repository.markNotificationRead(id)
+            val platform = platformService
+            if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+                runCatching { platform.markNotificationRead(id.toString()) }
+            }
+        }
+    }
+
+    private fun refreshMarketplaceListings(repository: ParkingRepository) {
+        val platform = platformService ?: return
+        if (!_isOnline.value || _isUsingMockBackend.value) return
+        marketplaceRefresh = sessionScope.launch {
+            try {
+                val spotsResp = withContext(Dispatchers.IO) { platform.getSpots() }
+                ensureActive()
+                if (spotsResp.isSuccessful) {
+                    val mapped = spotsResp.body()?.allSpots().orEmpty().map { spot ->
+                        spot.toParkingListing()
+                    }
+                    if (mapped.isNotEmpty()) {
+                        repository.upsertListings(mapped)
+                    }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Exception) {
+                // Keep cached Room listings when offline
+            }
+        }
+    }
+
+    private fun SpotDto.toParkingListing(): ParkingListing {
+        val resolvedRate = price_per_hour?.takeIf { it.isFinite() && it > 0.0 }
+            ?: rate_minor?.let { it / 100.0 }?.takeIf { it.isFinite() && it > 0.0 }
+            ?: 50.0
+        val resolvedCapacity = (capacity ?: total_slots).coerceAtLeast(1)
+        val resolvedAvailable = available_slots.coerceIn(0, resolvedCapacity)
+        return ParkingListing(
+            id = id,
+            accountId = "",
+            name = name,
+            address = address,
+            latitude = latitude,
+            longitude = longitude,
+            ratePerHour = resolvedRate,
+            totalSlots = resolvedCapacity,
+            availableSlots = resolvedAvailable,
+            isAiPricingEnabled = ai_enabled,
+            originalRate = resolvedRate,
+            isPublic = true
+        )
     }
 
     internal suspend fun serveBiometrics(verifier: BiometricVerifier) = biometrics.serve(verifier)
@@ -564,27 +991,56 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    fun addVehicle(licensePlate: String, type: String) {
-        withAccount { it.addVehicle(Vehicle(licensePlate, type)) }
+    fun addVehicle(licensePlate: String, type: String): Boolean {
+        val normalizedPlate = licensePlate.trim().uppercase()
+        if (!Regex("^[A-Z0-9-]{4,15}$").matches(normalizedPlate)) {
+            _mutationError.value = "Enter a valid license plate (4 to 15 letters, numbers, or hyphens)."
+            return false
+        }
+        if (_vehicles.value.any { it.licensePlate.equals(normalizedPlate, ignoreCase = true) }) {
+            _mutationError.value = "Vehicle $normalizedPlate is already registered."
+            return false
+        }
+        val normalizedType = type.trim().ifBlank { "Car" }
+        _mutationError.value = null
+        withAccount { repository ->
+            repository.addVehicle(Vehicle(licensePlate = normalizedPlate, type = normalizedType))
+            val platform = platformService
+            if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+                runCatching {
+                    platform.addVehicle(CreateVehicleRequest(normalizedPlate, normalizedType))
+                }
+            }
+        }
+        return true
     }
 
-    fun deleteVehicle(vehicle: Vehicle) {
-        withAccount { it.deleteVehicle(vehicle) }
+    fun deleteVehicle(vehicle: Vehicle, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
+        withAccount { repository ->
+            val inUseLocally = _bookings.value.any {
+                it.vehicleNo.equals(vehicle.licensePlate, ignoreCase = true) &&
+                    (it.status == "PENDING" || it.status == "ACTIVE")
+            }
+            if (inUseLocally || repository.hasActiveBookingForVehicle(vehicle.licensePlate)) {
+                val msg = "Cannot remove ${vehicle.licensePlate} while it has a pending or active booking."
+                _mutationError.value = msg
+                onResult(false, msg)
+                return@withAccount
+            }
+            _mutationError.value = null
+            repository.deleteVehicle(vehicle)
+            onResult(true, null)
+        }
     }
 
     fun clearMutationError() {
         _mutationError.value = null
     }
 
-    private suspend fun <T : Any> ParkingRepository.runMutation(
-        blocked: () -> String? = { null },
-        action: suspend () -> Result<T>
-    ): T? {
+    private suspend fun <T : Any> ParkingRepository.runMutation(action: suspend () -> Result<T>): T? {
         if (activeRepository !== this || !_mutationPending.compareAndSet(false, true)) return null
         try {
-            blocked()?.let { _mutationError.value = it; return null }
             if (!biometrics.authorizeAction() || activeRepository !== this) return null
-            blocked()?.let { _mutationError.value = it; return null }
             val result = action()
             if (activeRepository !== this) return null
             _mutationError.value = result.exceptionOrNull()?.message
@@ -600,156 +1056,628 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    fun reserveSlot(
-        parkingId: String, vehicleNo: String, fromTime: String, toTime: String,
-        amount: Double, isEscrow: Boolean = featurePolicy.value.escrow, onComplete: (Long) -> Unit
-    ) {
-        withAccount { repository ->
-            repository.runMutation(blocked = {
-                val policy = featurePolicy.value
-                when {
-                    !policy.canReserve -> "New reservations are paused. Try again later."
-                    isEscrow && !policy.escrow -> "Escrow is unavailable. Review your payment choice."
-                    else -> null
+    fun startUpiWalletTopup(amount: Double, onPaymentUrlReady: (String) -> Unit = {}) {
+        if (amount < 1.0 || amount > 100000.0) {
+            _upiCheckout.value = UpiCheckoutState(
+                amount = amount,
+                status = "failed",
+                error = "Enter an amount between ₹1 and ₹1,00,000."
+            )
+            return
+        }
+
+        upiPollingJob?.cancel()
+        sessionScope.launch {
+            val profile = userProfile.value
+            _upiCheckout.value = UpiCheckoutState(
+                amount = amount,
+                status = "pending",
+                isCreating = true
+            )
+            try {
+                val client = withContext(Dispatchers.IO) { platformService }
+                if (client == null) {
+                    _upiCheckout.value = UpiCheckoutState(
+                        amount = amount,
+                        status = "failed",
+                        error = "UPI payment service is not initialized."
+                    )
+                    return@launch
                 }
-            }) {
-                repository.createBooking(parkingId, vehicleNo, fromTime, toTime, amount, isEscrow)
-            }?.let(onComplete)
+                val response = client.createUpiOrder(
+                    CreateUpiOrderRequest(
+                        amount = amount,
+                        customer_name = profile?.name,
+                        customer_email = profile?.email,
+                        note = "OPACLY Wallet Top-up"
+                    )
+                )
+                ensureActive()
+                val body = response.body()
+                val orderData = body?.resolvedData()
+                val orderRef = orderData?.order_no ?: orderData?.client_order_id
+                if (!response.isSuccessful || orderData == null || orderRef.isNullOrBlank()) {
+                    _upiCheckout.value = UpiCheckoutState(
+                        amount = amount,
+                        status = "failed",
+                        error = body?.detail ?: body?.message ?: "Unable to start UPI payment right now."
+                    )
+                    return@launch
+                }
+
+                val paymentUrl = orderData.payment_url ?: orderData.checkout_url
+                val initialStatus = (orderData.status ?: "pending").lowercase()
+                _upiCheckout.value = UpiCheckoutState(
+                    orderNo = orderData.order_no,
+                    clientOrderId = orderData.client_order_id,
+                    amount = orderData.amount ?: amount,
+                    status = initialStatus,
+                    paymentUrl = paymentUrl
+                )
+                if (!paymentUrl.isNullOrBlank()) {
+                    onPaymentUrlReady(paymentUrl)
+                }
+                startUpiStatusPolling(orderRef)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!handleSessionFailure(e)) {
+                    _upiCheckout.value = UpiCheckoutState(
+                        amount = amount,
+                        status = "failed",
+                        error = "UPI payment service is temporarily unavailable."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startUpiStatusPolling(orderRef: String) {
+        upiPollingJob?.cancel()
+        upiPollingJob = sessionScope.launch {
+            while (isActive) {
+                delay(4000L)
+                val current = _upiCheckout.value ?: break
+                if (current.status in setOf("paid", "expired", "failed", "cancelled")) break
+
+                try {
+                    val client = withContext(Dispatchers.IO) { platformService } ?: break
+                    val resp = client.getUpiOrderStatus(orderRef)
+                    ensureActive()
+                    val nextStatus = resp.body()?.resolvedData()?.status?.lowercase()
+                    if (!nextStatus.isNullOrBlank()) {
+                        _upiCheckout.value = current.copy(status = nextStatus, error = null)
+                        if (nextStatus == "paid") {
+                            refreshRemoteWalletBalance()
+                            break
+                        }
+                        if (nextStatus in setOf("expired", "failed", "cancelled")) {
+                            break
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Keep polling gently until user dismisses or leaves session
+                }
+            }
+        }
+    }
+
+    fun dismissUpiCheckout() {
+        upiPollingJob?.cancel()
+        _upiCheckout.value = null
+    }
+
+    fun refreshRemoteWalletBalance() {
+        if (_isUsingMockBackend.value) return
+        withAccount { repository ->
+            try {
+                val client = withContext(Dispatchers.IO) { platformService } ?: return@withAccount
+                val resp = client.getWalletBalance()
+                val balance = resp.body()?.data?.balance
+                val current = repository.getProfile()
+                if (resp.isSuccessful && balance != null && current != null) {
+                    repository.saveProfile(current.copy(walletBalance = balance))
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun searchLocations(query: String) {
+        geocodeJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 3) {
+            _geocodeResults.value = emptyList()
+            return
+        }
+        geocodeJob = sessionScope.launch {
+            delay(450L)
+            _geocodeResults.value = GeocodingService.searchPlaces(trimmed)
+        }
+    }
+
+    private suspend fun recordDeviceConsentProof(userEmail: String) {
+        if (userEmail.isBlank()) return
+        try {
+            val rawDeviceInput = "${Build.BRAND}|${Build.MODEL}|${Build.FINGERPRINT}|$userEmail"
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(rawDeviceInput.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            val consentId = "cns-${UUID.randomUUID().toString().take(8)}"
+            val client = withContext(Dispatchers.IO) { platformService } ?: return
+            client.recordPrivacyConsent(
+                PrivacyConsentRequest(
+                    user_id = userEmail,
+                    consent_id = consentId,
+                    device_fingerprint = digest,
+                    policy_types = "terms,privacy,refund,cookies,security",
+                    purpose = "ACCOUNT_REGISTRATION_AND_PARKING_OPERATIONS",
+                    data_categories = "account,vehicle,booking,wallet",
+                    status = "GRANTED",
+                    version = "1.0",
+                    source = "ANDROID_APP"
+                )
+            )
+        } catch (_: Exception) {
+            // Non-blocking audit log
+        }
+    }
+
+    fun reserveSlot(
+        parkingId: String,
+        vehicleNo: String,
+        fromTime: String,
+        toTime: String,
+        amount: Double,
+        isEscrow: Boolean = featurePolicy.value.escrow,
+        onError: (String) -> Unit = {},
+        onComplete: (Long) -> Unit
+    ) {
+        fun blocked(): String? = when {
+            !featurePolicy.value.canReserve -> "New bookings are temporarily paused for maintenance."
+            isEscrow && !featurePolicy.value.escrow -> "Escrow is unavailable. Review your payment choice."
+            else -> null
+        }
+        blocked()?.let { msg ->
+            _mutationError.value = msg
+            onError(msg)
+            return
+        }
+        val cleanVehicle = vehicleNo.trim().uppercase()
+        if (cleanVehicle.isBlank()) {
+            val msg = "Add or select a registered vehicle before booking."
+            _mutationError.value = msg
+            onError(msg)
+            return
+        }
+        if (!amount.isFinite() || amount <= 0.0) {
+            val msg = "Invalid booking amount."
+            _mutationError.value = msg
+            onError(msg)
+            return
+        }
+        val listing = _parkingListings.value.find { it.id == parkingId }
+        if (listing != null && listing.availableSlots <= 0) {
+            val msg = "No parking slots remain at ${listing.name}."
+            _mutationError.value = msg
+            onError(msg)
+            return
+        }
+
+        withAccount { repository ->
+            val createdId = repository.runMutation {
+                // Recheck after biometric approval, before any server or Room write.
+                blocked()?.let { return@runMutation Result.failure(IllegalStateException(it)) }
+                val platform = platformService
+                if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+                    try {
+                        val serverResp = withContext(Dispatchers.IO) {
+                            platform.createBooking(
+                                idempotencyKey = UUID.randomUUID().toString(),
+                                request = CreateBookingRequest(
+                                    spot_id = parkingId,
+                                    duration_hours = kotlin.math.max(
+                                        1,
+                                        kotlin.math.round(amount / (listing?.ratePerHour?.takeIf { it > 0 } ?: amount)).toInt()
+                                    ),
+                                    vehicle_number = cleanVehicle,
+                                    payment_mode = if (isEscrow) "escrow" else "direct"
+                                )
+                            )
+                        }
+                        if (!serverResp.isSuccessful && serverResp.code() != 404) {
+                            val detail = serverResp.body()?.detail
+                                ?: when (serverResp.code()) {
+                                    409 -> "Selected bay is no longer available or duplicate booking exists."
+                                    402, 422 -> "Insufficient balance or invalid booking parameters."
+                                    401, 403 -> "Session expired. Sign in again to continue."
+                                    else -> "Booking rejected by server (HTTP ${serverResp.code()})."
+                                }
+                            return@runMutation Result.failure(IllegalStateException(detail))
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: IOException) {
+                        // Offline or unreachable backend: allow atomic Room ledger when explicitly permitted
+                    }
+                }
+                repository.createBooking(parkingId, cleanVehicle, fromTime, toTime, amount, isEscrow)
+            }
+            if (createdId != null) {
+                onComplete(createdId)
+            } else {
+                _mutationError.value?.let(onError)
+            }
         }
     }
 
     suspend fun checkInVehicle(bookingId: Long, enteredOtp: String): Boolean {
         val repository = activeRepository ?: return false
+        val code = enteredOtp.trim()
+        if (!GateCodeDecoder.isValidScannedGateCode(code)) {
+            _mutationError.value = "Scan a valid gate QR code or enter the 4-digit OTP."
+            return false
+        }
         return sessionScope.async {
-            repository.runMutation { repository.checkIn(bookingId, enteredOtp) } != null
+            repository.runMutation {
+                val platform = platformService
+                if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+                    try {
+                        val resp = withContext(Dispatchers.IO) {
+                            platform.checkInBooking(bookingId.toString(), GateVerifyRequest(code))
+                        }
+                        if (!resp.isSuccessful && resp.code() != 404) {
+                            val detail = resp.body()?.detail ?: "Check-in rejected by gate controller (HTTP ${resp.code()})."
+                            return@runMutation Result.failure(IllegalStateException(detail))
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: IOException) {
+                        // Offline gate verification falls back to Room transaction verification
+                    }
+                }
+                repository.checkIn(bookingId, code)
+            } != null
         }.await()
     }
 
     suspend fun checkOutVehicle(bookingId: Long, enteredOtp: String): Boolean {
         val repository = activeRepository ?: return false
+        val code = enteredOtp.trim()
+        if (!GateCodeDecoder.isValidScannedGateCode(code)) {
+            _mutationError.value = "Scan a valid gate QR code or enter the 4-digit OTP."
+            return false
+        }
         return sessionScope.async {
-            repository.runMutation { repository.checkOut(bookingId, enteredOtp) } != null
+            repository.runMutation {
+                val platform = platformService
+                if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+                    try {
+                        val resp = withContext(Dispatchers.IO) {
+                            platform.checkoutBooking(bookingId.toString(), GateVerifyRequest(code))
+                        }
+                        if (!resp.isSuccessful && resp.code() != 404) {
+                            val detail = resp.body()?.detail ?: "Checkout rejected by gate controller (HTTP ${resp.code()})."
+                            return@runMutation Result.failure(IllegalStateException(detail))
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: IOException) {
+                        // Offline checkout falls back to atomic Room escrow settlement
+                    }
+                }
+                repository.checkOut(bookingId, code)
+            } != null
         }.await()
     }
 
-    fun cancelBooking(bookingId: Long) {
+    fun cancelBooking(bookingId: Long, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
         withAccount { repository ->
-            repository.runMutation { repository.cancelBooking(bookingId) }
+            val ok = repository.runMutation {
+                val platform = platformService
+                if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+                    try {
+                        val resp = withContext(Dispatchers.IO) {
+                            platform.cancelBooking(bookingId.toString())
+                        }
+                        if (!resp.isSuccessful && resp.code() != 404) {
+                            return@runMutation Result.failure(
+                                IllegalStateException(resp.body()?.detail ?: "Unable to cancel booking (HTTP ${resp.code()}).")
+                            )
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: IOException) {
+                    }
+                }
+                repository.cancelBooking(bookingId)
+            } != null
+            onResult(ok, if (ok) null else _mutationError.value)
         }
     }
 
-    fun addListing(name: String, address: String, rate: Double, slots: Int, lat: Double, lng: Double) {
-        withAccount { repository ->
-            val id = "listing_" + System.currentTimeMillis()
-            val listing = ParkingListing(id, name, address, lat, lng, rate, slots, slots)
-            repository.addListing(listing)
+    fun addListing(
+        name: String,
+        address: String,
+        rate: Double,
+        slots: Int,
+        lat: Double,
+        lng: Double,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        val cleanName = name.trim()
+        val cleanAddress = address.trim()
+        if (cleanName.isBlank() || cleanAddress.isBlank()) {
+            val msg = "Facility name and address are required."
+            _mutationError.value = msg
+            onResult(false, msg)
+            return
         }
-    }
+        if (!rate.isFinite() || rate <= 0.0) {
+            val msg = "Enter a valid hourly rate greater than zero."
+            _mutationError.value = msg
+            onResult(false, msg)
+            return
+        }
+        if (slots !in 1..5000) {
+            val msg = "Slot capacity must be between 1 and 5000."
+            _mutationError.value = msg
+            onResult(false, msg)
+            return
+        }
+        if (!lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+            val msg = "Select a valid facility location."
+            _mutationError.value = msg
+            onResult(false, msg)
+            return
+        }
 
-    fun deleteListing(id: String) {
-        withAccount { it.deleteListing(id) }
-    }
-
-    // AI-Assisted dynamic pricing recommendation from Gemini Pro
-    fun getAiPricingRecommendation(listingId: String, onRecommendationReady: (String, Double) -> Unit) {
         withAccount { repository ->
-            if (!featurePolicy.value.pricing) return@withAccount
-            val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
-            _isChatLoading.value = true
-            
-            val prompt = """
-                We are running the smart parking network OPACLY in India.
-                For the facility '${listing.name}' located at '${listing.address}',
-                the current parking rate is ₹${listing.ratePerHour}/hr. 
-                The current occupancy level is ${listing.totalSlots - listing.availableSlots}/${listing.totalSlots} slots occupied.
-                
-                Please recommend a smart dynamic pricing rate for the next 4 hours based on:
-                1. High demand periods (rush hours, weekends, holidays).
-                2. Supply availability (${listing.availableSlots} available slots).
-                3. Suggested rate adjustment.
-                
-                Keep your recommendation extremely brief (max 3 sentences), and end your response exactly with:
-                "RECOMMENDED_RATE: <new_rate_number>"
-            """.trimIndent()
-
-            val systemInstruction = "You are OPACLY's AI parking pricing coordinator. You recommend fair dynamic pricing based on occupancy."
-            val recommendation = try {
-                chat(prompt, systemInstruction, "high_thinking")
-            } finally {
-                if (activeRepository === repository) _isChatLoading.value = false
-            }
-            currentCoroutineContext().ensureActive()
-            if (!featurePolicy.value.pricing || biometricState.value.locked) return@withAccount
-            
-            // Try to extract recommended rate from the text
-            var recommendedRate = listing.ratePerHour
-            val ratePattern = "RECOMMENDED_RATE:\\s*([0-9.]+)".toRegex()
-            val match = ratePattern.find(recommendation)
-            if (match != null) {
-                val extracted = match.groupValues[1].toDoubleOrNull()
-                if (extracted != null) {
-                    recommendedRate = extracted
+            var id = "listing_" + System.currentTimeMillis()
+            var finalRate = rate
+            var finalSlots = slots
+            val platform = platformService
+            if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+                try {
+                    val resp = withContext(Dispatchers.IO) {
+                        platform.createListing(
+                            CreateListingRequest(
+                                name = cleanName,
+                                address = cleanAddress,
+                                latitude = lat,
+                                longitude = lng,
+                                rate_minor = kotlin.math.round(rate * 100.0).toLong(),
+                                capacity = slots
+                            )
+                        )
+                    }
+                    if (!resp.isSuccessful && resp.code() != 404) {
+                        val msg = resp.body()?.detail ?: "Unable to create listing (HTTP ${resp.code()})."
+                        _mutationError.value = msg
+                        onResult(false, msg)
+                        return@withAccount
+                    }
+                    resp.body()?.listing?.let { created ->
+                        id = created.id
+                        finalRate = created.price_per_hour ?: ((created.rate_minor ?: kotlin.math.round(rate * 100).toLong()) / 100.0)
+                        finalSlots = created.capacity ?: created.total_slots
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: IOException) {
+                    val msg = "Connect to the internet to publish a new parking facility."
+                    _mutationError.value = msg
+                    onResult(false, msg)
+                    return@withAccount
                 }
             }
-
-            onRecommendationReady(recommendation, recommendedRate)
+            _mutationError.value = null
+            val listing = ParkingListing(
+                id = id,
+                name = cleanName,
+                address = cleanAddress,
+                latitude = lat,
+                longitude = lng,
+                ratePerHour = finalRate,
+                totalSlots = finalSlots,
+                availableSlots = finalSlots
+            )
+            repository.addListing(listing)
+            onResult(true, null)
         }
     }
 
-    fun saveDynamicPricing(listingId: String, newRate: Double) {
+    fun deleteListing(id: String, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
+        val repository = activeRepository
+        if (repository == null || parkingListings.value.none { it.id == id }) {
+            onResult(false, "This facility is unavailable. Refresh and try again.")
+            return
+        }
+        if (bookings.value.any { it.parkingId == id && (it.status == "PENDING" || it.status == "ACTIVE") }) {
+            val msg = "Cannot delete facility while bookings are pending or active."
+            _mutationError.value = msg
+            onResult(false, msg)
+            return
+        }
+        admin.deleteListing(
+            id,
+            send = {
+                val platform = platformService ?: throw IOException()
+                platform.deleteListing(id)
+            },
+            removeConfirmed = {
+                // An older directory response must not restore this row.
+                marketplaceRefresh?.cancel()
+                repository.deleteListing(id)
+            },
+            complete = { ok, message ->
+                _mutationError.value = message
+                onResult(ok, message)
+            }
+        )
+    }
+
+    fun getAiPricingRecommendation(
+        listingId: String,
+        onResult: (PricingSuggestion) -> Unit
+    ) {
+        if (!featurePolicy.value.pricing || biometricState.value.locked) {
+            onResult(PricingSuggestion(success = false, rationale = "", error = "AI pricing is currently disabled by administrator policy."))
+            return
+        }
+        val listing = parkingListings.value.find { it.id == listingId } ?: return
+        if (listingId in _pricingLoadingIds.value) return
+        val account = activeRepository ?: return
+        _pricingLoadingIds.value = _pricingLoadingIds.value + listingId
+        sessionScope.launch {
+            try {
+                if (!featurePolicy.value.pricing || biometricState.value.locked) return@launch
+                val suggestion = requestPricing(listing, platformService)
+                ensureActive()
+                if (featurePolicy.value.pricing && !biometricState.value.locked) onResult(suggestion)
+            } finally {
+                if (activeRepository === account) _pricingLoadingIds.value = _pricingLoadingIds.value - listingId
+            }
+        }
+    }
+
+    fun saveDynamicPricing(
+        listingId: String,
+        newRate: Double,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        if (!featurePolicy.value.pricing) {
+            val msg = "AI pricing is currently disabled by administrator policy."
+            _mutationError.value = msg
+            onResult(false, msg)
+            return
+        }
+        if (!newRate.isFinite() || newRate <= 0.0 || newRate > 10000.0) {
+            val msg = "Recommended rate must be greater than ₹0 and at most ₹10,000/hr."
+            _mutationError.value = msg
+            onResult(false, msg)
+            return
+        }
         withAccount { repository ->
-            if (!featurePolicy.value.pricing) return@withAccount
+            if (!featurePolicy.value.pricing) {
+                onResult(false, "AI pricing is currently disabled by administrator policy.")
+                return@withAccount
+            }
             val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
+            val platform = platformService
+            if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+                try {
+                    val resp = withContext(Dispatchers.IO) {
+                        platform.updateListing(
+                            listingId,
+                            UpdateListingRequest(
+                                rate_minor = kotlin.math.round(newRate * 100.0).toLong(),
+                                ai_enabled = true
+                            )
+                        )
+                    }
+                    if (!resp.isSuccessful && resp.code() != 404) {
+                        val msg = resp.body()?.detail ?: "Server rejected pricing update (HTTP ${resp.code()})."
+                        _mutationError.value = msg
+                        onResult(false, msg)
+                        return@withAccount
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: IOException) {
+                    val msg = "Connect to the internet to update facility pricing."
+                    _mutationError.value = msg
+                    onResult(false, msg)
+                    return@withAccount
+                }
+            }
+            _mutationError.value = null
             repository.updateListing(listing.copy(ratePerHour = newRate, isAiPricingEnabled = true))
+            onResult(true, null)
         }
     }
 
     fun disableDynamicPricing(listingId: String) {
         withAccount { repository ->
             val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
+            val platform = platformService
+            if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        platform.updateListing(
+                            listingId,
+                            UpdateListingRequest(
+                                rate_minor = kotlin.math.round(listing.originalRate * 100.0).toLong(),
+                                ai_enabled = false
+                            )
+                        )
+                    }
+                }
+            }
             repository.updateListing(listing.copy(ratePerHour = listing.originalRate, isAiPricingEnabled = false))
         }
     }
 
     // --- Gemini Chat Actions ---
     fun clearChat() {
-        val name = userProfile.value?.name ?: "Dharmendra"
+        chatJob?.cancel()
+        _isChatLoading.value = false
+        val name = userProfile.value?.name?.takeIf { it.isNotBlank() } ?: "there"
         _chatMessages.value = listOf(
             ChatMessage("Hi $name! I am your OPACLY AI Assistant. How can I help you discover, book, or manage parking slots today?", false)
         )
     }
 
     fun askGemini(prompt: String, mode: String = "low_latency") {
-        if (activeRepository == null || prompt.isBlank()) return
-        
-        val userMsg = ChatMessage(prompt, true)
+        if (activeRepository == null || prompt.isBlank() || _isChatLoading.value) return
+
+        val trimmedPrompt = prompt.trim()
+        val userMsg = ChatMessage(trimmedPrompt, true)
         _chatMessages.value = _chatMessages.value + userMsg
         _isChatLoading.value = true
-        val name = userProfile.value?.name ?: "Dharmendra Kumar"
+        val name = userProfile.value?.name?.takeIf { it.isNotBlank() } ?: "Driver"
 
-        sessionScope.launch {
-            val systemInstruction = """
-                You are the OPACLY assistant for smart parking in India.
-                Help drivers, parking operators, and administrators with booking discovery, OTP-verified entry and exit, escrow-protected payments, and wallet balances.
-                Keep replies clear, direct, and helpful.
-                Address $name directly.
-            """.trimIndent()
+        chatJob?.cancel()
+        chatJob = sessionScope.launch {
+            try {
+                val systemInstruction = """
+                    You are the OPACLY assistant for smart parking in India.
+                    Help drivers, parking operators, and administrators with booking discovery, OTP-verified entry and exit, escrow-protected payments, and wallet balances.
+                    Keep replies clear, direct, and helpful.
+                    Address $name directly.
+                """.trimIndent()
 
-            val reply = chat(prompt, systemInstruction, mode)
-            ensureActive()
+                val reply = chat(trimmedPrompt, systemInstruction, mode)
+                ensureActive()
 
-            val assistantMsg = ChatMessage(reply, false)
-            _chatMessages.value = _chatMessages.value + assistantMsg
-            _isChatLoading.value = false
+                val assistantMsg = ChatMessage(reply, false)
+                _chatMessages.value = _chatMessages.value + assistantMsg
+            } finally {
+                _isChatLoading.value = false
+            }
         }
     }
 }
 
-private suspend fun requestChat(prompt: String, instruction: String, mode: String) = when (mode) {
-    "high_thinking" -> GeminiService.getHighThinkingResponse(prompt, instruction)
-    "search" -> GeminiService.getSearchGroundingResponse(prompt, instruction, useMaps = false)
-    "maps" -> GeminiService.getSearchGroundingResponse(prompt, instruction, useMaps = true)
-    else -> GeminiService.getLowLatencyResponse(prompt, instruction)
+private suspend fun requestPlatformChat(
+    application: Application,
+    prompt: String,
+    instruction: String,
+    mode: String
+): String {
+    val platformApi = try {
+        RetrofitClient.getPlatformApi(application)
+    } catch (_: Exception) {
+        null
+    }
+    return GeminiService.chat(
+        mode = mode,
+        prompt = prompt,
+        systemInstruction = instruction,
+        platformApi = platformApi
+    ).message
 }
 
 internal enum class RegistrationResult(val message: String) {
@@ -820,4 +1748,14 @@ data class ChatMessage(
     val text: String,
     val isUser: Boolean,
     val timestamp: Long = System.currentTimeMillis()
+)
+
+data class UpiCheckoutState(
+    val orderNo: String? = null,
+    val clientOrderId: String? = null,
+    val amount: Double = 0.0,
+    val status: String = "pending",
+    val paymentUrl: String? = null,
+    val isCreating: Boolean = false,
+    val error: String? = null
 )

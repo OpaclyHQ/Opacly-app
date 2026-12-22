@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
+import io.opacly.app.data.PricingSuggestion
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
@@ -51,8 +52,9 @@ class FeaturePolicyViewModelTest {
     private lateinit var model: ParkingViewModel
     private lateinit var account: ParkingRepository
     private var snapshot: List<FeatureFlag>? = null
-    private val chatModes = mutableListOf<String>()
-    private val reply = CompletableDeferred<String>()
+    private val pricingRequests = mutableListOf<String>()
+    private val started = CompletableDeferred<Unit>()
+    private val reply = CompletableDeferred<Double>()
 
     private val tokens = object : SessionTokens {
         var value: String? = null
@@ -81,10 +83,14 @@ class FeaturePolicyViewModelTest {
                     val app = ApplicationProvider.getApplicationContext<Application>()
                     val database = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
                     account = ParkingRepository(database, email)
-                    model = ParkingViewModel(app, database, api, tokens) { _, _, mode ->
-                        chatModes.add(mode)
-                        reply.await()
-                    }
+                    model = ParkingViewModel(
+                        app, database, { api }, tokens,
+                        requestPricing = { listing, _ ->
+                            pricingRequests.add(listing.id)
+                            started.complete(Unit)
+                            PricingSuggestion(success = true, recommendedRateInr = reply.await(), rationale = "Test")
+                        }
+                    ) { _, _, _ -> error("Unexpected chat request") }
                     try {
                         withTimeout(20_000) {
                             val login = CompletableDeferred<UserProfile?>()
@@ -194,18 +200,21 @@ class FeaturePolicyViewModelTest {
     fun pricingGuardsBothRecommendationAndSave() = scenario(FeatureFlag("ai_pricing_enabled", false)) {
         addLot()
         val rate = CompletableDeferred<Double>()
-        model.getAiPricingRecommendation("lot") { _, value -> rate.complete(value) }
-        model.saveDynamicPricing("lot", 99.0)
+        val denied = CompletableDeferred<PricingSuggestion>()
+        model.getAiPricingRecommendation("lot") { denied.complete(it) }
+        assertFalse(denied.await().success)
+        val savedWhileDisabled = CompletableDeferred<Boolean>()
+        model.saveDynamicPricing("lot", 99.0) { success, _ -> savedWhileDisabled.complete(success) }
+        assertFalse(savedWhileDisabled.await())
         yield()
-        assertTrue(chatModes.isEmpty())
+        assertTrue(pricingRequests.isEmpty())
         assertFalse(account.parkingListings.first().single().isAiPricingEnabled)
-        assertFalse(rate.isCompleted)
 
         refresh(FeatureFlag("ai_pricing_enabled", true))
-        reply.complete("RECOMMENDED_RATE: 31.0")
-        model.getAiPricingRecommendation("lot") { _, value -> rate.complete(value) }
+        reply.complete(31.0)
+        model.getAiPricingRecommendation("lot") { rate.complete(requireNotNull(it.recommendedRateInr)) }
         assertEquals(31.0, rate.await(), 0.0)
-        assertEquals(listOf("high_thinking"), chatModes)
+        assertEquals(listOf("lot"), pricingRequests)
         model.saveDynamicPricing("lot", rate.await())
         val saved = model.parkingListings.first { it.single().isAiPricingEnabled }.single()
         assertEquals(31.0, saved.ratePerHour, 0.0)
@@ -215,11 +224,11 @@ class FeaturePolicyViewModelTest {
     fun maintenanceSuppressesRecommendationAlreadyInFlight() = scenario(FeatureFlag("ai_pricing_enabled", true)) {
         addLot()
         var delivered = false
-        model.getAiPricingRecommendation("lot") { _, _ -> delivered = true }
-        model.isChatLoading.first { it }
+        model.getAiPricingRecommendation("lot") { delivered = true }
+        started.await()
         refresh(FeatureFlag("maintenance_mode", true), FeatureFlag("ai_pricing_enabled", true))
-        reply.complete("RECOMMENDED_RATE: 42.0")
-        model.isChatLoading.first { !it }
+        reply.complete(42.0)
+        model.pricingLoadingIds.first { it.isEmpty() }
         assertFalse(delivered)
     }
 
