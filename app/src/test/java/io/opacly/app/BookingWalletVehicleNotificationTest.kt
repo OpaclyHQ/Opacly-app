@@ -82,7 +82,9 @@ class BookingWalletVehicleNotificationTest {
                             val signedIn = CompletableDeferred<UserProfile?>()
                             vm.loginUser("driver@example.test", "Pass123!") { signedIn.complete(it) }
                             assertNotNull(signedIn.await())
-                            vm.featureFlags.first { flags -> flags.any { it.name == "maintenance_mode" } }
+                            vm.featureFlags.first { flags ->
+                                flags.any { it.name == "maintenance_mode" && it.value == maintenanceMode }
+                            }
                             block(vm, db)
                         }
                     } finally {
