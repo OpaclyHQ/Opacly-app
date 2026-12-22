@@ -17,7 +17,9 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -30,17 +32,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.opacly.app.data.security.GateCodeDecoder
 import io.opacly.app.ui.components.GlassButton
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.theme.*
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,15 +68,9 @@ fun QrScannerScreen(
     var permanentlyDenied by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var cameraRetryNonce by remember { mutableStateOf(0) }
-    var inFlightCode by remember { mutableStateOf<String?>(null) }
+    var cameraPaused by remember { mutableStateOf(false) }
     var manualOtp by remember { mutableStateOf("") }
     var manualError by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(isVerifying) {
-        if (!isVerifying) {
-            inFlightCode = null
-        }
-    }
 
     val hasCameraHardware = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
@@ -98,8 +97,8 @@ fun QrScannerScreen(
         }
     }
 
-    BackHandler(enabled = !isVerifying) {
-        onBack()
+    BackHandler {
+        if (!isVerifying) onBack()
     }
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -147,6 +146,8 @@ fun QrScannerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -239,11 +240,13 @@ fun QrScannerScreen(
                         }
                     }
                     else -> {
-                        key(cameraRetryNonce) {
+                        key(cameraRetryNonce, lifecycleOwner) {
                             var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+                            val active = remember { AtomicBoolean(true) }
 
                             DisposableEffect(lifecycleOwner) {
                                 onDispose {
+                                    active.set(false)
                                     try {
                                         boundProvider?.unbindAll()
                                     } catch (_: Throwable) {
@@ -256,6 +259,7 @@ fun QrScannerScreen(
                                     val previewView = PreviewView(ctx)
                                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                                     cameraProviderFuture.addListener({
+                                        if (!active.get()) return@addListener
                                         try {
                                             val cameraProvider = cameraProviderFuture.get()
                                             boundProvider = cameraProvider
@@ -270,11 +274,18 @@ fun QrScannerScreen(
                                                         processCameraFrame(
                                                             imageProxy = imageProxy,
                                                             reader = qrReader,
-                                                            shouldDecode = { !latestIsVerifying && inFlightCode == null },
+                                                            shouldDecode = {
+                                                                active.get() && !latestIsVerifying &&
+                                                                    !cameraPaused && manualOtp.isEmpty()
+                                                            },
                                                             onDecoded = { decoded ->
                                                                 ContextCompat.getMainExecutor(ctx).execute {
-                                                                    if (!latestIsVerifying && inFlightCode == null) {
-                                                                        inFlightCode = decoded
+                                                                    if (active.get() && !latestIsVerifying &&
+                                                                        !cameraPaused && manualOtp.isEmpty() &&
+                                                                        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                                                                    ) {
+                                                                        // A rejected frame must never submit again automatically.
+                                                                        cameraPaused = true
                                                                         latestOnCodeScanned(decoded)
                                                                     }
                                                                 }
@@ -319,6 +330,19 @@ fun QrScannerScreen(
                 }
             }
 
+            if (cameraPaused && !isVerifying && hasCameraPermission && hasCameraHardware && cameraError == null) {
+                TextButton(
+                    onClick = {
+                        manualOtp = ""
+                        manualError = null
+                        cameraPaused = false
+                    },
+                    modifier = Modifier.testTag("retry_gate_scan")
+                ) {
+                    Text("Scan again")
+                }
+            }
+
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "Or enter 4-digit gate OTP",
@@ -337,7 +361,8 @@ fun QrScannerScreen(
                         manualError = null
                     },
                     placeholder = { Text("Enter 4-digit gate pass code", fontFamily = JetBrainsMonoFontFamily) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation(),
                     isError = manualError != null,
                     shape = OpaclyShapes.InputShape,
                     singleLine = true,
@@ -364,7 +389,8 @@ fun QrScannerScreen(
                             manualError = "Enter all 4 digits of your gate OTP."
                         } else {
                             manualError = null
-                            inFlightCode = normalized
+                            manualOtp = ""
+                            cameraPaused = true
                             onCodeScanned(normalized)
                         }
                     },

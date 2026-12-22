@@ -46,33 +46,40 @@ fun BookingSetupScreen(
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
+    val escrowSupported by viewModel.bookingEscrowSupported.collectAsStateWithLifecycle()
 
-    val liveListing = listings.find { it.id == listing.id } ?: listing
+    val liveListing = listings.find { it.id == listing.id }
     val bookingAccount = remember { profile?.email }
-    if (bookingAccount == null || bookingAccount != profile?.email ||
-        (!liveListing.isPublic && liveListing.accountId != bookingAccount)
-    ) {
+    if (bookingAccount == null || bookingAccount != profile?.email) {
         LaunchedEffect(Unit) { onBack() }
+        return
+    }
+    if (liveListing == null || (!liveListing.isPublic && liveListing.accountId != bookingAccount) ||
+        !liveListing.ratePerHour.isFinite() || liveListing.ratePerHour <= 0
+    ) {
+        AlertDialog(
+            onDismissRequest = onBack,
+            title = { Text("Parking space unavailable") },
+            text = { Text("Choose a current listing and review the price before booking.") },
+            confirmButton = { TextButton(onClick = onBack) { Text("Back to Explore") } }
+        )
         return
     }
 
     MutationFeedback(viewModel)
     val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
 
-    var selectedVehicle by remember { mutableStateOf("") }
+    var selectedVehicle by remember { mutableStateOf(vehicles.firstOrNull()?.licensePlate.orEmpty()) }
     var selectedHours by remember { mutableIntStateOf(2) }
+    var reviewedRate by remember { mutableDoubleStateOf(listing.ratePerHour) }
 
     LaunchedEffect(vehicles) {
-        val currentStillExists = vehicles.any { it.licensePlate == selectedVehicle }
-        selectedVehicle = when {
-            vehicles.isEmpty() -> ""
-            !currentStillExists -> vehicles.first().licensePlate
-            else -> selectedVehicle
-        }
+        // Removing the chosen vehicle must not silently transfer consent to another plate.
+        if (vehicles.none { it.licensePlate == selectedVehicle }) selectedVehicle = ""
     }
 
     val totalAmount = liveListing.ratePerHour * selectedHours
-    val hasAvailableSlots = liveListing.availableSlots > 0
+    val hasAvailableSlots = liveListing.availableSlots in 1..liveListing.totalSlots
 
     Column(
         modifier = Modifier
@@ -90,7 +97,7 @@ fun BookingSetupScreen(
                 )
             },
             navigationIcon = {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, enabled = !pending) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
@@ -138,7 +145,7 @@ fun BookingSetupScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "${liveListing.availableSlots}/${liveListing.totalSlots} slots available",
+                            text = if (liveListing.isPublic && hasAvailableSlots) "Available" else "${liveListing.availableSlots}/${liveListing.totalSlots} slots available",
                             fontFamily = InterFontFamily,
                             fontSize = 12.sp,
                             color = colors.textSecondary
@@ -195,7 +202,7 @@ fun BookingSetupScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { selectedVehicle = vehicle.licensePlate },
+                            .clickable(enabled = !pending) { selectedVehicle = vehicle.licensePlate },
                         shape = OpaclyShapes.CardShape,
                         color = colors.surfaceDefault,
                         border = BorderStroke(
@@ -233,6 +240,7 @@ fun BookingSetupScreen(
                             }
                             RadioButton(
                                 selected = isSelected,
+                                enabled = !pending,
                                 onClick = { selectedVehicle = vehicle.licensePlate },
                                 colors = RadioButtonDefaults.colors(selectedColor = colors.interactiveDefault)
                             )
@@ -257,7 +265,7 @@ fun BookingSetupScreen(
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { selectedHours = hrs },
+                            .clickable(enabled = !pending) { selectedHours = hrs },
                         shape = OpaclyShapes.ButtonShapeSmall,
                         color = if (isSelected) colors.interactiveDefault else colors.surfaceDefault,
                         border = BorderStroke(1.dp, if (isSelected) colors.interactiveDefault else colors.borderDefault)
@@ -278,23 +286,29 @@ fun BookingSetupScreen(
                 }
             }
 
-            ReservationPaymentControls(
-                policy = policy,
-                pending = pending,
-                hasVehicle = selectedVehicle.isNotBlank() && vehicles.any { it.licensePlate == selectedVehicle },
-                walletBalance = profile?.walletBalance ?: 0.0,
-                totalAmount = totalAmount,
-                hasAvailableSlots = hasAvailableSlots
-            ) { useEscrow ->
-                viewModel.reserveSlot(
-                    parkingId = liveListing.id,
-                    vehicleNo = selectedVehicle,
-                    fromTime = "Now",
-                    toTime = "+$selectedHours hrs",
-                    amount = totalAmount,
-                    isEscrow = useEscrow,
-                    onComplete = onBookingConfirmed
-                )
+            if (reviewedRate != liveListing.ratePerHour) {
+                Text("The hourly rate changed. Review the new total before continuing.", color = colors.sysWarning)
+                TextButton(enabled = !pending, onClick = { reviewedRate = liveListing.ratePerHour }) {
+                    Text("Review total of ₹${String.format(Locale.US, "%.2f", totalAmount)}")
+                }
+            } else key(selectedVehicle, selectedHours, reviewedRate) {
+                ReservationPaymentControls(
+                    policy = policy.copy(escrow = policy.escrow && escrowSupported),
+                    pending = pending,
+                    hasVehicle = selectedVehicle.isNotBlank() && vehicles.any { it.licensePlate == selectedVehicle },
+                    walletBalance = profile?.walletBalance ?: 0.0,
+                    totalAmount = totalAmount,
+                    hasAvailableSlots = hasAvailableSlots
+                ) { useEscrow ->
+                    viewModel.reserveSlot(
+                        parkingId = liveListing.id,
+                        vehicleNo = selectedVehicle,
+                        durationHours = selectedHours,
+                        amount = totalAmount,
+                        isEscrow = useEscrow,
+                        onComplete = onBookingConfirmed
+                    )
+                }
             }
         }
     }
@@ -315,6 +329,7 @@ internal fun ReservationPaymentControls(
     var directPayment by remember(policy.escrow) { mutableStateOf(false) }
     val isBalanceSufficient = walletBalance >= totalAmount
     val canConfirm = policy.canReserve && !pending && hasAvailableSlots && hasVehicle &&
+        totalAmount.isFinite() && totalAmount > 0 &&
         isBalanceSufficient && (policy.escrow || directPayment)
     Surface(
         color = colors.interactiveDefault.copy(alpha = 0.08f),
@@ -384,6 +399,7 @@ internal fun ReservationPaymentControls(
         val amount = String.format(Locale.US, "%.2f", totalAmount)
         Text(
             text = when {
+                pending -> "Confirming with server..."
                 !hasAvailableSlots -> "No Slots Available"
                 !policy.escrow || directPayment -> "Pay directly (₹$amount)"
                 else -> "Confirm Reservation (₹$amount)"
@@ -404,6 +420,11 @@ fun DriverBookingsScreen(
     val colors = OpaclyTheme.colors
     val bookings by viewModel.bookings.collectAsStateWithLifecycle()
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
+    val refreshing by viewModel.bookingsRefreshing.collectAsStateWithLifecycle()
+    val syncError by viewModel.bookingSyncError.collectAsStateWithLifecycle()
+    val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
+
+    LaunchedEffect(viewModel) { viewModel.refreshBookings() }
 
     Column(
         modifier = Modifier
@@ -412,22 +433,39 @@ fun DriverBookingsScreen(
             .imePadding()
             .padding(16.dp)
     ) {
-        Text(
-            text = "My Bookings",
-            fontFamily = GeistFontFamily,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            color = colors.textPrimary
-        )
-        Text(
-            text = "Active passes, entry/exit OTPs, and past reservations.",
-            fontFamily = InterFontFamily,
-            fontSize = 13.sp,
-            color = colors.textSecondary
-        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "My Bookings",
+                fontFamily = GeistFontFamily,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = viewModel::refreshBookings,
+                enabled = !refreshing && !pending,
+                modifier = Modifier.testTag("refresh_bookings")
+            ) {
+                Text(if (syncError == null) "Refresh" else "Retry")
+            }
+        }
+        if (refreshing) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        } else if (syncError != null) {
+            Text(syncError.orEmpty(), color = colors.sysError, fontFamily = InterFontFamily)
+            if (bookings.isNotEmpty()) Text("Showing saved bookings.", color = colors.textSecondary)
+        } else {
+            Text(
+                text = "Scan a code at the gate to verify entry or exit.",
+                fontFamily = InterFontFamily,
+                fontSize = 13.sp,
+                color = colors.textSecondary
+            )
+        }
         Spacer(modifier = Modifier.height(16.dp))
 
-        if (bookings.isEmpty()) {
+        if (bookings.isEmpty() && !refreshing && syncError == null) {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier
@@ -463,7 +501,8 @@ fun DriverBookingsScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(bookings, key = { it.id }) { booking ->
-                    val listingName = listings.find { it.id == booking.parkingId }?.name ?: booking.parkingId
+                    val listingName = listings.find { it.id == booking.parkingId }?.name
+                        ?: booking.parkingName.ifBlank { booking.parkingId }
                     BookingCard(
                         booking = booking,
                         listingName = listingName,
@@ -486,6 +525,8 @@ fun BookingCard(
     onScanExit: () -> Unit
 ) {
     val colors = OpaclyTheme.colors
+    val serverId = booking.serverId?.takeIf { it > 0L }
+    val paid = booking.paymentStatus.equals("paid", ignoreCase = true)
     val statusColor = when (booking.status) {
         "PENDING" -> colors.sysWarning
         "ACTIVE" -> colors.sysSuccess
@@ -496,7 +537,7 @@ fun BookingCard(
     val escrowLabel = when (booking.status) {
         "PENDING", "ACTIVE" -> "ESCROW LOCKED"
         "COMPLETED" -> "ESCROW SETTLED"
-        "CANCELLED" -> "ESCROW REFUNDED"
+        "CANCELLED" -> if (booking.paymentStatus == "refunded") "ESCROW REFUNDED" else "REFUND UNCONFIRMED"
         else -> "ESCROW"
     }
 
@@ -518,11 +559,20 @@ fun BookingCard(
                     color = colors.textPrimary
                 )
                 Text(
-                    text = "${booking.vehicleNo} • ${booking.fromTime} to ${booking.toTime}",
+                    text = listOfNotNull(
+                        serverId?.let { "Booking #$it" } ?: "Archived booking",
+                        booking.vehicleNo.takeIf { it.isNotBlank() }
+                    ).joinToString(" • "),
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
                     color = colors.textSecondary,
                     modifier = Modifier.padding(top = 2.dp)
+                )
+                Text(
+                    text = "${booking.fromTime} to ${booking.toTime}",
+                    fontFamily = InterFontFamily,
+                    fontSize = 12.sp,
+                    color = colors.textSecondary
                 )
             }
 
@@ -556,7 +606,7 @@ fun BookingCard(
                 fontWeight = FontWeight.Bold,
                 color = colors.textPrimary
             )
-            if (booking.isEscrow) {
+            if (booking.isEscrow && (serverId == null || paid || booking.paymentStatus == "refunded")) {
                 Surface(
                     shape = OpaclyShapes.BadgeShape,
                     color = statusColor.copy(alpha = 0.1f)
@@ -575,58 +625,37 @@ fun BookingCard(
 
         if (booking.status == "PENDING" || booking.status == "ACTIVE") {
             val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
+            val refreshing by viewModel.bookingsRefreshing.collectAsStateWithLifecycle()
             Spacer(modifier = Modifier.height(12.dp))
-            Surface(
-                color = colors.surfaceElevated,
-                shape = OpaclyShapes.InputShape,
-                border = BorderStroke(1.dp, colors.borderDefault),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (booking.status == "PENDING") "ENTRY OTP" else "EXIT OTP",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textSecondary
-                    )
-                    Text(
-                        text = if (booking.status == "PENDING") booking.entryOtp else booking.exitOtp,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp,
-                        color = colors.brandPurpleText
-                    )
-                }
+            if (serverId == null) {
+                Text("No server confirmation. Refresh your bookings.", color = colors.sysWarning)
+                return@GlassCard
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
+            if (!paid) {
+                Text("Gate access requires confirmed payment. Refresh your bookings.", color = colors.sysWarning)
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (pending) {
+                if (pending || refreshing) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 } else if (booking.status == "PENDING") {
-                    GlassButton(
-                        text = "Scan Entry QR",
-                        onClick = onScanEntry,
-                        containerColor = colors.interactiveDefault,
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (paid) {
+                        GlassButton(
+                            text = "Scan Entry QR",
+                            onClick = onScanEntry,
+                            containerColor = colors.interactiveDefault,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     GlassButton(
                         text = "Cancel",
                         onClick = { viewModel.cancelBooking(booking.id) },
                         isOutlined = true,
                         modifier = Modifier.weight(0.7f)
                     )
-                } else {
+                } else if (paid) {
                     GlassButton(
                         text = "Scan Exit QR",
                         onClick = onScanExit,

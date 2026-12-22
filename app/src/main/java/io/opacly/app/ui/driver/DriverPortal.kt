@@ -403,8 +403,11 @@ fun ExploreMapScreen(
         }
     }
 
-    val selectedListing = remember(listings, selectedListingId) {
-        selectedListingId?.let { id -> listings.find { it.id == id } }
+    val selectedListing = remember(filteredListings, selectedListingId) {
+        selectedListingId?.let { id -> filteredListings.find { it.id == id } }
+    }
+    LaunchedEffect(selectedListingId, selectedListing) {
+        if (selectedListing == null) selectedListingId = null
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -633,7 +636,7 @@ fun ExploreMapScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "${listing.availableSlots}",
+                                text = if (listing.isPublic && listing.availableSlots > 0) "✓" else "${listing.availableSlots}",
                                     fontFamily = GeistFontFamily,
                                     color = if (isSelected) colors.brandChartreuse else Color.White,
                                     fontSize = 13.sp,
@@ -700,7 +703,8 @@ fun ExploreMapScreen(
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
         ) {
             selectedListing?.let { listing ->
-                val hasSlots = listing.availableSlots > 0
+                val hasSlots = listing.availableSlots in 1..listing.totalSlots &&
+                    listing.ratePerHour.isFinite() && listing.ratePerHour > 0
                 val distanceLabel = userCoordinates?.let { (lat, lng) ->
                     String.format(Locale.US, " • %.1f km away", distanceKm(lat, lng, listing.latitude, listing.longitude))
                 } ?: ""
@@ -795,7 +799,7 @@ fun ExploreMapScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "${listing.availableSlots} of ${listing.totalSlots} slots free",
+                                text = if (listing.isPublic && hasSlots) "Available" else "${listing.availableSlots} of ${listing.totalSlots} slots free",
                                     fontFamily = InterFontFamily,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
@@ -830,7 +834,7 @@ internal fun ReserveSlotButton(policy: FeaturePolicy, hasSlots: Boolean = true, 
         Text(
             text = when {
                 !policy.canReserve -> "Bookings paused"
-                !hasSlots -> "Full"
+                !hasSlots -> "Unavailable"
                 else -> "Reserve Slot"
             },
             fontFamily = InterFontFamily,

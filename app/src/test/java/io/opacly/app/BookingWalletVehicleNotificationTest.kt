@@ -11,6 +11,9 @@ import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.Vehicle
 import io.opacly.app.data.network.AdminUserItem
+import io.opacly.app.data.network.BookingApi
+import io.opacly.app.data.network.BookingDto
+import io.opacly.app.data.network.CreateBookingRequest
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.OpaclyApi
@@ -29,6 +32,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -38,6 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import retrofit2.Response
+import java.net.SocketTimeoutException
 import java.util.concurrent.Executors
 
 @RunWith(RobolectricTestRunner::class)
@@ -48,6 +53,7 @@ class BookingWalletVehicleNotificationTest {
 
     private fun testScenario(
         maintenanceMode: Boolean = false,
+        bookingApi: BookingApi = FixtureBookingApi(hourlyRate = 50.0, capacity = 5),
         chatImpl: suspend (String, String, String) -> String = { _, _, _ -> "ok" },
         block: suspend (ParkingViewModel, AppDatabase) -> Unit
     ) {
@@ -76,7 +82,10 @@ class BookingWalletVehicleNotificationTest {
             try {
                 runBlocking(main) {
                     val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
-                    val vm = ParkingViewModel(app, db, api, tokens, chatImpl)
+                    val vm = ParkingViewModel(
+                        app, db, { api }, tokens,
+                        bookingApiFactory = { bookingApi }, chat = chatImpl
+                    )
                     try {
                         withTimeout(15_000) {
                             val signedIn = CompletableDeferred<UserProfile?>()
@@ -85,6 +94,7 @@ class BookingWalletVehicleNotificationTest {
                             vm.featureFlags.first { flags ->
                                 flags.any { it.name == "maintenance_mode" && it.value == maintenanceMode }
                             }
+                            vm.bookingsRefreshing.first { !it }
                             block(vm, db)
                         }
                     } finally {
@@ -98,13 +108,89 @@ class BookingWalletVehicleNotificationTest {
         }
     }
 
+    private suspend fun prepareReservation(db: AppDatabase): ParkingRepository {
+        val repo = ParkingRepository(db, "driver@example.test")
+        repo.addListing(ParkingListing("2", "CP Lot", "Central Delhi", 28.63, 77.21, 50.0, 5, 5))
+        repo.addVehicle(Vehicle("DL01AB1234", "Car"))
+        return repo
+    }
+
+    @Test
+    fun duplicateTapsWhileAwaitingFastApiSubmitOnlyOneRequest() {
+        val server = FixtureBookingApi(hourlyRate = 50.0, capacity = 5)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val api = object : BookingApi by server {
+            override suspend fun createBooking(key: String, request: CreateBookingRequest): Response<BookingDto> {
+                calls++
+                started.complete(Unit)
+                release.await()
+                return server.createBooking(key, request)
+            }
+        }
+        testScenario(bookingApi = api) { vm, db ->
+            val repo = prepareReservation(db)
+            val id = CompletableDeferred<Long>()
+            vm.reserveSlot("2", "DL01AB1234", 1, 50.0) { id.complete(it) }
+            started.await()
+            assertTrue(vm.mutationPending.value)
+            var duplicateSuccess = false
+            vm.reserveSlot("2", "DL01AB1234", 1, 50.0) { duplicateSuccess = true }
+            yield()
+            assertTrue(repo.bookings.first().isEmpty())
+            release.complete(Unit)
+            assertEquals(id.await(), repo.bookings.first().single().id)
+            assertFalse(duplicateSuccess)
+            assertFalse(vm.mutationPending.value)
+            assertEquals(1, calls)
+            assertEquals(1, repo.walletTransactions.first().count { it.type == "DEBIT" })
+        }
+    }
+
+    @Test
+    fun interruptedConfirmationSurfacesAnErrorAndRefreshRecoversExactlyOnce() {
+        val server = FixtureBookingApi(hourlyRate = 50.0, capacity = 5)
+        val api = object : BookingApi by server {
+            override suspend fun createBooking(key: String, request: CreateBookingRequest): Response<BookingDto> {
+                server.createBooking(key, request)
+                throw SocketTimeoutException("private response details")
+            }
+        }
+        testScenario(bookingApi = api) { vm, db ->
+            val repo = prepareReservation(db)
+            val failure = CompletableDeferred<String>()
+            vm.reserveSlot("2", "DL01AB1234", 1, 50.0, onError = { failure.complete(it) }) {
+                error("Unconfirmed booking must not show success")
+            }
+            assertTrue(failure.await().contains("Refresh"))
+            assertFalse(failure.await().contains("private response details"))
+            assertTrue(repo.bookings.first().isEmpty())
+            assertTrue(repo.walletTransactions.first().none { it.type == "DEBIT" })
+            assertNotNull(db.bookingDao().attempt("driver@example.test", "create"))
+            repeat(2) {
+                vm.refreshBookings()
+                vm.bookingsRefreshing.first { !it }
+                assertTrue(vm.bookingSyncError.value == null)
+            }
+            assertTrue(db.bookingDao().attempt("driver@example.test", "create") == null)
+            assertEquals(41L, repo.bookings.first().single().serverId)
+            assertEquals(1, repo.walletTransactions.first().count { it.type == "DEBIT" })
+            assertEquals(1, repo.notifications.first().count { it.title == "Booking updated" })
+            assertEquals(950.0, requireNotNull(repo.getProfile()).walletBalance, 0.0)
+        }
+    }
+
     @Test
     fun bookingBlockedUnderMaintenanceModeAndZeroSlots() = testScenario(maintenanceMode = true) { vm, db ->
         val repo = ParkingRepository(db, "driver@example.test")
-        repo.addListing(ParkingListing("lot-1", "Lot 1", "Connaught Place", 28.63, 77.21, 50.0, 5, 5))
+        repo.addListing(ParkingListing("1", "Lot 1", "Connaught Place", 28.63, 77.21, 50.0, 5, 5))
+        repo.addVehicle(Vehicle("DL01AB1234", "Car"))
+        vm.parkingListings.first { it.any { lot -> lot.id == "1" } }
+        vm.vehicles.first { it.any { vehicle -> vehicle.licensePlate == "DL01AB1234" } }
 
         val errorMsg = CompletableDeferred<String>()
-        vm.reserveSlot("lot-1", "DL01AB1234", "Now", "+2 hrs", 100.0, onError = { errorMsg.complete(it) }) {
+        vm.reserveSlot("1", "DL01AB1234", 2, 100.0, isEscrow = false, onError = { errorMsg.complete(it) }) {
             error("Reservation must not succeed during maintenance mode")
         }
         assertTrue(errorMsg.await().contains("maintenance", ignoreCase = true))
@@ -113,7 +199,10 @@ class BookingWalletVehicleNotificationTest {
     @Test
     fun notificationsHideEntryOtpAndTrackUnreadReadState() = testScenario { vm, db ->
         val repo = ParkingRepository(db, "driver@example.test")
-        repo.addListing(ParkingListing("lot-2", "CP Lot", "Central Delhi", 28.63, 77.21, 50.0, 5, 5))
+        repo.addListing(ParkingListing("2", "CP Lot", "Central Delhi", 28.63, 77.21, 50.0, 5, 5))
+        repo.addVehicle(Vehicle("DL01AB1234", "Car"))
+        vm.parkingListings.first { it.any { lot -> lot.id == "2" } }
+        vm.vehicles.first { it.any { vehicle -> vehicle.licensePlate == "DL01AB1234" } }
 
         // Adding the fixture lot also generates an unread notification.
         val setupAlert = vm.notifications.first { it.size == 1 }.single()
@@ -122,12 +211,14 @@ class BookingWalletVehicleNotificationTest {
         vm.unreadNotificationCount.first { it == 0 }
 
         val bookingId = CompletableDeferred<Long>()
-        vm.reserveSlot("lot-2", "DL01AB1234", "Now", "+1 hr", 50.0) { bookingId.complete(it) }
+        vm.reserveSlot("2", "DL01AB1234", 1, 50.0, isEscrow = false) { bookingId.complete(it) }
         val id = bookingId.await()
 
         val booking = requireNotNull(db.bookingDao().getById(id, "driver@example.test"))
         val notifications = vm.notifications.first { it.size == 2 }
-        assertTrue(notifications.none { it.message.contains(booking.entryOtp) })
+        assertTrue(booking.entryOtp.isEmpty() && booking.exitOtp.isEmpty())
+        val sensitive = Regex("""(?i)\b(otp|gate proof|entry code|exit code|0123|0456)\b""")
+        assertTrue(notifications.none { sensitive.containsMatchIn(it.title + " " + it.message) })
         val bookingAlert = notifications.single { !it.isRead }
         assertTrue(bookingAlert.id != setupAlert.id)
         vm.unreadNotificationCount.first { it == 1 }
@@ -139,9 +230,12 @@ class BookingWalletVehicleNotificationTest {
     }
 
     @Test
-    fun vehicleValidationRejectsInvalidDuplicateAndInUseDeletion() = testScenario { vm, db ->
+    fun vehicleValidationRejectsInvalidDuplicateAndInUseDeletion() = testScenario(
+        bookingApi = FixtureBookingApi(hourlyRate = 40.0, capacity = 2)
+    ) { vm, db ->
         val repo = ParkingRepository(db, "driver@example.test")
-        repo.addListing(ParkingListing("lot-3", "Metro Lot", "Sector 18", 28.57, 77.32, 40.0, 2, 2))
+        repo.addListing(ParkingListing("3", "Metro Lot", "Sector 18", 28.57, 77.32, 40.0, 2, 2))
+        vm.parkingListings.first { it.any { lot -> lot.id == "3" } }
 
         assertFalse(vm.addVehicle("AB", "Car"))
         assertTrue(vm.addVehicle(" dl01ab1234 ", "Car"))
@@ -149,7 +243,7 @@ class BookingWalletVehicleNotificationTest {
         assertFalse(vm.addVehicle("DL01AB1234", "SUV"))
 
         val bookingId = CompletableDeferred<Long>()
-        vm.reserveSlot("lot-3", "DL01AB1234", "Now", "+1 hr", 40.0) { bookingId.complete(it) }
+        vm.reserveSlot("3", "DL01AB1234", 1, 40.0, isEscrow = false) { bookingId.complete(it) }
         val id = bookingId.await()
 
         val blocked = CompletableDeferred<Boolean>()

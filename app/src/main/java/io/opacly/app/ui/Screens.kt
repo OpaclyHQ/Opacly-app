@@ -70,6 +70,58 @@ internal fun AnnouncementBanner(policy: FeaturePolicy, item: NotificationItem?) 
     }
 }
 
+private data class GateTarget(val bookingId: Long, val serverId: Long, val entry: Boolean)
+
+@Composable
+private fun BookingGateScanner(target: GateTarget, viewModel: ParkingViewModel, close: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var verifying by remember(target) { mutableStateOf(false) }
+    var error by remember(target) { mutableStateOf<String?>(null) }
+    QrScannerScreen(
+        modeLabel = if (target.entry) "ENTRY VERIFICATION" else "EXIT VERIFICATION",
+        isVerifying = verifying,
+        errorMessage = error,
+        onCodeScanned = { code ->
+            if (verifying) return@QrScannerScreen
+            val expected = if (target.entry) "PENDING" else "ACTIVE"
+            val account = viewModel.userProfile.value?.email
+            val current = viewModel.bookings.value.any {
+                it.id == target.bookingId && it.serverId == target.serverId && it.accountId == account &&
+                    it.status == expected && it.paymentStatus.equals("paid", ignoreCase = true)
+            }
+            if (!current || viewModel.biometricState.value.locked) {
+                error = "This pass is unavailable. Go back and refresh your bookings."
+                return@QrScannerScreen
+            }
+            verifying = true
+            error = null
+            viewModel.clearMutationError()
+            scope.launch {
+                try {
+                    val success = if (target.entry) {
+                        viewModel.checkInVehicle(target.bookingId, code)
+                    } else {
+                        viewModel.checkOutVehicle(target.bookingId, code)
+                    }
+                    if (viewModel.userProfile.value?.email != account || viewModel.biometricState.value.locked) {
+                        return@launch
+                    }
+                    if (success) {
+                        close()
+                        Toast.makeText(context, "Verification successful.", Toast.LENGTH_LONG).show()
+                    } else {
+                        error = viewModel.mutationError.value ?: "Verification failed. Request a fresh code and retry."
+                    }
+                } finally {
+                    verifying = false
+                }
+            }
+        },
+        onBack = { if (!verifying) close() }
+    )
+}
+
 @Composable
 fun AppNavigation(
     viewModel: ParkingViewModel,
@@ -78,7 +130,6 @@ fun AppNavigation(
     initialRoleFromDeepLink: String? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = OpaclyTheme.colors
 
     // Keep collecting while paused so the portal, booking and scanner all leave composition.
@@ -112,12 +163,8 @@ fun AppNavigation(
     val isUsingMockBackend by viewModel.isUsingMockBackend.collectAsStateWithLifecycle()
 
     var currentScreen by remember { mutableStateOf("welcome") }
-    var selectedListingForBooking by remember { mutableStateOf<ParkingListing?>(null) }
-    var isQrScannerOpen by remember { mutableStateOf(false) }
-    var isQrVerifying by remember { mutableStateOf(false) }
-    var qrErrorMessage by remember { mutableStateOf<String?>(null) }
-    var activeQrBookingId by remember { mutableStateOf<Long?>(null) }
-    var qrScannerMode by remember { mutableStateOf("entry") }
+    var selectedListingForBooking by remember(profile?.email, profile?.role) { mutableStateOf<ParkingListing?>(null) }
+    var gateTarget by remember(profile?.email, profile?.role) { mutableStateOf<GateTarget?>(null) }
     var deepLinkHandled by rememberSaveable(initialEmailFromDeepLink, initialRoleFromDeepLink) { mutableStateOf(false) }
     var driverTabIndex by rememberSaveable(profile?.email) { mutableIntStateOf(0) }
     var exploreSearchQuery by rememberSaveable(profile?.email) { mutableStateOf("") }
@@ -126,10 +173,7 @@ fun AppNavigation(
         val currentProfile = profile
         if (currentProfile == null) {
             selectedListingForBooking = null
-            isQrScannerOpen = false
-            isQrVerifying = false
-            qrErrorMessage = null
-            activeQrBookingId = null
+            gateTarget = null
             currentScreen = "welcome"
             return@LaunchedEffect
         }
@@ -228,6 +272,8 @@ fun AppNavigation(
         }
     ) { innerPadding ->
         Box(modifier = modifier.padding(innerPadding)) {
+            val target = gateTarget
+            val listingToBook = selectedListingForBooking
             when {
                 profile == null || currentScreen == "welcome" -> {
                     WelcomeScreen(
@@ -243,54 +289,22 @@ fun AppNavigation(
                     )
                 }
 
-                isQrScannerOpen -> {
-                    QrScannerScreen(
-                        modeLabel = if (qrScannerMode == "entry") "ENTRY VERIFICATION" else "EXIT VERIFICATION",
-                        isVerifying = isQrVerifying,
-                        errorMessage = qrErrorMessage,
-                        onCodeScanned = { code ->
-                            if (isQrVerifying) return@QrScannerScreen
-                            val bId = activeQrBookingId ?: return@QrScannerScreen
-                            isQrVerifying = true
-                            qrErrorMessage = null
-                            viewModel.clearMutationError()
-                            coroutineScope.launch {
-                                val success = if (qrScannerMode == "entry") {
-                                    viewModel.checkInVehicle(bId, code)
-                                } else {
-                                    viewModel.checkOutVehicle(bId, code)
-                                }
-                                isQrVerifying = false
-                                if (success) {
-                                    isQrScannerOpen = false
-                                    qrErrorMessage = null
-                                    Toast.makeText(context, "Verification successful.", Toast.LENGTH_LONG).show()
-                                } else {
-                                    qrErrorMessage = viewModel.mutationError.value
-                                        ?: "Invalid gate code or OTP. Please try again."
-                                }
-                            }
-                        },
-                        onBack = {
-                            if (!isQrVerifying) {
-                                isQrScannerOpen = false
-                                qrErrorMessage = null
-                            }
-                        }
-                    )
-                }
+                target != null -> BookingGateScanner(target, viewModel) { gateTarget = null }
 
-                selectedListingForBooking != null -> {
+                listingToBook != null -> {
                     BackHandler {
-                        selectedListingForBooking = null
+                        if (!viewModel.mutationPending.value) selectedListingForBooking = null
                     }
                     BookingSetupScreen(
-                        listing = selectedListingForBooking!!,
+                        listing = listingToBook,
                         viewModel = viewModel,
                         onBack = { selectedListingForBooking = null },
                         onBookingConfirmed = { bookingId ->
-                            selectedListingForBooking = null
-                            Toast.makeText(context, "Booking #$bookingId confirmed.", Toast.LENGTH_LONG).show()
+                            if (bookingId > 0L && selectedListingForBooking?.id == listingToBook.id) {
+                                selectedListingForBooking = null
+                                driverTabIndex = 1
+                                Toast.makeText(context, "Booking confirmed.", Toast.LENGTH_LONG).show()
+                            }
                         }
                     )
                 }
@@ -305,16 +319,10 @@ fun AppNavigation(
                         onLogOut = { currentScreen = "welcome" },
                         onBookListing = { listing -> selectedListingForBooking = listing },
                         onScanEntry = { booking ->
-                            activeQrBookingId = booking.id
-                            qrScannerMode = "entry"
-                            qrErrorMessage = null
-                            isQrScannerOpen = true
+                            booking.serverId?.let { gateTarget = GateTarget(booking.id, it, entry = true) }
                         },
                         onScanExit = { booking ->
-                            activeQrBookingId = booking.id
-                            qrScannerMode = "exit"
-                            qrErrorMessage = null
-                            isQrScannerOpen = true
+                            booking.serverId?.let { gateTarget = GateTarget(booking.id, it, entry = false) }
                         }
                     )
                 }

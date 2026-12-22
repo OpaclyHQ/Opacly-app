@@ -9,6 +9,7 @@ import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.PricingSuggestion
 import io.opacly.app.data.UserProfile
+import io.opacly.app.data.Vehicle
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.OpaclyApi
@@ -83,8 +84,10 @@ class FeaturePolicyViewModelTest {
                     val app = ApplicationProvider.getApplicationContext<Application>()
                     val database = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
                     account = ParkingRepository(database, email)
+                    val bookingApi = FixtureBookingApi()
                     model = ParkingViewModel(
                         app, database, { api }, tokens,
+                        bookingApiFactory = { bookingApi },
                         requestPricing = { listing, _ ->
                             pricingRequests.add(listing.id)
                             started.complete(Unit)
@@ -121,6 +124,14 @@ class FeaturePolicyViewModelTest {
         model.parkingListings.first { it.any { row -> row.id == "lot" } }
     }
 
+    private suspend fun prepareBooking() {
+        model.bookingsRefreshing.first { !it }
+        account.addListing(ParkingListing("1", "Lot", "Road", 1.0, 1.0, 20.0, 1, 1))
+        account.addVehicle(Vehicle("CAR1", "Car"))
+        model.parkingListings.first { it.any { row -> row.id == "1" } }
+        model.vehicles.first { it.any { row -> row.licensePlate == "CAR1" } }
+    }
+
     @Test
     fun offlineFirstFetchKeepsCapabilitiesClosedUntilSuccessfulRetry() = scenario {
         assertFalse(model.adminState.value.flagError.isNullOrBlank())
@@ -137,11 +148,11 @@ class FeaturePolicyViewModelTest {
     fun maintenanceAndEscrowBlockNewBookingsButNeverPreventCancellation() = scenario(
         FeatureFlag("maintenance_mode", true), FeatureFlag("escrow_system_enabled", true)
     ) {
-        addLot()
+        prepareBooking()
         val booked = CompletableDeferred<Long>()
         fun reserve(escrow: Boolean) {
             model.clearMutationError()
-            model.reserveSlot("lot", "CAR1", "09:00", "10:00", 20.0, isEscrow = escrow) { booked.complete(it) }
+            model.reserveSlot("1", "CAR1", 1, 20.0, isEscrow = escrow) { booked.complete(it) }
         }
         reserve(true)
         assertTrue(model.mutationError.first { it != null }.orEmpty().contains("paused"))
@@ -168,15 +179,16 @@ class FeaturePolicyViewModelTest {
     fun directPaymentWithoutEscrowStillAllowsCheckoutDuringMaintenance() = scenario(
         FeatureFlag("escrow_system_enabled", false)
     ) {
-        addLot()
+        prepareBooking()
         val booked = CompletableDeferred<Long>()
-        model.reserveSlot("lot", "CAR1", "09:00", "10:00", 20.0, isEscrow = false) { booked.complete(it) }
+        model.reserveSlot("1", "CAR1", 1, 20.0, isEscrow = false) { booked.complete(it) }
         val bookingId = booked.await()
         val booking = account.bookings.first().single()
         assertFalse(booking.isEscrow)
-        assertTrue(model.checkInVehicle(bookingId, booking.entryOtp))
+        assertTrue(booking.entryOtp.isEmpty() && booking.exitOtp.isEmpty())
+        assertTrue(model.checkInVehicle(bookingId, "0123"))
         refresh(FeatureFlag("maintenance_mode", true), FeatureFlag("escrow_system_enabled", false))
-        assertTrue(model.checkOutVehicle(bookingId, account.bookings.first().single().exitOtp))
+        assertTrue(model.checkOutVehicle(bookingId, "0456"))
         assertEquals(1, account.parkingListings.first().single().availableSlots)
     }
 
@@ -234,9 +246,9 @@ class FeaturePolicyViewModelTest {
 
     @Test
     fun hidingAnnouncementsPreservesHistoryAndLogoutResetsBoth() = scenario(FeatureFlag("announcements_enabled", true)) {
-        addLot()
+        prepareBooking()
         val booked = CompletableDeferred<Long>()
-        model.reserveSlot("lot", "CAR1", "09:00", "10:00", 20.0, isEscrow = false) { booked.complete(it) }
+        model.reserveSlot("1", "CAR1", 1, 20.0, isEscrow = false) { booked.complete(it) }
         booked.await()
         val history = account.notifications.first()
         model.notifications.first { it == history }
