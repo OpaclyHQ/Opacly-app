@@ -87,7 +87,8 @@ class BiometricLockTest {
     private fun start(bookingApi: FixtureBookingApi? = null) {
         model = ParkingViewModel(
             app, database, { api }, tokens, removeBiometricKey = { deleted.add(it) },
-            bookingApiFactory = bookingApi?.let { service -> { service } }
+            bookingApiFactory = bookingApi?.let { service -> { service } },
+            walletApiFactory = bookingApi?.let { service -> { service } }
         ) { _, _, _ -> "" }
         model.viewModelScope.launch {
             model.serveBiometrics(BiometricVerifier { accountId, purpose ->
@@ -223,7 +224,7 @@ class BiometricLockTest {
         account.updateBiometric(true)
         model.biometricState.first { it.locked }
         assertTrue(model.biometricState.value.enabled)
-        model.addFunds(30.0)
+        model.startUpiWalletTopup("30")
         model.unlockBiometric()
         prompt(BiometricPurpose.UNLOCK).answer(BiometricResult.VERIFIED)
         assertTrue(account.walletTransactions.first().isEmpty())
@@ -233,7 +234,7 @@ class BiometricLockTest {
     fun keyErrorAndLockedSessionNeverAuthorizeAnOperation() = scenario {
         enable()
         model.onBackground()
-        model.addFunds(30.0)
+        model.startUpiWalletTopup("30")
         model.unlockBiometric()
         prompt(BiometricPurpose.UNLOCK).answer(BiometricResult.KEY_ERROR)
         assertEquals(BiometricResult.KEY_ERROR, model.biometricState.value.error)
@@ -243,58 +244,59 @@ class BiometricLockTest {
     }
 
     @Test
-    fun cancelledWalletAndBookingPromptsNeverCommitAndOneApprovalRunsOnce() = scenario(
-        bookingApi = FixtureBookingApi(balanceBeforeBooking = 1030.0)
-    ) {
-        model.bookingsRefreshing.first { !it }
-        enable()
-        account.addListing(ParkingListing("1", "Lot", "Road", 1.0, 1.0, 20.0, 1, 1))
-        account.addVehicle(Vehicle("CAR1", "Car"))
-        model.parkingListings.first { it.any { listing -> listing.id == "1" } }
-        model.vehicles.first { it.any { vehicle -> vehicle.licensePlate == "CAR1" } }
-        var credits = 0
-        var reservations = 0
-        val credited = CompletableDeferred<Unit>()
-        val booked = CompletableDeferred<Unit>()
-        fun reload() = model.addFunds(30.0) {
-            credits++
-            credited.complete(Unit)
-        }
-        fun reserve() = model.reserveSlot("1", "CAR1", 1, 20.0, isEscrow = false) {
-            reservations++
-            booked.complete(Unit)
-        }
-        reload()
-        prompt(BiometricPurpose.SENSITIVE).answer(BiometricResult.CANCELLED)
-        model.mutationPending.first { !it }
-        reserve()
-        prompt(BiometricPurpose.SENSITIVE).answer(BiometricResult.CANCELLED)
-        model.mutationPending.first { !it }
-        assertTrue(account.walletTransactions.first().isEmpty())
-        assertTrue(account.bookings.first().isEmpty())
-        assertEquals(1000.0, requireNotNull(account.getProfile()).walletBalance, 0.0)
-        assertEquals(1, account.parkingListings.first().single().availableSlots)
-        assertEquals(0, credits + reservations)
+    fun cancelledWalletAndBookingPromptsNeverCommitAndOneApprovalRunsOnce() {
+        val server = FixtureBookingApi(balanceBeforeBooking = 1030.0)
+        scenario(bookingApi = server) {
+            model.bookingsRefreshing.first { !it }
+            model.walletRefreshing.first { !it }
+            enable()
+            account.addListing(ParkingListing("1", "Lot", "Road", 1.0, 1.0, 20.0, 1, 1))
+            account.addVehicle(Vehicle("CAR1", "Car"))
+            model.parkingListings.first { it.any { listing -> listing.id == "1" } }
+            model.vehicles.first { it.any { vehicle -> vehicle.licensePlate == "CAR1" } }
+            var reservations = 0
+            val booked = CompletableDeferred<Unit>()
+            fun reload() = model.startUpiWalletTopup("30")
+            fun reserve() = model.reserveSlot("1", "CAR1", 1, 20.0, isEscrow = false) {
+                reservations++
+                booked.complete(Unit)
+            }
+            reload()
+            prompt(BiometricPurpose.SENSITIVE).answer(BiometricResult.CANCELLED)
+            model.mutationPending.first { !it }
+            reserve()
+            prompt(BiometricPurpose.SENSITIVE).answer(BiometricResult.CANCELLED)
+            model.mutationPending.first { !it }
+            assertTrue(account.walletTransactions.first().isEmpty())
+            assertTrue(account.bookings.first().isEmpty())
+            assertEquals(1000.0, requireNotNull(account.getProfile()).walletBalance, 0.0)
+            assertEquals(1, account.parkingListings.first().single().availableSlots)
+            assertEquals(0, server.orders + reservations)
 
-        reload()
-        val approval = prompt(BiometricPurpose.SENSITIVE)
-        reload()
-        approval.answer(BiometricResult.VERIFIED)
-        credited.await()
-        reserve()
-        prompt(BiometricPurpose.SENSITIVE).answer(BiometricResult.VERIFIED)
-        booked.await()
-        assertEquals(1, credits)
-        assertEquals(1, reservations)
-        assertEquals(1, account.bookings.first().size)
-        assertEquals(2, account.walletTransactions.first().size)
-        assertEquals(1010.0, requireNotNull(account.getProfile()).walletBalance, 0.0)
+            reload()
+            val approval = prompt(BiometricPurpose.SENSITIVE)
+            reload()
+            approval.answer(BiometricResult.VERIFIED)
+            model.upiCheckout.first { it?.status == "pending" }
+            assertTrue(account.walletTransactions.first().isEmpty())
+            model.refreshRemoteWalletBalance()
+            model.upiCheckout.first { it?.status == "paid" }
+            reserve()
+            prompt(BiometricPurpose.SENSITIVE).answer(BiometricResult.VERIFIED)
+            booked.await()
+            assertEquals(1, server.orders)
+            assertEquals(1, account.walletTransactions.first().count { it.type == "CREDIT" })
+            assertEquals(1, reservations)
+            assertEquals(1, account.bookings.first().size)
+            assertEquals(2, account.walletTransactions.first().size)
+            assertEquals(1010.0, requireNotNull(account.getProfile()).walletBalance, 0.0)
+        }
     }
 
     @Test
     fun logoutDiscardsPendingApprovalAndAnotherAccountDoesNotInheritTheLock() = scenario {
         enable()
-        model.addFunds(30.0)
+        model.startUpiWalletTopup("30")
         val stale = prompt(BiometricPurpose.SENSITIVE)
         val logout = CompletableDeferred<Unit>()
         model.logOut { logout.complete(Unit) }

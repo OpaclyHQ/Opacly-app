@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.PricingSuggestion
+import io.opacly.app.data.formatInr
 import io.opacly.app.data.network.GeocodePlace
 import io.opacly.app.ui.FeaturePolicy
 import io.opacly.app.ui.ParkingViewModel
@@ -72,6 +73,8 @@ fun OwnerPortal(
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
     val bookings by viewModel.bookings.collectAsStateWithLifecycle()
+    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val ledger by viewModel.walletTransactions.collectAsStateWithLifecycle()
     val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val pricingLoadingIds by viewModel.pricingLoadingIds.collectAsStateWithLifecycle()
@@ -88,7 +91,20 @@ fun OwnerPortal(
     var pendingPricingReview by remember(policy.pricing) { mutableStateOf<Pair<ParkingListing, PricingSuggestion>?>(null) }
 
     val confirmed = bookings.filter { it.serverId != null }
-    val settledRevenue = confirmed.filter { it.status == "COMPLETED" }.sumOf { it.amount }
+    val settledRevenue = remember(ledger, profile?.email) {
+        val payouts = ledger.filter {
+            it.accountId == profile?.email && it.serverId != null && it.status == "SUCCESS" &&
+                it.currency == "INR" && it.type == "PAYOUT" && it.direction == "CREDIT"
+        }
+        if (payouts.isEmpty()) return@remember null
+        var total = 0L
+        for (payout in payouts) {
+            val amount = payout.amountMinor ?: return@remember null
+            if (amount < 0 || amount > Long.MAX_VALUE - total) return@remember null
+            total += amount
+        }
+        formatInr(total)
+    }
     val activeCount = confirmed.count { it.status == "ACTIVE" }
     val pendingCount = confirmed.count { it.status == "PENDING" }
 
@@ -148,7 +164,7 @@ fun OwnerPortal(
                         Text("SETTLED REVENUE", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = colors.textSecondary, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            "₹${String.format(Locale.US, "%.2f", settledRevenue)}",
+                            settledRevenue ?: "Unavailable",
                             fontFamily = GeistFontFamily,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,

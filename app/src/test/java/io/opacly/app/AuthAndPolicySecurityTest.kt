@@ -13,7 +13,6 @@ import io.opacly.app.data.network.AiChatRequest
 import io.opacly.app.data.network.AiChatResponse
 import io.opacly.app.data.network.AuthMeResponse
 import io.opacly.app.data.network.CreateListingRequest
-import io.opacly.app.data.network.CreateUpiOrderRequest
 import io.opacly.app.data.network.CreateVehicleRequest
 import io.opacly.app.data.network.CustomerAuthResponse
 import io.opacly.app.data.network.CustomerLoginRequest
@@ -36,10 +35,8 @@ import io.opacly.app.data.network.SimpleSuccessResponse
 import io.opacly.app.data.network.SpotsResponse
 import io.opacly.app.data.network.TokenResponse
 import io.opacly.app.data.network.UpdateListingRequest
-import io.opacly.app.data.network.UpiOrderResponse
 import io.opacly.app.data.network.VehicleDto
 import io.opacly.app.data.network.VehiclesResponse
-import io.opacly.app.data.network.WalletBalanceResponse
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.SessionStatus
 import io.opacly.app.ui.SessionTokens
@@ -94,12 +91,6 @@ class AuthAndPolicySecurityTest {
             Response.success(PasswordResetResponse(true))
         override suspend fun forgotPassword(request: PasswordResetRequest): Response<PasswordResetResponse> =
             Response.success(PasswordResetResponse(true))
-        override suspend fun getWalletBalance(): Response<WalletBalanceResponse> =
-            Response.success(WalletBalanceResponse(true))
-        override suspend fun createUpiOrder(request: CreateUpiOrderRequest): Response<UpiOrderResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun getUpiOrderStatus(orderNo: String): Response<UpiOrderResponse> =
-            Response.error(404, "{}".toResponseBody())
         override suspend fun getSpots(): Response<SpotsResponse> =
             Response.success(SpotsResponse(true))
         override suspend fun getListings(query: String?): Response<SpotsResponse> =

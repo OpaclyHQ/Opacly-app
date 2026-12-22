@@ -29,8 +29,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.opacly.app.data.WalletTransaction
+import io.opacly.app.data.formatInr
+import io.opacly.app.data.parseTopUpMinor
 import io.opacly.app.ui.ParkingViewModel
-import io.opacly.app.ui.components.GlassButton
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.theme.*
 import java.text.SimpleDateFormat
@@ -38,44 +40,94 @@ import java.util.*
 
 @Composable
 fun DriverWalletScreen(viewModel: ParkingViewModel) {
+    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val accountId = profile?.email
+    val wallet by viewModel.wallet.collectAsStateWithLifecycle()
+    val transactions by viewModel.walletTransactions.collectAsStateWithLifecycle()
+    val confirmed = wallet?.takeIf { it.accountId == accountId && it.currency == "INR" }
+    val entries = remember(transactions, accountId) {
+        transactions.filter {
+            it.accountId == accountId && it.serverId != null && it.status == "SUCCESS" &&
+                it.currency == "INR" && it.amountMinor != null && when (it.type) {
+                    "CREDIT", "TOP_UP", "REFUND" -> it.direction == "CREDIT"
+                    "DEBIT", "ESCROW_HOLD", "ESCROW_RELEASE" -> it.direction == "DEBIT"
+                    else -> false
+                }
+        }
+    }
+    LaunchedEffect(accountId) {
+        if (accountId != null) viewModel.refreshRemoteWalletBalance()
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(OpaclyTheme.colors.canvasEditorial)
+            .imePadding()
+            .testTag("wallet_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            key(accountId) {
+                WalletOverview(viewModel, confirmed?.availableMinor, confirmed?.heldMinor)
+            }
+        }
+        if (entries.isEmpty()) {
+            item { Text("No confirmed transactions to show.", color = OpaclyTheme.colors.textSecondary) }
+        } else {
+            items(entries, key = { it.id }) { WalletEntry(it) }
+        }
+    }
+}
+
+@Composable
+private fun WalletOverview(viewModel: ParkingViewModel, availableMinor: Long?, heldMinor: Long?) {
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
-    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
-    val transactions by viewModel.walletTransactions.collectAsStateWithLifecycle()
     val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
-    val isUsingMockBackend by viewModel.isUsingMockBackend.collectAsStateWithLifecycle()
+    val refreshing by viewModel.walletRefreshing.collectAsStateWithLifecycle()
+    val walletError by viewModel.walletError.collectAsStateWithLifecycle()
     val upiCheckout by viewModel.upiCheckout.collectAsStateWithLifecycle()
+    val busy = pending || refreshing || upiCheckout?.status == "creating"
+    val canStart = !busy && availableMinor != null && walletError == null && upiCheckout == null
     var customAmount by remember { mutableStateOf("500") }
+    val invalidAmount = parseTopUpMinor(customAmount) == null
 
     val openPaymentUrl: (String) -> Unit = { url ->
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: Exception) {
-            Toast.makeText(context, "Open the UPI link in a browser to complete payment.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Unable to open the UPI page. Check your browser.", Toast.LENGTH_LONG).show()
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.canvasEditorial)
-            .imePadding()
-            .padding(16.dp)
-    ) {
-        Text(
-            text = "Digital Wallet",
-            fontFamily = GeistFontFamily,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            color = colors.textPrimary
-        )
-        Text(
-            text = "Escrow-backed balance with verified UPI top-ups.",
-            fontFamily = InterFontFamily,
-            fontSize = 13.sp,
-            color = colors.textSecondary
-        )
-        Spacer(modifier = Modifier.height(16.dp))
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Digital Wallet",
+                fontFamily = GeistFontFamily,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = { viewModel.refreshRemoteWalletBalance() },
+                enabled = !busy,
+                modifier = Modifier.testTag("refresh_wallet")
+            ) {
+                Text(when {
+                    refreshing -> "Checking..."
+                    walletError != null || availableMinor == null -> "Retry"
+                    upiCheckout?.status == "pending" -> "Check status"
+                    else -> "Refresh"
+                })
+            }
+        }
+        if (refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        walletError?.let { Text(it, color = colors.sysError, fontFamily = InterFontFamily) }
+        Spacer(modifier = Modifier.height(8.dp))
 
         Surface(
             color = colors.brandPurple,
@@ -84,7 +136,7 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
-                    text = "AVAILABLE BALANCE",
+                    text = if (walletError == null) "AVAILABLE BALANCE" else "LAST CONFIRMED BALANCE",
                     fontFamily = JetBrainsMonoFontFamily,
                     color = colors.brandChartreuse,
                     fontSize = 10.sp,
@@ -93,11 +145,17 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "₹${String.format(Locale.US, "%.2f", profile?.walletBalance ?: 0.0)}",
+                    text = availableMinor?.let(::formatInr) ?: "Unavailable",
                     fontFamily = GeistFontFamily,
                     color = Color.White,
                     fontSize = 32.sp,
                     fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Held in escrow  ${heldMinor?.let(::formatInr) ?: "Unavailable"}",
+                    fontFamily = GeistFontFamily,
+                    color = Color.White,
+                    fontSize = 13.sp
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -106,7 +164,7 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable(enabled = !pending) { customAmount = amt.toString() },
+                                .clickable(enabled = canStart) { customAmount = amt.toString() },
                             shape = OpaclyShapes.ButtonShapeSmall,
                             color = if (isPresetSelected) colors.brandChartreuse else Color.White.copy(alpha = 0.14f)
                         ) {
@@ -137,7 +195,8 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
         ) {
             OutlinedTextField(
                 value = customAmount,
-                enabled = !pending,
+                enabled = canStart,
+                isError = invalidAmount,
                 onValueChange = { customAmount = it },
                 placeholder = { Text("Amount (₹1 - ₹1,00,000)", fontFamily = InterFontFamily) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -145,49 +204,32 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
-            GlassButton(
-                text = if (upiCheckout?.isCreating == true) "..." else "Pay via UPI",
-                onClick = {
-                    val amt = customAmount.trim().toDoubleOrNull()
-                    if (amt == null || !amt.isFinite() || amt < 1.0 || amt > 100000.0) {
-                        Toast.makeText(context, "Enter an amount between ₹1 and ₹1,00,000.", Toast.LENGTH_SHORT).show()
-                    } else {
-                        viewModel.startUpiWalletTopup(amt) { url -> openPaymentUrl(url) }
-                    }
-                },
-                containerColor = colors.interactiveDefault,
-                modifier = Modifier.widthIn(min = 112.dp)
-            )
-            if (isUsingMockBackend) {
-                GlassButton(
-                    text = "Demo Top-up",
-                    onClick = {
-                        val amt = customAmount.trim().toDoubleOrNull()
-                        if (!pending && amt != null && amt.isFinite() && amt > 0.0) {
-                            viewModel.addFunds(amt) {
-                                customAmount = ""
-                                Toast.makeText(
-                                    context,
-                                    "Added ₹${String.format(Locale.US, "%.2f", amt)} in debug sandbox.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-                    },
-                    isOutlined = true,
-                    modifier = Modifier.widthIn(min = 104.dp)
-                )
+            Button(
+                enabled = canStart && !invalidAmount,
+                onClick = { viewModel.startUpiWalletTopup(customAmount) },
+                colors = ButtonDefaults.buttonColors(containerColor = colors.interactiveDefault),
+                shape = OpaclyShapes.ButtonShape,
+                modifier = Modifier.testTag("start_upi_topup")
+            ) {
+                Text("Pay via UPI", fontFamily = InterFontFamily)
             }
+        }
+        if (invalidAmount) {
+            Text("Enter ₹1 to ₹1,00,000 with up to two decimal places.", color = colors.sysError)
         }
 
         upiCheckout?.let { upi ->
             Spacer(modifier = Modifier.height(12.dp))
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 val statusLabel = when (upi.status) {
-                    "paid" -> "UPI Order Paid"
-                    "expired" -> "UPI Order Expired"
-                    "failed", "cancelled" -> "UPI Order Failed"
-                    else -> "UPI Payment Pending"
+                    "creating" -> "Starting UPI payment"
+                    "paid" -> "UPI payment confirmed"
+                    "expired" -> "UPI order expired"
+                    "failed" -> "UPI payment failed"
+                    "cancelled" -> "UPI payment cancelled"
+                    "timeout" -> "UPI verification timed out"
+                    "pending" -> "UPI payment pending"
+                    else -> "UPI payment unconfirmed"
                 }
                 val statusColor = when (upi.status) {
                     "paid" -> colors.sysSuccess
@@ -203,7 +245,7 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "₹${String.format(Locale.US, "%.2f", upi.amount)} • ${upi.orderNo ?: upi.clientOrderId ?: "Creating order"}",
+                    text = formatInr(upi.amountMinor),
                     fontFamily = GeistFontFamily,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
@@ -212,31 +254,39 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = upi.error ?: when (upi.status) {
-                        "paid" -> "Payment confirmed and credited to your wallet."
-                        "expired", "failed", "cancelled" -> "Order did not complete. Start a new UPI payment above."
-                        else -> "Complete payment on the UPI page. Status refreshes automatically every 4 seconds."
+                        "creating" -> "Waiting for the payment provider."
+                        "paid" -> "The server confirmed the credit to your wallet."
+                        "expired", "failed", "cancelled" -> "Your wallet was not credited."
+                        "pending" -> "Check the status after paying. Your balance changes only after verification."
+                        else -> "Retry this payment request to check for a credit before starting another."
                     },
                     fontFamily = InterFontFamily,
                     fontSize = 12.sp,
                     color = if (upi.error != null) colors.sysError else colors.textSecondary
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!upi.paymentUrl.isNullOrBlank() && upi.status != "paid") {
-                        GlassButton(
-                            text = "Open UPI Page",
-                            onClick = { openPaymentUrl(upi.paymentUrl) },
-                            containerColor = colors.brandPurple,
-                            contentColor = colors.brandChartreuse,
-                            modifier = Modifier.weight(1f)
-                        )
+                val paymentUrl = upi.paymentUrl
+                when (upi.status) {
+                    "pending" -> if (paymentUrl != null) {
+                        TextButton(
+                            enabled = !busy,
+                            onClick = {
+                                if (viewModel.upiCheckout.value == upi) openPaymentUrl(paymentUrl)
+                            }
+                        ) { Text("Open UPI page") }
                     }
-                    GlassButton(
-                        text = "Dismiss",
-                        onClick = { viewModel.dismissUpiCheckout() },
-                        isOutlined = true,
-                        modifier = Modifier.weight(1f)
-                    )
+                    "paid", "expired", "failed", "cancelled" -> {
+                        TextButton(
+                            enabled = !busy,
+                            onClick = { viewModel.dismissUpiCheckout() }
+                        ) { Text("Dismiss") }
+                    }
+                    "timeout", "unknown" -> {
+                        TextButton(
+                            enabled = !busy,
+                            onClick = { viewModel.retryWalletTopUp() }
+                        ) { Text("Retry same request") }
+                    }
                 }
             }
         }
@@ -250,51 +300,48 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
             fontWeight = FontWeight.SemiBold,
             color = colors.textPrimary
         )
-        Spacer(modifier = Modifier.height(8.dp))
+    }
+}
 
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxSize()
+@Composable
+private fun WalletEntry(tx: WalletTransaction) {
+    val colors = OpaclyTheme.colors
+    val formattedAmount = formatInr(requireNotNull(tx.amountMinor))
+    val (displayAmount, amountColor) = when {
+        tx.type == "ESCROW_RELEASE" -> "SETTLED $formattedAmount" to colors.textSecondary
+        tx.type == "ESCROW_HOLD" -> "HELD $formattedAmount" to colors.textSecondary
+        tx.direction == "CREDIT" -> "+$formattedAmount" to colors.sysSuccess
+        else -> "-$formattedAmount" to colors.sysError
+    }
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            items(transactions, key = { it.id }) { tx ->
-                val formattedAmount = String.format(Locale.US, "%.2f", tx.amount)
-                val (displayAmount, amountColor) = when (tx.type) {
-                    "CREDIT" -> "+₹$formattedAmount" to colors.sysSuccess
-                    "ESCROW_RELEASE" -> "SETTLED ₹$formattedAmount" to colors.textSecondary
-                    else -> "-₹$formattedAmount" to colors.sysError
-                }
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tx.description,
-                                fontFamily = InterFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 13.sp,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date(tx.timestamp)),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.sp,
-                                color = colors.textSecondary
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = displayAmount,
-                            fontFamily = GeistFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = amountColor
-                        )
-                    }
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tx.description,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date(tx.timestamp)),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
+                    color = colors.textSecondary
+                )
             }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = displayAmount,
+                fontFamily = GeistFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = amountColor
+            )
         }
     }
 }

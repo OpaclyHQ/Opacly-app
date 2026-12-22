@@ -1013,3 +1013,10 @@
 - `Database.kt`, `BookingCache.kt` and `ParkingRepository.kt` migrate Room from v3 to v4, scrub legacy codes and reconcile account-scoped snapshots and confirmed totals atomically. No gate proof is saved.
 - Updated `Screens.kt`, driver booking screens, `OwnerPortal.kt` and `QrScannerScreen.kt`. Added HTTP contract, replay, rollback, migration and duplicate submission tests. Local booking simulation is confined to JVM fixtures.
 - FastAPI still needs proof-bound check-in and check-out, quote and vehicle enforcement, idempotent cancellation and explicit balance, inventory and refund fields. The app rejects unconfirmed transitions.
+
+## 2026-12-22T17:55:00Z | Server wallet and escrow reconciliation (#7)
+
+- Verified FastAPI main at `f071169`. `OpaclyApi.kt` and `RetrofitClient.kt` use the authenticated wallet snapshot and add-funds routes. The current simulated checkout cannot authorize a credit. No client-side payment verification or provider credentials.
+- `Database.kt` migrates v4 to v5 without promoting unverified historical amounts. `WalletLedger.kt`, `WalletSync.kt`, `ParkingRepository.kt`, `BookingCache.kt` and `BookingSync.kt` reconcile integer paise, stable operations, durable checkout intents and confirmed booking charges under a shared lock.
+- `ParkingViewModel.kt`, `DriverWalletAndAi.kt`, `DriverBookingsAndSetup.kt` and `OwnerPortal.kt` expose pending and error states, guard sensitive actions and derive escrow and operator displays from ledger direction. Added JVM, HTTP, Room migration, biometric and Compose coverage.
+- FastAPI still needs provider-backed checkout, idempotent verified callbacks, checkout references, versioned available and held amounts, and separate hold, settlement, refund and operator payout events.
