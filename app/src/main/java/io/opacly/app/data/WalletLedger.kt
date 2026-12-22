@@ -108,7 +108,27 @@ internal suspend fun ParkingRepository.applyWallet(
     val changed = rows.mapNotNull { row ->
         if (row.status == "SUCCESS") {
             val booking = row.bookingId
-            if (booking != null && !bookingOperations.add(booking to row.type)) invalidWallet()
+            if (booking != null) {
+                // One funding leg and one disposition per booking. A second ID
+                // must not disguise a double debit or both a release and a refund.
+                val leg = when (row.type) {
+                    "DEBIT", "ESCROW_HOLD" -> "funding"
+                    "REFUND", "ESCROW_RELEASE" -> "disposition"
+                    else -> row.type
+                }
+                if (!bookingOperations.add(booking to leg)) invalidWallet()
+                val local = database.bookingDao().confirmed(accountId, booking)
+                if (local != null) {
+                    val charge = inrMinor(local.amount) ?: invalidWallet()
+                    val minor = row.amountMinor ?: invalidWallet()
+                    when (row.type) {
+                        "DEBIT" -> if (local.isEscrow || minor != charge) invalidWallet()
+                        "ESCROW_HOLD", "ESCROW_RELEASE" -> if (!local.isEscrow || minor != charge) invalidWallet()
+                        "REFUND" -> if (minor > charge) invalidWallet()
+                        else -> invalidWallet()
+                    }
+                }
+            }
             if (booking == null && row.reference != null && !references.add(row.reference)) invalidWallet()
         }
         val prior = old[row.serverId] ?: return@mapNotNull row

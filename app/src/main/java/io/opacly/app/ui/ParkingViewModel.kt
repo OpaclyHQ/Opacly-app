@@ -1124,6 +1124,9 @@ class ParkingViewModel internal constructor(
                 if (payment != null) {
                     val previous = _upiCheckout.value
                     _upiCheckout.value = payment.uiState(previous?.paymentUrl)
+                    if (payment.status == "pending" && upiPollingJob?.isActive != true) {
+                        pollWallet(repository, payment.amountMinor)
+                    }
                 }
             } catch (error: Exception) {
                 val message = walletFailure(error)
@@ -1173,11 +1176,15 @@ class ParkingViewModel internal constructor(
                     Result.success(payment)
                 } catch (error: Exception) {
                     val message = walletFailure(error)
-                    val unresolved = database.walletDao().topUp(repository.accountId)
-                    ensureActive()
+                    // Failure to read the durable intent is itself ambiguous. Keep
+                    // checkout blocked until a later wallet refresh can resolve it.
+                    val lookup = runCatching { database.walletDao().topUp(repository.accountId) }
+                    currentCoroutineContext().ensureActive()
+                    val unresolved = lookup.getOrNull()
                     if (activeRepository === repository) {
                         _upiCheckout.value = UpiCheckoutState(
-                            unresolved?.amountMinor ?: amount, if (unresolved == null) "failed" else "unknown",
+                            unresolved?.amountMinor ?: amount,
+                            if (lookup.isFailure || unresolved != null) "unknown" else "failed",
                             error = message
                         )
                     }
@@ -1185,6 +1192,7 @@ class ParkingViewModel internal constructor(
                 }
             } ?: return@withAccount
             if (repository !== activeRepository) return@withAccount
+            if (retry) _walletError.value = null
             _upiCheckout.value = result.uiState()
             if (result.status == "pending") pollWallet(repository, result.amountMinor)
         }

@@ -156,7 +156,22 @@ private suspend fun ParkingRepository.reconcile(
     if (!snapshot || attempt != null) {
         remote.wallet?.let { statement ->
             if (statement.user_id != remote.user_id) invalidBooking()
-            applyWallet(statement, profile)
+            val entries = applyWallet(statement, profile)
+            val expected = when {
+                status == "PENDING" && row.paymentStatus == "paid" ->
+                    if (row.isEscrow) "ESCROW_HOLD" else "DEBIT"
+                status == "CANCELLED" && row.paymentStatus == "refunded" -> "REFUND"
+                status == "COMPLETED" && row.isEscrow -> "ESCROW_RELEASE"
+                else -> null
+            }
+            if (expected != null) {
+                val receipt = entries.singleOrNull {
+                    it.bookingId == remote.id && it.status == "SUCCESS" && it.type == expected
+                } ?: invalidBooking()
+                if (receipt.operationKey != null && !snapshot && receipt.operationKey != attempt?.requestKey) {
+                    invalidBooking()
+                }
+            }
         }
     }
     if (!snapshot || attempt != null || previous != null) {

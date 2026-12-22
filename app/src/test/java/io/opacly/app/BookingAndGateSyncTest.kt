@@ -118,6 +118,19 @@ class BookingAndGateSyncTest {
     }
 
     @Test
+    fun mismatchedEmbeddedWalletOperationRollsBackTheEntireBooking() = scenario {
+        val api = object : BookingApi by server {
+            override suspend fun createBooking(key: String, request: CreateBookingRequest): Response<BookingDto> {
+                val created = requireNotNull(server.createBooking(key, request).body())
+                val wrong = server.statement.transactions.single().copy(booking_id = 99, reference_id = "BOOKING_99")
+                return Response.success(created.copy(wallet = server.statement.copy(transactions = listOf(wrong))))
+            }
+        }
+        rejected { client(api).reserve() }
+        assertNull(db.walletDao().account(email))
+    }
+
+    @Test
     fun bookingStatusAndLegacyBalanceAloneCannotCreateWalletReceipts() = scenario {
         val withoutStatement = object : BookingApi by server {
             override suspend fun createBooking(key: String, request: CreateBookingRequest): Response<BookingDto> {

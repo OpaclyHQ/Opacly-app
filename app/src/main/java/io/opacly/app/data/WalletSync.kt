@@ -89,7 +89,9 @@ internal class WalletSync(private val repo: ParkingRepository, private val api: 
         val intent = prior ?: WalletTopUp(account, UUID.randomUUID().toString(), amountMinor).also {
             dao.saveTopUp(it)
         }
-        val body = api.addFunds(intent.requestKey, AddFundsRequest(amountMinor / 100.0)).confirmed(intent)
+        // Rejection of a replay says nothing about settlement of the original request.
+        val body = api.addFunds(intent.requestKey, AddFundsRequest(amountMinor / 100.0))
+            .confirmed(if (retry) null else intent)
         val order = body.data?.takeIf { body.success } ?: invalidWallet()
         if (order.currency != "INR" || inrMinor(order.amount) != amountMinor ||
             order.checkout_session_id.isBlank() ||
@@ -98,7 +100,7 @@ internal class WalletSync(private val repo: ParkingRepository, private val api: 
         ) invalidWallet()
         // FastAPI currently returns a simulated order without a payment URL or status.
         // Do not launch it, submit client-side verification, or treat it as money.
-        if (order.status == null && order.payment_url == null) {
+        if (order.status == null && order.payment_url == null && !retry) {
             dao.clearTopUp(account, intent.requestKey)
             throw WalletFailure("Verified checkout is unavailable. No payment was started.")
         }

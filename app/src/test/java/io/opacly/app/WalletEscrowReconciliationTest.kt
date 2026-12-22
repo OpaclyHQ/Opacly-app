@@ -416,6 +416,38 @@ class WalletEscrowReconciliationTest {
     }
 
     @Test
+    fun rejectedRetryCannotEraseAnIssuedCheckoutOrPermitASecondCharge() = scenario {
+        refresh()
+        start(3045L)
+        val pending = requireNotNull(walletDao.topUp(email))
+        val unavailable = object : WalletApi by server {
+            override suspend fun addFunds(key: String, request: AddFundsRequest): Response<CheckoutResponse> =
+                Response.error(403, "unavailable".toResponseBody())
+        }
+        rejected { WalletSync(repository, unavailable).start(3045L, retry = true) }
+        assertEquals(pending, walletDao.topUp(email))
+        rejected { start(3045L) }
+        wallet = paid
+        assertEquals("paid", refresh()?.status)
+        assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun oneBookingCannotFundBothDirectAndEscrowOrBothReleaseAndRefund() = scenario {
+        refresh()
+        val hold = credit.copy(
+            transaction_type = "DEBIT", kind = "ESCROW_HOLD", reference_id = "BOOKING_41"
+        )
+        val direct = hold.copy(id = 22, kind = "DEBIT")
+        val release = hold.copy(id = 23, kind = "ESCROW_RELEASE")
+        val refund = hold.copy(id = 24, kind = "REFUND", transaction_type = "CREDIT")
+        for (rows in listOf(listOf(hold, direct), listOf(hold, release, refund))) {
+            wallet = initial.copy(version = 2, transactions = rows)
+            rejected { refresh() }
+        }
+    }
+
+    @Test
     fun interruptedDatabaseWriteRollsBackLedgerBalanceAndIntentTogether() = scenario {
         refresh()
         start(3045L)
