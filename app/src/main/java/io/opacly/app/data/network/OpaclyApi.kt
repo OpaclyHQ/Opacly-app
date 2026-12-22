@@ -64,6 +64,20 @@ interface OpaclyPlatformApi {
     suspend fun logoutCustomer(): Response<SimpleSuccessResponse>
 
     @RequiresSession
+    @GET("api/v1/auth/me")
+    suspend fun getMe(): Response<AuthMeResponse>
+
+    @POST("api/v1/auth/password-reset-request")
+    suspend fun requestPasswordReset(
+        @Body request: PasswordResetRequest
+    ): Response<PasswordResetResponse>
+
+    @POST("api/v1/auth/forgot-password")
+    suspend fun forgotPassword(
+        @Body request: PasswordResetRequest
+    ): Response<PasswordResetResponse>
+
+    @RequiresSession
     @GET("api/v1/wallet/balance")
     suspend fun getWalletBalance(): Response<WalletBalanceResponse>
 
@@ -78,6 +92,105 @@ interface OpaclyPlatformApi {
     suspend fun getUpiOrderStatus(
         @Path("orderNo") orderNo: String
     ): Response<UpiOrderResponse>
+
+    @GET("api/v1/spots")
+    suspend fun getSpots(): Response<SpotsResponse>
+
+    @GET("api/v1/listings")
+    suspend fun getListings(@Query("q") query: String? = null): Response<SpotsResponse>
+
+    @RequiresSession
+    @GET("api/v1/owner/listings")
+    suspend fun getOwnerListings(): Response<SpotsResponse>
+
+    @RequiresSession
+    @POST("api/v1/listings")
+    suspend fun createListing(
+        @Body request: CreateListingRequest
+    ): Response<ListingActionResponse>
+
+    @RequiresSession
+    @PATCH("api/v1/listings/{id}")
+    suspend fun updateListing(
+        @Path("id") id: String,
+        @Body request: UpdateListingRequest
+    ): Response<ListingActionResponse>
+
+    @RequiresSession
+    @DELETE("api/v1/listings/{id}")
+    suspend fun deleteListing(
+        @Path("id") id: String
+    ): Response<SimpleSuccessResponse>
+
+    @RequiresSession
+    @GET("api/v1/bookings")
+    suspend fun getBookings(): Response<BookingsResponse>
+
+    @RequiresSession
+    @POST("api/v1/bookings")
+    suspend fun createBooking(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body request: CreateBookingRequest
+    ): Response<BookingActionResponse>
+
+    @RequiresSession
+    @POST("api/v1/bookings/{id}/cancel")
+    suspend fun cancelBooking(
+        @Path("id") bookingId: String
+    ): Response<BookingActionResponse>
+
+    @RequiresSession
+    @POST("api/v1/bookings/{id}/check-in")
+    suspend fun checkInBooking(
+        @Path("id") bookingId: String,
+        @Body request: GateVerifyRequest
+    ): Response<BookingActionResponse>
+
+    @RequiresSession
+    @POST("api/v1/bookings/{id}/checkout")
+    suspend fun checkoutBooking(
+        @Path("id") bookingId: String,
+        @Body request: GateVerifyRequest
+    ): Response<BookingActionResponse>
+
+    @RequiresSession
+    @GET("api/v1/vehicles")
+    suspend fun getVehicles(): Response<VehiclesResponse>
+
+    @RequiresSession
+    @POST("api/v1/vehicles")
+    suspend fun addVehicle(
+        @Body request: CreateVehicleRequest
+    ): Response<VehicleDto>
+
+    @RequiresSession
+    @DELETE("api/v1/vehicles/{id}")
+    suspend fun deleteVehicle(
+        @Path("id") id: String
+    ): Response<Unit>
+
+    @RequiresSession
+    @GET("api/v1/notifications")
+    suspend fun getNotifications(): Response<NotificationsResponse>
+
+    @RequiresSession
+    @PATCH("api/v1/notifications/{id}")
+    suspend fun markNotificationRead(
+        @Path("id") id: String,
+        @Body request: MarkNotificationReadRequest = MarkNotificationReadRequest(true)
+    ): Response<SimpleSuccessResponse>
+
+    @RequiresSession
+    @POST("api/v1/ai/chat")
+    suspend fun aiChat(
+        @Body request: AiChatRequest
+    ): Response<AiChatResponse>
+
+    @RequiresSession
+    @POST("api/v1/listings/{id}/pricing-recommendation")
+    suspend fun getPricingRecommendation(
+        @Path("id") listingId: String
+    ): Response<PricingRecommendationResponse>
 
     @POST("api/v1/privacy/consent")
     suspend fun recordPrivacyConsent(
@@ -276,4 +389,190 @@ data class PrivacyConsentResponse(
 data class HealthStatusResponse(
     val status: String = "unknown",
     val overall_status: String = "unknown"
+)
+
+@JsonClass(generateAdapter = true)
+data class AuthSessionDto(
+    val user_id: String? = null,
+    val email: String? = null,
+    val name: String? = null,
+    val role: String? = null,
+    val allowed_roles: List<String>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AuthMeResponse(
+    val success: Boolean = false,
+    val id: String? = null,
+    val email: String? = null,
+    val name: String? = null,
+    val role: String? = null,
+    val allowed_roles: List<String>? = null,
+    val session: AuthSessionDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class PasswordResetRequest(
+    val email: String
+)
+
+@JsonClass(generateAdapter = true)
+data class PasswordResetResponse(
+    val success: Boolean = false,
+    val detail: String? = null,
+    val message: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class SpotDto(
+    val id: String,
+    val name: String,
+    val address: String = "",
+    val latitude: Double = 28.6315,
+    val longitude: Double = 77.2167,
+    val price_per_hour: Double? = null,
+    val rate_minor: Long? = null,
+    val total_slots: Int = 10,
+    val capacity: Int? = null,
+    val available_slots: Int = 10,
+    val ai_enabled: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SpotsResponse(
+    val success: Boolean = false,
+    val spots: List<SpotDto> = emptyList(),
+    val listings: List<SpotDto> = emptyList()
+) {
+    fun allSpots(): List<SpotDto> = spots.ifEmpty { listings }
+}
+
+@JsonClass(generateAdapter = true)
+data class CreateListingRequest(
+    val name: String,
+    val address: String,
+    val latitude: Double,
+    val longitude: Double,
+    val rate_minor: Long,
+    val capacity: Int
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateListingRequest(
+    val rate_minor: Long,
+    val ai_enabled: Boolean,
+    val version: Int = 1
+)
+
+@JsonClass(generateAdapter = true)
+data class ListingActionResponse(
+    val success: Boolean = false,
+    val listing: SpotDto? = null,
+    val detail: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class BookingDto(
+    val id: String,
+    val spot_id: String,
+    val spot_name: String = "",
+    val vehicle_number: String = "",
+    val start_time: String = "",
+    val end_time: String = "",
+    val total_amount: Double = 0.0,
+    val status: String = "pending",
+    val payment_status: String = "held_in_escrow"
+)
+
+@JsonClass(generateAdapter = true)
+data class BookingsResponse(
+    val success: Boolean = false,
+    val bookings: List<BookingDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateBookingRequest(
+    val spot_id: String,
+    val duration_hours: Int,
+    val vehicle_number: String,
+    val payment_mode: String = "escrow"
+)
+
+@JsonClass(generateAdapter = true)
+data class BookingActionResponse(
+    val success: Boolean = false,
+    val booking: BookingDto? = null,
+    val wallet_balance: Double? = null,
+    val detail: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GateVerifyRequest(
+    val exit_proof_value: String,
+    val qr_code: String = exit_proof_value
+)
+
+@JsonClass(generateAdapter = true)
+data class VehicleDto(
+    val id: String? = null,
+    val license_plate: String,
+    val type: String = "Car"
+)
+
+@JsonClass(generateAdapter = true)
+data class VehiclesResponse(
+    val success: Boolean = false,
+    val vehicles: List<VehicleDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateVehicleRequest(
+    val license_plate: String,
+    val type: String
+)
+
+@JsonClass(generateAdapter = true)
+data class NotificationDto(
+    val id: String,
+    val title: String,
+    val message: String,
+    val created_at: String? = null,
+    val read_at: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class NotificationsResponse(
+    val success: Boolean = false,
+    val items: List<NotificationDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class MarkNotificationReadRequest(
+    val is_read: Boolean = true
+)
+
+@JsonClass(generateAdapter = true)
+data class AiChatRequest(
+    val mode: String,
+    val message: String
+)
+
+@JsonClass(generateAdapter = true)
+data class AiChatResponse(
+    val success: Boolean = false,
+    val reply: String? = null,
+    val places: List<String> = emptyList(),
+    val sources: List<String> = emptyList(),
+    val detail: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class PricingRecommendationResponse(
+    val success: Boolean = false,
+    val rate_minor: Long? = null,
+    val currency: String = "INR",
+    val rationale: String? = null,
+    val expires_at: String? = null,
+    val version: Int = 1,
+    val detail: String? = null
 )

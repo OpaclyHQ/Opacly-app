@@ -18,7 +18,6 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.mappls.sdk.maps.Mappls
 import io.opacly.app.data.security.AndroidBiometricVerifier
 import io.opacly.app.ui.AppNavigation
 import io.opacly.app.ui.ParkingViewModel
@@ -45,18 +44,17 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
-        try {
-            Mappls.getInstance(applicationContext)
-        } catch (_: Throwable) {
-            // Safe fallback when Mappls release config (.a.olf) is not bundled
-        }
+        MapplsInitializer.initialize(application)
 
         val intentUri = intent?.data
         var initialEmail: String? = null
         var initialRole: String? = null
-        if (intentUri != null && intentUri.scheme == "opacly") {
-            initialEmail = intentUri.getQueryParameter("email")
-            initialRole = intentUri.getQueryParameter("role")
+        if (intentUri != null && intentUri.scheme == "opacly" &&
+            intentUri.host in setOf(null, "", "login", "portal", "open")
+        ) {
+            initialEmail = intentUri.getQueryParameter("email")?.trim()?.takeIf { it.isNotBlank() }
+            initialRole = intentUri.getQueryParameter("role")?.trim()?.uppercase()
+                ?.takeIf { it in setOf("DRIVER", "OWNER", "ADMIN") }
         }
 
         setContent {

@@ -158,6 +158,23 @@ class ParkingRepository internal constructor(
         database.parkingDao().updateRate(listing.id, accountId, listing.ratePerHour, listing.isAiPricingEnabled)
     }
 
+    suspend fun upsertListings(listings: List<ParkingListing>) = withContext(Dispatchers.IO) {
+        if (listings.isEmpty()) return@withContext
+        database.parkingDao().insertAll(listings)
+    }
+
+    suspend fun markNotificationRead(id: Long) = withContext(Dispatchers.IO) {
+        database.notificationDao().markAsRead(id, accountId)
+    }
+
+    suspend fun hasActiveBookingForVehicle(licensePlate: String): Boolean = withContext(Dispatchers.IO) {
+        val currentBookings = bookings.firstOrNull() ?: emptyList()
+        currentBookings.any {
+            it.vehicleNo.equals(licensePlate, ignoreCase = true) &&
+                (it.status == "PENDING" || it.status == "ACTIVE")
+        }
+    }
+
     // --- Vehicle Functions ---
     suspend fun addVehicle(vehicle: Vehicle) = withContext(Dispatchers.IO) {
         database.vehicleDao().insert(vehicle.copy(accountId = accountId))
@@ -289,11 +306,11 @@ class ParkingRepository internal constructor(
             "$payment: Booking #$bookingId at ${listing.name}", confirmation
         )
 
-        // Trigger Notification
+        // Trigger Notification without exposing entry/exit gate secrets
         database.notificationDao().insert(NotificationItem(
             accountId = accountId,
             title = "Booking Reserved!",
-            message = "Booking #${bookingId} confirmed at ${listing.name}. Check-in OTP is ${entryOtp}."
+            message = "Booking #${bookingId} confirmed at ${listing.name}."
         ))
 
         bookingId
