@@ -680,9 +680,8 @@ class ParkingViewModel internal constructor(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: IOException) {
-                errorMessage = "Could not reach the server. Check your internet connection."
             } catch (error: Exception) {
+                // Storage and client initialization failures can also be IOExceptions.
                 if (handleSessionFailure(error, discard = true)) {
                     _isAuthLoading.value = false
                     onResult(null)
@@ -696,7 +695,11 @@ class ParkingViewModel internal constructor(
                     onResult(null)
                     return@launch
                 }
-                errorMessage = "Sign-in failed. Please try again."
+                errorMessage = if (error is IOException) {
+                    "Could not reach the server. Check your internet connection."
+                } else {
+                    "Sign-in failed. Please try again."
+                }
             }
             ensureActive()
             _isAuthLoading.value = false
@@ -1017,11 +1020,8 @@ class ParkingViewModel internal constructor(
 
     fun deleteVehicle(vehicle: Vehicle, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
         withAccount { repository ->
-            val inUseLocally = _bookings.value.any {
-                it.vehicleNo.equals(vehicle.licensePlate, ignoreCase = true) &&
-                    (it.status == "PENDING" || it.status == "ACTIVE")
-            }
-            if (inUseLocally || repository.hasActiveBookingForVehicle(vehicle.licensePlate)) {
+            // A committed cancellation may not yet have reached the UI's booking snapshot.
+            if (repository.hasActiveBookingForVehicle(vehicle.licensePlate)) {
                 val msg = "Cannot remove ${vehicle.licensePlate} while it has a pending or active booking."
                 _mutationError.value = msg
                 onResult(false, msg)

@@ -113,17 +113,27 @@ class BookingWalletVehicleNotificationTest {
         val repo = ParkingRepository(db, "driver@example.test")
         repo.addListing(ParkingListing("lot-2", "CP Lot", "Central Delhi", 28.63, 77.21, 50.0, 5, 5))
 
+        // Adding the fixture lot also generates an unread notification.
+        val setupAlert = vm.notifications.first { it.size == 1 }.single()
+        vm.markNotificationRead(setupAlert.id)
+        vm.notifications.first { it.singleOrNull()?.isRead == true }
+        vm.unreadNotificationCount.first { it == 0 }
+
         val bookingId = CompletableDeferred<Long>()
         vm.reserveSlot("lot-2", "DL01AB1234", "Now", "+1 hr", 50.0) { bookingId.complete(it) }
         val id = bookingId.await()
 
         val booking = requireNotNull(db.bookingDao().getById(id, "driver@example.test"))
-        val notifications = vm.notifications.first { it.isNotEmpty() }
+        val notifications = vm.notifications.first { it.size == 2 }
         assertTrue(notifications.none { it.message.contains(booking.entryOtp) })
+        val bookingAlert = notifications.single { !it.isRead }
+        assertTrue(bookingAlert.id != setupAlert.id)
+        vm.unreadNotificationCount.first { it == 1 }
         assertEquals(1, vm.unreadNotificationCount.value)
 
-        vm.markNotificationRead(notifications.first().id)
+        vm.markNotificationRead(bookingAlert.id)
         vm.unreadNotificationCount.first { it == 0 }
+        assertTrue(vm.notifications.value.all { it.isRead })
     }
 
     @Test

@@ -57,7 +57,7 @@ class AdminActionsAndFeatureFlagsTest {
     private val protectedFlag = FeatureFlag("escrow_system_enabled", true, is_protected = true)
     private val flags = listOf(pricing, announcements, protectedFlag)
     private val target = AdminUserItem(driver, "Driver", "DRIVER")
-    private val protectedUser = AdminUserItem(admin, "Administrator", "ADMIN", is_protected = true)
+    private val protectedUser = AdminUserItem("protected@example.test", "Administrator", "ADMIN", is_protected = true)
     private val users = listOf(target, protectedUser)
     private lateinit var model: ParkingViewModel
 
@@ -243,9 +243,14 @@ class AdminActionsAndFeatureFlagsTest {
         model.adminUsersList.first { it == users }
         assertFalse(toggle(protectedFlag).await())
         assertFalse(delete(protectedUser).await())
+        val self = AdminUserItem(admin, "Signed-in administrator", "ADMIN")
+        api.loadUsers = { Response.success(users + self) }
+        model.fetchAdminUsers()
+        model.adminUsersList.first { self in it }
+        assertFalse(delete(self).await())
         assertTrue(api.puts.isEmpty() && api.deletes.isEmpty())
         assertEquals(flags, model.featureFlags.value)
-        assertEquals(users, model.adminUsersList.value)
+        assertEquals(users + self, model.adminUsersList.value)
         assertIdle()
     }
 
