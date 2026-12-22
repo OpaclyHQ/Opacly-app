@@ -123,37 +123,6 @@ interface OpaclyPlatformApi {
     ): Response<SimpleSuccessResponse>
 
     @RequiresSession
-    @GET("api/v1/bookings")
-    suspend fun getBookings(): Response<BookingsResponse>
-
-    @RequiresSession
-    @POST("api/v1/bookings")
-    suspend fun createBooking(
-        @Header("Idempotency-Key") idempotencyKey: String,
-        @Body request: CreateBookingRequest
-    ): Response<BookingActionResponse>
-
-    @RequiresSession
-    @POST("api/v1/bookings/{id}/cancel")
-    suspend fun cancelBooking(
-        @Path("id") bookingId: String
-    ): Response<BookingActionResponse>
-
-    @RequiresSession
-    @POST("api/v1/bookings/{id}/check-in")
-    suspend fun checkInBooking(
-        @Path("id") bookingId: String,
-        @Body request: GateVerifyRequest
-    ): Response<BookingActionResponse>
-
-    @RequiresSession
-    @POST("api/v1/bookings/{id}/checkout")
-    suspend fun checkoutBooking(
-        @Path("id") bookingId: String,
-        @Body request: GateVerifyRequest
-    ): Response<BookingActionResponse>
-
-    @RequiresSession
     @GET("api/v1/vehicles")
     suspend fun getVehicles(): Response<VehiclesResponse>
 
@@ -442,7 +411,8 @@ data class SpotDto(
 data class SpotsResponse(
     val success: Boolean = false,
     val spots: List<SpotDto> = emptyList(),
-    val listings: List<SpotDto> = emptyList()
+    val listings: List<SpotDto> = emptyList(),
+    val data: List<BookingSpot>? = null
 ) {
     fun allSpots(): List<SpotDto> = spots.ifEmpty { listings }
 }
@@ -471,46 +441,108 @@ data class ListingActionResponse(
     val detail: String? = null
 )
 
+// FastAPI returns a bare booking on creation, but wraps lists and status changes in data.
+interface BookingApi {
+    @RequiresSession
+    @GET("api/v1/spots/{id}")
+    suspend fun getBookingSpot(@Path("id") id: Long): Response<BookingSpotResponse>
+
+    @RequiresSession
+    @GET("api/v1/bookings")
+    suspend fun getBookings(): Response<BookingsResponse>
+
+    @RequiresSession
+    @POST("api/v1/bookings/")
+    suspend fun createBooking(
+        @Header("Idempotency-Key") key: String,
+        @Body request: CreateBookingRequest
+    ): Response<BookingDto>
+
+    @RequiresSession
+    @PATCH("api/v1/bookings/{id}")
+    suspend fun cancelBooking(
+        @Path("id") id: Long,
+        @Header("Idempotency-Key") key: String,
+        @Body request: CancelBookingRequest
+    ): Response<BookingActionResponse>
+
+    // Required server extensions. QR validation alone is not authorization to transition.
+    @RequiresSession
+    @POST("api/v1/bookings/{id}/check-in")
+    suspend fun checkInBooking(
+        @Path("id") id: Long,
+        @Header("Idempotency-Key") key: String,
+        @Body request: GateVerifyRequest
+    ): Response<BookingActionResponse>
+
+    @RequiresSession
+    @POST("api/v1/bookings/{id}/check-out")
+    suspend fun checkoutBooking(
+        @Path("id") id: Long,
+        @Header("Idempotency-Key") key: String,
+        @Body request: GateVerifyRequest
+    ): Response<BookingActionResponse>
+}
+
 @JsonClass(generateAdapter = true)
-data class BookingDto(
-    val id: String,
-    val spot_id: String,
-    val spot_name: String = "",
-    val vehicle_number: String = "",
-    val start_time: String = "",
-    val end_time: String = "",
-    val total_amount: Double = 0.0,
-    val status: String = "pending",
-    val payment_status: String = "held_in_escrow"
+data class BookingSpot(
+    val id: Long,
+    val name: String,
+    val base_price: Double,
+    val total_capacity: Int,
+    val is_available: Boolean,
+    val dynamic_multiplier: Double = 1.0,
+    val available_slots: Int? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val quote_version: Long? = null,
+    val escrow_supported: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
-data class BookingsResponse(
-    val success: Boolean = false,
-    val bookings: List<BookingDto> = emptyList()
+data class BookingSpotResponse(val success: Boolean, val data: BookingSpot?)
+
+@JsonClass(generateAdapter = true)
+data class BookingDto(
+    val id: Long,
+    val user_id: Long,
+    val spot_id: Long,
+    val start_time: String,
+    val end_time: String,
+    val total_amount: Double,
+    val booking_status: String,
+    val payment_status: String,
+    val vehicle_number: String? = null,
+    val payment_mode: String? = null,
+    val available_slots: Int? = null,
+    val wallet_balance: Double? = null,
+    val version: Long? = null,
+    val idempotency_key: String? = null
 )
+
+@JsonClass(generateAdapter = true)
+data class BookingsResponse(val success: Boolean, val data: List<BookingDto>?)
 
 @JsonClass(generateAdapter = true)
 data class CreateBookingRequest(
-    val spot_id: String,
-    val duration_hours: Int,
+    val spot_id: Long,
+    val start_time: String,
+    val end_time: String,
     val vehicle_number: String,
-    val payment_mode: String = "escrow"
+    val payment_mode: String,
+    val quote_version: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
-data class BookingActionResponse(
-    val success: Boolean = false,
-    val booking: BookingDto? = null,
-    val wallet_balance: Double? = null,
-    val detail: String? = null
-)
+data class BookingActionResponse(val success: Boolean, val data: BookingDto?)
 
 @JsonClass(generateAdapter = true)
-data class GateVerifyRequest(
-    val exit_proof_value: String,
-    val qr_code: String = exit_proof_value
-)
+data class CancelBookingRequest(val status: String = "cancelled")
+
+@JsonClass(generateAdapter = true)
+data class GateVerifyRequest(val gate_proof: String, val direction: String, val version: Long?) {
+    override fun toString(): String = "GateVerifyRequest(direction=$direction)"
+}
 
 @JsonClass(generateAdapter = true)
 data class VehicleDto(

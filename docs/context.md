@@ -1006,3 +1006,10 @@
 - `Screens.kt`, `WelcomeScreen.kt`, `DriverPortal.kt`, `DriverBookingsAndSetup.kt`, `DriverProfileScreen.kt` and `OwnerPortal.kt` enforce policy while retaining verified unlock, refunds, checkout and notification history.
 - Added `AdminActionsAndFeatureFlagsTest`, `AdminPortalTest`, `FeaturePolicyComposeTest` and `FeaturePolicyViewModelTest`. Synchronized `PortalNavigationAndUiTest` with the main looper and isolated the booking alert in `BookingWalletVehicleNotificationTest`. Vehicle deletion checks current Room bookings after cancellation.
 - Follow up on cross-device booking and wallet reconciliation in #6 and #7.
+
+## 2026-12-22T10:36:00Z | FastAPI booking and gate verification (#6)
+
+- `OpaclyApi.kt`, `RetrofitClient.kt`, `BookingSync.kt` and `ParkingViewModel.kt` now require server confirmation for reservations, cancellation and gate transitions. Reuse the original request key and UTC window across retries.
+- `Database.kt`, `BookingCache.kt` and `ParkingRepository.kt` migrate Room from v3 to v4, scrub legacy codes and reconcile account-scoped snapshots and confirmed totals atomically. No gate proof is saved.
+- Updated `Screens.kt`, driver booking screens, `OwnerPortal.kt` and `QrScannerScreen.kt`. Added HTTP contract, replay, rollback, migration and duplicate submission tests. Local booking simulation is confined to JVM fixtures.
+- FastAPI still needs proof-bound check-in and check-out, quote and vehicle enforcement, idempotent cancellation and explicit balance, inventory and refund fields. The app rejects unconfirmed transitions.

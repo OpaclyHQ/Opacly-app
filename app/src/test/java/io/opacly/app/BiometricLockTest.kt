@@ -8,6 +8,7 @@ import io.opacly.app.data.AppDatabase
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
+import io.opacly.app.data.Vehicle
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.OpaclyApi
@@ -83,8 +84,11 @@ class BiometricLockTest {
 
     private val prompts = Channel<Prompt>(Channel.UNLIMITED)
 
-    private fun start() {
-        model = ParkingViewModel(app, database, { api }, tokens, removeBiometricKey = { deleted.add(it) }) { _, _, _ -> "" }
+    private fun start(bookingApi: FixtureBookingApi? = null) {
+        model = ParkingViewModel(
+            app, database, { api }, tokens, removeBiometricKey = { deleted.add(it) },
+            bookingApiFactory = bookingApi?.let { service -> { service } }
+        ) { _, _, _ -> "" }
         model.viewModelScope.launch {
             model.serveBiometrics(BiometricVerifier { accountId, purpose ->
                 val prompt = Prompt(accountId, purpose)
@@ -94,13 +98,13 @@ class BiometricLockTest {
         }
     }
 
-    private fun scenario(test: suspend () -> Unit) {
+    private fun scenario(bookingApi: FixtureBookingApi? = null, test: suspend () -> Unit) {
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
             Dispatchers.setMain(main)
             try {
                 runBlocking(main) {
                     database = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
-                    start()
+                    start(bookingApi)
                     try {
                         withTimeout(20_000) {
                             assertEquals(driver, login()?.email)
@@ -239,9 +243,15 @@ class BiometricLockTest {
     }
 
     @Test
-    fun cancelledWalletAndBookingPromptsNeverCommitAndOneApprovalRunsOnce() = scenario {
+    fun cancelledWalletAndBookingPromptsNeverCommitAndOneApprovalRunsOnce() = scenario(
+        bookingApi = FixtureBookingApi(balanceBeforeBooking = 1030.0)
+    ) {
+        model.bookingsRefreshing.first { !it }
         enable()
-        account.addListing(ParkingListing("lot", "Lot", "Road", 1.0, 1.0, 20.0, 1, 1))
+        account.addListing(ParkingListing("1", "Lot", "Road", 1.0, 1.0, 20.0, 1, 1))
+        account.addVehicle(Vehicle("CAR1", "Car"))
+        model.parkingListings.first { it.any { listing -> listing.id == "1" } }
+        model.vehicles.first { it.any { vehicle -> vehicle.licensePlate == "CAR1" } }
         var credits = 0
         var reservations = 0
         val credited = CompletableDeferred<Unit>()
@@ -250,7 +260,7 @@ class BiometricLockTest {
             credits++
             credited.complete(Unit)
         }
-        fun reserve() = model.reserveSlot("lot", "CAR1", "09:00", "10:00", 20.0) {
+        fun reserve() = model.reserveSlot("1", "CAR1", 1, 20.0, isEscrow = false) {
             reservations++
             booked.complete(Unit)
         }

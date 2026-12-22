@@ -87,9 +87,10 @@ fun OwnerPortal(
     // Discard a pending review if pricing is paused, even if the feature is later re-enabled.
     var pendingPricingReview by remember(policy.pricing) { mutableStateOf<Pair<ParkingListing, PricingSuggestion>?>(null) }
 
-    val settledRevenue = bookings.filter { it.status == "COMPLETED" }.sumOf { it.amount }
-    val activeCount = bookings.count { it.status == "ACTIVE" }
-    val pendingCount = bookings.count { it.status == "PENDING" }
+    val confirmed = bookings.filter { it.serverId != null }
+    val settledRevenue = confirmed.filter { it.status == "COMPLETED" }.sumOf { it.amount }
+    val activeCount = confirmed.count { it.status == "ACTIVE" }
+    val pendingCount = confirmed.count { it.status == "PENDING" }
 
     Scaffold(
         containerColor = colors.canvasEditorial,
@@ -218,7 +219,8 @@ fun OwnerPortal(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${listing.availableSlots}/${listing.totalSlots} slots free",
+                            text = if (listing.isPublic && listing.availableSlots > 0) "Available"
+                                else "${listing.availableSlots}/${listing.totalSlots} slots free",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
                             color = colors.textSecondary
