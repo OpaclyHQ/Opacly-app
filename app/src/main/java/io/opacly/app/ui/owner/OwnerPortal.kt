@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.PricingSuggestion
 import io.opacly.app.data.network.GeocodePlace
+import io.opacly.app.ui.FeaturePolicy
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassButton
 import io.opacly.app.ui.components.GlassCard
@@ -32,6 +33,34 @@ import io.opacly.app.ui.components.OpaclyLogoSize
 import io.opacly.app.ui.components.ThemeToggle
 import io.opacly.app.ui.theme.*
 import java.util.Locale
+
+@Composable
+internal fun PricingAction(
+    policy: FeaturePolicy,
+    active: Boolean,
+    loading: Boolean = false,
+    onDisable: () -> Unit,
+    onOptimize: () -> Unit
+) {
+    val colors = OpaclyTheme.colors
+    if (active) {
+        GlassButton(text = "Disable AI Rate", onClick = onDisable, isOutlined = true)
+    } else if (policy.pricing) {
+        GlassButton(
+            text = if (loading) "Analyzing..." else "Optimize Rate",
+            onClick = { if (!loading) onOptimize() },
+            containerColor = colors.brandPurple,
+            contentColor = colors.brandChartreuse
+        )
+    } else {
+        Text(
+            text = "AI pricing paused",
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 11.sp,
+            color = colors.textSecondary
+        )
+    }
+}
 
 @Composable
 fun OwnerPortal(
@@ -44,11 +73,9 @@ fun OwnerPortal(
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
     val bookings by viewModel.bookings.collectAsStateWithLifecycle()
     val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
-    val featureFlags by viewModel.featureFlags.collectAsStateWithLifecycle()
+    val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val pricingLoadingIds by viewModel.pricingLoadingIds.collectAsStateWithLifecycle()
     val geocodeResults by viewModel.geocodeResults.collectAsStateWithLifecycle()
-
-    val aiPricingEnabled = featureFlags.none { it.name == "ai_pricing_enabled" && !it.value }
 
     var showAddDialog by remember { mutableStateOf(false) }
     var newListingName by remember { mutableStateOf("") }
@@ -57,7 +84,8 @@ fun OwnerPortal(
     var newListingSlots by remember { mutableStateOf("20") }
     var selectedPlace by remember { mutableStateOf<GeocodePlace?>(null) }
     var addDialogError by remember { mutableStateOf<String?>(null) }
-    var pendingPricingReview by remember { mutableStateOf<Pair<ParkingListing, PricingSuggestion>?>(null) }
+    // Discard a pending review if pricing is paused, even if the feature is later re-enabled.
+    var pendingPricingReview by remember(policy.pricing) { mutableStateOf<Pair<ParkingListing, PricingSuggestion>?>(null) }
 
     val settledRevenue = bookings.filter { it.status == "COMPLETED" }.sumOf { it.amount }
     val activeCount = bookings.count { it.status == "ACTIVE" }
@@ -196,40 +224,23 @@ fun OwnerPortal(
                             color = colors.textSecondary
                         )
 
-                        if (listing.isAiPricingEnabled) {
-                            GlassButton(
-                                text = "Disable AI Rate",
-                                onClick = { viewModel.disableDynamicPricing(listing.id) },
-                                isOutlined = true
-                            )
-                        } else if (aiPricingEnabled) {
-                            GlassButton(
-                                text = if (isPricingLoading) "Analyzing..." else "Optimize Rate",
-                                onClick = {
-                                    if (!isPricingLoading) {
-                                        viewModel.getAiPricingRecommendation(listing.id) { suggestion ->
-                                            if (suggestion.success && suggestion.recommendedRateInr != null) {
-                                                pendingPricingReview = listing to suggestion
-                                            } else {
-                                                Toast.makeText(
-                                                    context,
-                                                    suggestion.error ?: "Unable to fetch AI pricing recommendation.",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                },
-                                containerColor = colors.brandPurple,
-                                contentColor = colors.brandChartreuse
-                            )
-                        } else {
-                            Text(
-                                text = "AI pricing paused",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.sp,
-                                color = colors.textSecondary
-                            )
+                        PricingAction(
+                            policy = policy,
+                            active = listing.isAiPricingEnabled,
+                            loading = isPricingLoading,
+                            onDisable = { viewModel.disableDynamicPricing(listing.id) }
+                        ) {
+                            viewModel.getAiPricingRecommendation(listing.id) { suggestion ->
+                                if (suggestion.success && suggestion.recommendedRateInr != null) {
+                                    pendingPricingReview = listing to suggestion
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        suggestion.error ?: "Unable to fetch AI pricing recommendation.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
                         }
                     }
                 }
@@ -237,7 +248,7 @@ fun OwnerPortal(
         }
     }
 
-    pendingPricingReview?.let { (listing, suggestion) ->
+    pendingPricingReview?.takeIf { policy.pricing }?.let { (listing, suggestion) ->
         val proposedRate = suggestion.recommendedRateInr ?: listing.ratePerHour
         AlertDialog(
             onDismissRequest = { pendingPricingReview = null },

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.Booking
 import io.opacly.app.data.ParkingListing
+import io.opacly.app.ui.FeaturePolicy
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassButton
 import io.opacly.app.ui.components.GlassCard
@@ -44,7 +45,7 @@ fun BookingSetupScreen(
     val vehicles by viewModel.vehicles.collectAsStateWithLifecycle()
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
-    val featureFlags by viewModel.featureFlags.collectAsStateWithLifecycle()
+    val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
 
     val liveListing = listings.find { it.id == listing.id } ?: listing
     val bookingAccount = remember { profile?.email }
@@ -57,12 +58,9 @@ fun BookingSetupScreen(
 
     MutationFeedback(viewModel)
     val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
-    val maintenanceMode = featureFlags.any { it.name == "maintenance_mode" && it.value }
-    val escrowEnabled = featureFlags.none { it.name == "escrow_system_enabled" && !it.value }
 
     var selectedVehicle by remember { mutableStateOf("") }
     var selectedHours by remember { mutableIntStateOf(2) }
-    var useEscrow by remember(escrowEnabled) { mutableStateOf(escrowEnabled) }
 
     LaunchedEffect(vehicles) {
         val currentStillExists = vehicles.any { it.licensePlate == selectedVehicle }
@@ -156,7 +154,7 @@ fun BookingSetupScreen(
                 }
             }
 
-            if (maintenanceMode) {
+            if (!policy.canReserve) {
                 Surface(
                     color = colors.sysWarning.copy(alpha = 0.14f),
                     shape = OpaclyShapes.CardShape,
@@ -280,97 +278,120 @@ fun BookingSetupScreen(
                 }
             }
 
-            Surface(
-                color = colors.interactiveDefault.copy(alpha = 0.08f),
-                shape = OpaclyShapes.CardShape,
-                border = BorderStroke(1.dp, colors.interactiveDefault.copy(alpha = 0.25f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = useEscrow && escrowEnabled,
-                        enabled = escrowEnabled,
-                        onCheckedChange = { useEscrow = it },
-                        colors = CheckboxDefaults.colors(checkedColor = colors.interactiveDefault)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (escrowEnabled) "Escrow-protected payment" else "Escrow hold paused by admin",
-                            fontFamily = GeistFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            color = colors.interactiveDefault
-                        )
-                        Text(
-                            text = if (escrowEnabled) {
-                                "Funds are held securely and settled upon verified exit."
-                            } else {
-                                "Direct wallet debit applies while escrow holds are disabled."
-                            },
-                            fontFamily = InterFontFamily,
-                            fontSize = 12.sp,
-                            color = colors.textSecondary
-                        )
-                    }
-                }
-            }
-
-            val walletBalance = profile?.walletBalance ?: 0.0
-            val isBalanceSufficient = walletBalance >= totalAmount
-
-            if (!isBalanceSufficient) {
-                Text(
-                    text = "Insufficient wallet balance (₹${String.format(Locale.US, "%.2f", walletBalance)}). Add funds in the Wallet tab.",
-                    fontFamily = InterFontFamily,
-                    color = colors.sysError,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            Button(
-                onClick = {
-                    if (!maintenanceMode && hasAvailableSlots && selectedVehicle.isNotBlank() && isBalanceSufficient) {
-                        viewModel.reserveSlot(
-                            parkingId = liveListing.id,
-                            vehicleNo = selectedVehicle,
-                            fromTime = "Now",
-                            toTime = "+$selectedHours hrs",
-                            amount = totalAmount,
-                            isEscrow = useEscrow && escrowEnabled,
-                            onComplete = { bId -> onBookingConfirmed(bId) }
-                        )
-                    }
-                },
-                enabled = !pending && !maintenanceMode && hasAvailableSlots && selectedVehicle.isNotBlank() && isBalanceSufficient,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.brandPurple,
-                    contentColor = colors.brandChartreuse
-                ),
-                shape = OpaclyShapes.ButtonShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("confirm_booking_button")
-            ) {
-                Text(
-                    text = if (!hasAvailableSlots) {
-                        "No Slots Available"
-                    } else {
-                        "Confirm Reservation (₹${String.format(Locale.US, "%.2f", totalAmount)})"
-                    },
-                    fontFamily = GeistFontFamily,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
+            ReservationPaymentControls(
+                policy = policy,
+                pending = pending,
+                hasVehicle = selectedVehicle.isNotBlank() && vehicles.any { it.licensePlate == selectedVehicle },
+                walletBalance = profile?.walletBalance ?: 0.0,
+                totalAmount = totalAmount,
+                hasAvailableSlots = hasAvailableSlots
+            ) { useEscrow ->
+                viewModel.reserveSlot(
+                    parkingId = liveListing.id,
+                    vehicleNo = selectedVehicle,
+                    fromTime = "Now",
+                    toTime = "+$selectedHours hrs",
+                    amount = totalAmount,
+                    isEscrow = useEscrow,
+                    onComplete = onBookingConfirmed
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun ReservationPaymentControls(
+    policy: FeaturePolicy,
+    pending: Boolean,
+    hasVehicle: Boolean,
+    walletBalance: Double,
+    totalAmount: Double,
+    hasAvailableSlots: Boolean = true,
+    onConfirm: (useEscrow: Boolean) -> Unit
+) {
+    val colors = OpaclyTheme.colors
+    // A policy refresh must never turn an escrow selection into an immediate debit.
+    var directPayment by remember(policy.escrow) { mutableStateOf(false) }
+    val isBalanceSufficient = walletBalance >= totalAmount
+    val canConfirm = policy.canReserve && !pending && hasAvailableSlots && hasVehicle &&
+        isBalanceSufficient && (policy.escrow || directPayment)
+    Surface(
+        color = colors.interactiveDefault.copy(alpha = 0.08f),
+        shape = OpaclyShapes.CardShape,
+        border = BorderStroke(1.dp, colors.interactiveDefault.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(
+                checked = if (policy.escrow) !directPayment else directPayment,
+                enabled = policy.canReserve && !pending,
+                onCheckedChange = { directPayment = if (policy.escrow) !it else it },
+                colors = CheckboxDefaults.colors(checkedColor = colors.interactiveDefault),
+                modifier = Modifier.testTag(if (policy.escrow) "escrow_option" else "direct_payment_consent")
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (policy.escrow) "Escrow-protected payment" else "Pay directly without escrow",
+                    fontFamily = GeistFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    color = colors.interactiveDefault
+                )
+                Text(
+                    text = when {
+                        !policy.escrow -> "Escrow is unavailable. Confirm that your wallet can be debited directly."
+                        directPayment -> "Direct wallet debit applies when you book."
+                        else -> "Funds are held securely and settled upon verified exit."
+                    },
+                    fontFamily = InterFontFamily,
+                    fontSize = 12.sp,
+                    color = colors.textSecondary
+                )
+            }
+        }
+    }
+
+    if (!isBalanceSufficient) {
+        Text(
+            text = "Insufficient wallet balance (₹${String.format(Locale.US, "%.2f", walletBalance)}). Add funds in the Wallet tab.",
+            fontFamily = InterFontFamily,
+            color = colors.sysError,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+
+    Button(
+        onClick = { if (canConfirm) onConfirm(!directPayment) },
+        enabled = canConfirm,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.brandPurple,
+            contentColor = colors.brandChartreuse
+        ),
+        shape = OpaclyShapes.ButtonShape,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .testTag("confirm_booking_button")
+    ) {
+        val amount = String.format(Locale.US, "%.2f", totalAmount)
+        Text(
+            text = when {
+                !hasAvailableSlots -> "No Slots Available"
+                !policy.escrow || directPayment -> "Pay directly (₹$amount)"
+                else -> "Confirm Reservation (₹$amount)"
+            },
+            fontFamily = GeistFontFamily,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 

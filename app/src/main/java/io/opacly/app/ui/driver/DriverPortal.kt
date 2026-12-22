@@ -48,6 +48,7 @@ import io.opacly.app.R
 import io.opacly.app.data.Booking
 import io.opacly.app.data.NotificationItem
 import io.opacly.app.data.ParkingListing
+import io.opacly.app.ui.FeaturePolicy
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.components.OpaclyLogo
@@ -381,6 +382,7 @@ fun ExploreMapScreen(
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
+    val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val geocodeResults by viewModel.geocodeResults.collectAsStateWithLifecycle()
     val isMapplsReady by MapplsInitializer.isReady.collectAsStateWithLifecycle()
 
@@ -801,29 +803,39 @@ fun ExploreMapScreen(
                                 )
                             }
 
-                            Button(
-                                onClick = { if (hasSlots) onBookListing(listing) },
-                                enabled = hasSlots,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.brandPurple,
-                                    contentColor = colors.brandChartreuse,
-                                    disabledContainerColor = colors.borderDefault,
-                                    disabledContentColor = colors.textSecondary
-                                ),
-                                shape = OpaclyShapes.ButtonShape,
-                                modifier = Modifier.testTag("reserve_slot_button")
-                            ) {
-                                Text(
-                                    text = if (hasSlots) "Reserve Slot" else "Full",
-                                    fontFamily = InterFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
-                            }
+                            ReserveSlotButton(policy, hasSlots) { onBookListing(listing) }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun ReserveSlotButton(policy: FeaturePolicy, hasSlots: Boolean = true, onClick: () -> Unit) {
+    val colors = OpaclyTheme.colors
+    Button(
+        onClick = onClick,
+        enabled = policy.canReserve && hasSlots,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.brandPurple,
+            contentColor = colors.brandChartreuse,
+            disabledContainerColor = colors.borderDefault,
+            disabledContentColor = colors.textSecondary
+        ),
+        shape = OpaclyShapes.ButtonShape,
+        modifier = Modifier.testTag("reserve_slot_button")
+    ) {
+        Text(
+            text = when {
+                !policy.canReserve -> "Bookings paused"
+                !hasSlots -> "Full"
+                else -> "Reserve Slot"
+            },
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp
+        )
     }
 }
