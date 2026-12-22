@@ -2,6 +2,7 @@ package io.opacly.app
 
 import android.app.Application
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
@@ -324,12 +325,23 @@ class AuthAndPolicySecurityTest {
             override suspend fun getUsers() = error("unused")
             override suspend fun deleteUser(email: String) = error("unused")
         }
+        var getMeCalls = 0
         val unauthPlatform = object : StubPlatformApi() {
-            override suspend fun getMe(): Response<AuthMeResponse> =
-                Response.error(401, "{}".toResponseBody())
+            override suspend fun getMe(): Response<AuthMeResponse> {
+                getMeCalls++
+                return Response.error(401, "{}".toResponseBody())
+            }
         }
 
-        app.getSharedPreferences("opacly_session", Context.MODE_PRIVATE).edit().clear().commit()
+        val sessionKey = android.util.Base64.encodeToString(
+            java.security.MessageDigest.getInstance("SHA-256").digest("expired-jwt-token".toByteArray()),
+            android.util.Base64.NO_WRAP
+        )
+        app.getSharedPreferences("opacly_session", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .putString(sessionKey, "stale@example.test")
+            .commit()
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
             Dispatchers.setMain(main)
             try {
@@ -349,6 +361,8 @@ class AuthAndPolicySecurityTest {
                     try {
                         withTimeout(15_000) {
                             vm.sessionStatus.first { it is SessionStatus.SignedOut }
+                            assertEquals(1, getMeCalls)
+                            assertNull(tokens.get())
                             assertNull(vm.userProfile.value)
 
                             val badReset = CompletableDeferred<Pair<Boolean, String>>()

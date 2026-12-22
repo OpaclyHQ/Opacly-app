@@ -14,7 +14,7 @@ import com.google.zxing.common.HybridBinarizer
  */
 object GateCodeDecoder {
     private val MANUAL_OTP_REGEX = Regex("^\\d{4}$")
-    private val GATE_PASS_REGEX = Regex("^(?:\\d{4}|PKV-[A-Z0-9]{4,16}|[A-Za-z0-9_.-]{16,128})$")
+    private val GATE_PASS_REGEX = Regex("^(?:\\d{4}|PKV-[A-Z0-9]{4,16}|[A-Za-z0-9_:.-]{16,128})$")
 
     fun isValidManualOtp(input: String): Boolean = MANUAL_OTP_REGEX.matches(input.trim())
 
