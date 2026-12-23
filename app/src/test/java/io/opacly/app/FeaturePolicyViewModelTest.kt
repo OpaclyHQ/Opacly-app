@@ -10,6 +10,8 @@ import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.PricingSuggestion
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.Vehicle
+import io.opacly.app.data.network.AccountIdentity
+import io.opacly.app.data.network.AuthMeResponse
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.OpaclyApi
@@ -85,9 +87,12 @@ class FeaturePolicyViewModelTest {
                     val database = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
                     account = ParkingRepository(database, email)
                     val bookingApi = FixtureBookingApi()
+                    val facilities = FixtureFacilityApi()
                     model = ParkingViewModel(
                         app, database, { api(role) }, tokens,
                         bookingApiFactory = { bookingApi },
+                        facilityApiFactory = if (role == "OWNER") ({ facilities }) else null,
+                        verifySession = { Response.success(AuthMeResponse(true, AccountIdentity(10, email, role, true))) },
                         requestPricing = { listing, _ ->
                             pricingRequests.add(listing.id)
                             started.complete(Unit)
@@ -224,24 +229,25 @@ class FeaturePolicyViewModelTest {
 
     @Test
     fun pricingGuardsBothRecommendationAndSave() = scenario(FeatureFlag("ai_pricing_enabled", false), role = "OWNER") {
-        addLot()
+        model.parkingListings.first { it.singleOrNull()?.id == "1" }
+        model.facilities.first { !it.loading }
         val rate = CompletableDeferred<Double>()
         val denied = CompletableDeferred<PricingSuggestion>()
-        model.getAiPricingRecommendation("lot") { denied.complete(it) }
+        model.getAiPricingRecommendation("1") { denied.complete(it) }
         assertFalse(denied.await().success)
         val savedWhileDisabled = CompletableDeferred<Boolean>()
-        model.saveDynamicPricing("lot", 99.0) { success, _ -> savedWhileDisabled.complete(success) }
+        model.saveDynamicPricing("1", 99.0) { success, _ -> savedWhileDisabled.complete(success) }
         assertFalse(savedWhileDisabled.await())
         yield()
         assertTrue(pricingRequests.isEmpty())
-        assertFalse(account.parkingListings.first().single().isAiPricingEnabled)
+        assertFalse(account.facilityCatalog("OWNER").first().single().multiplier > 1.0)
 
         refresh(FeatureFlag("ai_pricing_enabled", true))
         reply.complete(31.0)
-        model.getAiPricingRecommendation("lot") { rate.complete(requireNotNull(it.recommendedRateInr)) }
+        model.getAiPricingRecommendation("1") { rate.complete(requireNotNull(it.recommendedRateInr)) }
         assertEquals(31.0, rate.await(), 0.0)
-        assertEquals(listOf("lot"), pricingRequests)
-        model.saveDynamicPricing("lot", rate.await())
+        assertEquals(listOf("1"), pricingRequests)
+        model.saveDynamicPricing("1", rate.await())
         val saved = model.parkingListings.first { it.single().isAiPricingEnabled }.single()
         assertEquals(31.0, saved.ratePerHour, 0.0)
     }
@@ -250,9 +256,9 @@ class FeaturePolicyViewModelTest {
     fun maintenanceSuppressesRecommendationAlreadyInFlight() = scenario(
         FeatureFlag("ai_pricing_enabled", true), role = "OWNER"
     ) {
-        addLot()
+        model.parkingListings.first { it.singleOrNull()?.id == "1" }
         var delivered = false
-        model.getAiPricingRecommendation("lot") { delivered = true }
+        model.getAiPricingRecommendation("1") { delivered = true }
         started.await()
         refresh(FeatureFlag("maintenance_mode", true), FeatureFlag("ai_pricing_enabled", true))
         reply.complete(42.0)

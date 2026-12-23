@@ -13,14 +13,12 @@ import io.opacly.app.data.network.AdminUserItem
 import io.opacly.app.data.network.AiChatRequest
 import io.opacly.app.data.network.AiChatResponse
 import io.opacly.app.data.network.AuthMeResponse
-import io.opacly.app.data.network.CreateListingRequest
 import io.opacly.app.data.network.CreateVehicleRequest
 import io.opacly.app.data.network.CustomerAuthResponse
 import io.opacly.app.data.network.CustomerSignupRequest
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.HealthStatusResponse
-import io.opacly.app.data.network.ListingActionResponse
 import io.opacly.app.data.network.MarkNotificationReadRequest
 import io.opacly.app.data.network.NotificationsResponse
 import io.opacly.app.data.network.OpaclyApi
@@ -33,9 +31,7 @@ import io.opacly.app.data.network.PrivacyConsentResponse
 import io.opacly.app.data.network.RegisterRequest
 import io.opacly.app.data.network.ResetAcknowledgement
 import io.opacly.app.data.network.SimpleSuccessResponse
-import io.opacly.app.data.network.SpotsResponse
 import io.opacly.app.data.network.TokenResponse
-import io.opacly.app.data.network.UpdateListingRequest
 import io.opacly.app.data.network.VehicleDto
 import io.opacly.app.data.network.VehiclesResponse
 import io.opacly.app.ui.ParkingViewModel
@@ -88,18 +84,6 @@ class AuthAndPolicySecurityTest {
             Response.error(404, "{}".toResponseBody())
         override suspend fun requestPasswordReset(request: PasswordResetRequest): Response<PasswordResetResponse> =
             Response.success(PasswordResetResponse(true, ResetAcknowledgement("Accepted")))
-        override suspend fun getSpots(): Response<SpotsResponse> =
-            Response.success(SpotsResponse(true))
-        override suspend fun getListings(query: String?): Response<SpotsResponse> =
-            Response.success(SpotsResponse(true))
-        override suspend fun getOwnerListings(): Response<SpotsResponse> =
-            Response.success(SpotsResponse(true))
-        override suspend fun createListing(request: CreateListingRequest): Response<ListingActionResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun updateListing(id: String, request: UpdateListingRequest): Response<ListingActionResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun deleteListing(id: String): Response<SimpleSuccessResponse> =
-            Response.error(404, "{}".toResponseBody())
         override suspend fun getVehicles(): Response<VehiclesResponse> =
             Response.success(VehiclesResponse(true))
         override suspend fun addVehicle(request: CreateVehicleRequest): Response<VehicleDto> =
