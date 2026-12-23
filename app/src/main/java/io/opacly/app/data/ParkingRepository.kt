@@ -47,78 +47,42 @@ class ParkingRepository internal constructor(
     val notifications: Flow<List<NotificationItem>> = database.notificationDao().getAll(accountId)
     val userProfile: Flow<UserProfile?> = database.userProfileDao().getProfileFlow(accountId)
 
-    suspend fun seedDemoPrototypeIfEmpty() = withContext(Dispatchers.IO) {
-        val existingListings = parkingListings.firstOrNull() ?: emptyList()
-        if (existingListings.isEmpty()) {
-            database.parkingDao().insertAll(
-                listOf(
-                    ParkingListing(
-                        isPublic = true,
-                        id = "cp_delhi",
-                        name = "Connaught Place Block B",
-                        address = "Inner Circle, Connaught Place, New Delhi",
-                        latitude = 28.6315,
-                        longitude = 77.2167,
-                        ratePerHour = 60.0,
-                        totalSlots = 40,
-                        availableSlots = 14,
-                        isAiPricingEnabled = true
-                    ),
-                    ParkingListing(
-                        isPublic = true,
-                        id = "ind_blr",
-                        name = "Indiranagar 100ft Hub",
-                        address = "100 Feet Road, Indiranagar, Bengaluru",
-                        latitude = 12.9784,
-                        longitude = 77.6408,
-                        ratePerHour = 50.0,
-                        totalSlots = 30,
-                        availableSlots = 9,
-                        isAiPricingEnabled = false
-                    ),
-                    ParkingListing(
-                        isPublic = true,
-                        id = "phoenix_mum",
-                        name = "Phoenix Palladium Deck",
-                        address = "Lower Parel, Mumbai",
-                        latitude = 18.9949,
-                        longitude = 72.8245,
-                        ratePerHour = 90.0,
-                        totalSlots = 60,
-                        availableSlots = 22,
-                        isAiPricingEnabled = true
-                    ),
-                    ParkingListing(
-                        isPublic = true,
-                        id = "hitech_hyd",
-                        name = "Cyber Towers Smart Lot",
-                        address = "HITEC City, Hyderabad",
-                        latitude = 17.4504,
-                        longitude = 78.3812,
-                        ratePerHour = 40.0,
-                        totalSlots = 50,
-                        availableSlots = 18,
-                        isAiPricingEnabled = false
-                    ),
-                    ParkingListing(
-                        isPublic = true,
-                        id = "apollo_chn",
-                        name = "Greams Road Plaza",
-                        address = "Thousand Lights, Chennai",
-                        latitude = 13.0630,
-                        longitude = 80.2525,
-                        ratePerHour = 45.0,
-                        totalSlots = 25,
-                        availableSlots = 7,
-                        isAiPricingEnabled = false
-                    )
-                )
-            )
+    internal fun facilityCatalog(role: String): Flow<List<FacilityRecord>> {
+        requireCatalogRole(role)
+        return database.facilityDao().catalog(accountId, role)
+    }
+
+    // The caller serializes fetch and apply with bookingSyncLock. Never hold a Room
+    // transaction over the network or interpret a failed response as an empty list.
+    internal suspend fun replaceFacilities(role: String, rows: List<FacilityRecord>) {
+        requireCatalogRole(role)
+        val snapshot = rows.toList()
+        val ids = HashSet<Long>()
+        for (row in snapshot) {
+            require(row.accountId == accountId && row.role == role)
+            require(row.serverId > 0 && ids.add(row.serverId))
         }
-        val existingVehicles = vehicles.firstOrNull() ?: emptyList()
-        if (existingVehicles.isEmpty()) {
-            addVehicle(Vehicle(licensePlate = "DL01AB1234", type = "Car"))
+        database.withTransaction {
+            val dao = database.facilityDao()
+            dao.clear(accountId, role)
+            dao.save(snapshot)
         }
+    }
+
+    internal suspend fun saveFacility(row: FacilityRecord) {
+        requireCatalogRole(row.role)
+        require(row.accountId == accountId && row.serverId > 0)
+        database.facilityDao().save(listOf(row))
+    }
+
+    internal suspend fun removeFacility(role: String, id: Long) {
+        requireCatalogRole(role)
+        require(id > 0)
+        database.facilityDao().remove(accountId, role, id)
+    }
+
+    private fun requireCatalogRole(role: String) {
+        require(role == "DRIVER" || role == "OWNER" || role == "ADMIN")
     }
 
     // --- User Profile Functions ---
@@ -144,8 +108,8 @@ class ParkingRepository internal constructor(
         database.parkingDao().insertAll(listOf(listing.copy(accountId = accountId, isPublic = false)))
         database.notificationDao().insert(NotificationItem(
             accountId = accountId,
-            title = "New Listing Registered",
-            message = "Your parking facility '${listing.name}' has been successfully registered on the OPACLY network."
+            title = "Parking details saved",
+            message = "Parking details for '${listing.name}' are cached on this device."
         ))
     }
 

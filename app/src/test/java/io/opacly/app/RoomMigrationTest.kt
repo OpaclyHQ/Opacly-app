@@ -4,6 +4,11 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
+import io.opacly.app.data.Booking
+import io.opacly.app.data.FacilityRecord
+import io.opacly.app.data.ParkingListing
+import io.opacly.app.data.ParkingRepository
+import io.opacly.app.data.WalletAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -34,7 +39,7 @@ class RoomMigrationTest {
         try {
             // Opening via Room runs the production migration and generated schema validation.
             val db = room.openHelper.writableDatabase
-            assertEquals(5, db.version)
+            assertEquals(6, db.version)
             val owner = "owner@example.test"
             val next = "next@example.test"
             val profile = requireNotNull(room.userProfileDao().getProfile(owner))
@@ -85,7 +90,7 @@ class RoomMigrationTest {
             }
         }.exceptionOrNull()
         val missingPath = generateSequence(failure) { it.cause }.any {
-            it.message.orEmpty().contains("migration from 1 to 5", ignoreCase = true)
+            it.message.orEmpty().contains("migration from 1 to 6", ignoreCase = true)
         }
         assertTrue("Expected a missing migration, got $failure", missingPath)
         context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
@@ -94,6 +99,104 @@ class RoomMigrationTest {
                 assertTrue(it.moveToFirst())
                 assertEquals(40.5, it.getDouble(0), 0.0)
             }
+        }
+    }
+
+    private suspend fun withDatabase(test: suspend (AppDatabase) -> Unit) {
+        val db = AppDatabase.open(context, name)
+        try {
+            test(db)
+        } finally {
+            db.close()
+        }
+    }
+
+    private val facility = FacilityRecord(
+        accountId = "owner@example.test", role = "OWNER", serverId = 7, name = "Central",
+        latitude = 28.65, longitude = 77.22, basePrice = 15.25, multiplier = 1.5,
+        capacity = 9, availableSlots = 5, available = true, version = "\"r1\"",
+        address = "Station Road", escrowSupported = true, ownerId = 2
+    )
+
+    @Test
+    fun v5RowsSurviveWithoutPromotingLegacyListingsToConfirmedInventory() = runBlocking(Dispatchers.IO) {
+        val owner = facility.accountId
+        val listing = ParkingListing("7", "Legacy", "Road", 1.0, 2.0, 40.5, 4, 3, isPublic = true)
+        val booking = Booking(
+            id = 8, parkingId = listing.id, parkingName = listing.name, vehicleNo = "TEST01",
+            fromTime = "10:00", toTime = "11:00", amount = 40.5, status = "ACTIVE",
+            dateStr = "2026-01-01", accountId = owner, serverId = 33, serverVersion = 2
+        )
+        val balance = WalletAccount(owner, 9, 2, 32500, 4050, "INR", 3, 100)
+        withDatabase { db ->
+            db.parkingDao().insertAll(listOf(listing))
+            db.bookingDao().insert(booking)
+            db.walletDao().saveAccount(balance)
+        }
+        // Only the new catalog differs between the v5 and v6 schemas.
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("DROP TABLE facility_catalog")
+            db.version = 5
+        }
+        withDatabase { db ->
+            assertEquals(6, db.openHelper.writableDatabase.version)
+            val repo = ParkingRepository(db, owner)
+            for (role in listOf("DRIVER", "OWNER", "ADMIN")) {
+                assertTrue(repo.facilityCatalog(role).first().isEmpty())
+            }
+            repo.saveFacility(facility)
+        }
+        withDatabase { db ->
+            val repo = ParkingRepository(db, owner)
+            assertEquals(facility, repo.facilityCatalog("OWNER").first().single())
+            repo.removeFacility("OWNER", facility.serverId)
+            assertTrue(repo.facilityCatalog("OWNER").first().isEmpty())
+            assertEquals(listing, db.parkingDao().getById("7", owner))
+            assertEquals(booking, db.bookingDao().confirmed(owner, 33))
+            assertEquals(balance, db.walletDao().account(owner))
+        }
+    }
+
+    @Test
+    fun replacingCatalogEditsAndRemovesOnlyTheSpecifiedAccountAndRole() = runBlocking(Dispatchers.IO) {
+        withDatabase { db ->
+            val owner = ParkingRepository(db, facility.accountId)
+            val other = ParkingRepository(db, "next@example.test")
+            val privateRow = facility.copy(accountId = other.accountId, name = "Next", ownerId = 3)
+            val adminRow = facility.copy(role = "ADMIN", availableSlots = null, version = null, ownerId = null)
+            owner.replaceFacilities("OWNER", listOf(facility, facility.copy(serverId = 8)))
+            other.saveFacility(privateRow)
+            owner.saveFacility(adminRow)
+            val updated = facility.copy(basePrice = 23.75, version = "\"r2\"", available = false)
+            owner.replaceFacilities("OWNER", listOf(updated))
+            assertEquals(listOf(updated), owner.facilityCatalog("OWNER").first())
+            owner.replaceFacilities("OWNER", emptyList())
+            assertTrue(owner.facilityCatalog("OWNER").first().isEmpty())
+            assertEquals(listOf(privateRow), other.facilityCatalog("OWNER").first())
+            assertEquals(listOf(adminRow), owner.facilityCatalog("ADMIN").first())
+            assertTrue(owner.notifications.first().isEmpty())
+        }
+    }
+
+    @Test
+    fun malformedOrInterruptedSnapshotsCannotReplaceConfirmedRows() = runBlocking(Dispatchers.IO) {
+        withDatabase { db ->
+            val repo = ParkingRepository(db, facility.accountId)
+            repo.saveFacility(facility)
+            for (invalid in listOf(
+                facility.copy(accountId = "other@example.test"),
+                facility.copy(role = "ADMIN"),
+                facility.copy(serverId = 0),
+                facility.copy(name = "Duplicate ID")
+            )) {
+                val failure = runCatching { repo.replaceFacilities("OWNER", listOf(facility, invalid)) }
+                assertTrue(failure.exceptionOrNull() is IllegalArgumentException)
+            }
+            db.openHelper.writableDatabase.execSQL("""CREATE TRIGGER stop_refresh BEFORE INSERT ON facility_catalog
+                WHEN NEW.serverId = 9 BEGIN SELECT RAISE(ABORT, 'interrupted refresh'); END""")
+            val partial = listOf(facility.copy(name = "Partial"), facility.copy(serverId = 9))
+            assertTrue(runCatching { repo.replaceFacilities("OWNER", partial) }.isFailure)
+            assertEquals(listOf(facility), repo.facilityCatalog("OWNER").first())
         }
     }
 
