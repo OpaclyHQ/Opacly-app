@@ -76,7 +76,7 @@ class WalletMigrationTest {
             db.version = 4
         }
         withDatabase { db ->
-            assertEquals(5, db.openHelper.writableDatabase.version)
+            assertEquals(6, db.openHelper.writableDatabase.version)
             assertEquals(profile, db.userProfileDao().getProfile(driver))
             assertEquals(booking, db.bookingDao().attempt(driver, booking.action))
             val dao = db.walletDao()

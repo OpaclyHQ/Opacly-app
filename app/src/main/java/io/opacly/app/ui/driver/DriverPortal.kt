@@ -383,6 +383,7 @@ fun ExploreMapScreen(
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
+    val facilities by viewModel.facilities.collectAsStateWithLifecycle()
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val geocodeResults by viewModel.geocodeResults.collectAsStateWithLifecycle()
     val isMapplsReady by MapplsInitializer.isReady.collectAsStateWithLifecycle()
@@ -390,11 +391,11 @@ fun ExploreMapScreen(
     var selectedListingId by remember { mutableStateOf<String?>(null) }
     var userCoordinates by remember { mutableStateOf<Pair<Double, Double>?>(null) }
 
-    val filteredListings = remember(listings, searchQuery, userCoordinates) {
+    val filteredListings = remember(listings, facilities.available, searchQuery, userCoordinates) {
         val matches = listings.filter {
-            searchQuery.isBlank() ||
+            it.id in facilities.available && (searchQuery.isBlank() ||
                 it.name.contains(searchQuery, ignoreCase = true) ||
-                it.address.contains(searchQuery, ignoreCase = true)
+                it.address.contains(searchQuery, ignoreCase = true))
         }
         val origin = userCoordinates
         if (origin != null) {
@@ -496,7 +497,7 @@ fun ExploreMapScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isMapplsReady) "Mappls SDK ready • ${filteredListings.size} facilities" else "Coordinate Map • ${filteredListings.size} facilities",
+                        text = if (isMapplsReady) "Mappls SDK ready" else "Coordinate Map",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 10.sp,
                         color = colors.textSecondary
@@ -510,6 +511,22 @@ fun ExploreMapScreen(
                         )
                     }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val status = when {
+                        facilities.loading -> "Refreshing facilities…"
+                        facilities.error != null && listings.isNotEmpty() -> "Showing last confirmed facilities."
+                        facilities.error != null -> "Facility inventory unavailable."
+                        !facilities.confirmed -> "Facility list may be incomplete."
+                        listings.isEmpty() -> "No facilities available."
+                        filteredListings.isEmpty() -> "No matching facilities."
+                        else -> "${filteredListings.size} facilities"
+                    }
+                    Text(status, modifier = Modifier.weight(1f), fontFamily = InterFontFamily, fontSize = 12.sp, color = colors.textSecondary)
+                    TextButton(enabled = !facilities.loading, onClick = { viewModel.refreshFacilities() }) {
+                        Text(if (facilities.error != null) "Retry" else "Refresh")
+                    }
+                }
+                facilities.error?.let { Text(it, color = colors.sysError, fontSize = 12.sp) }
             }
         }
 
@@ -628,7 +645,7 @@ fun ExploreMapScreen(
                                 .testTag("map_marker_${listing.id}"),
                             shape = RoundedCornerShape(10.dp),
                             color = when {
-                                listing.availableSlots <= 0 -> colors.sysError
+                                listing.availableSlots == 0 -> colors.sysError
                                 isSelected -> colors.brandPurple
                                 else -> colors.interactiveDefault
                             },
@@ -637,7 +654,7 @@ fun ExploreMapScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                text = if (listing.isPublic && listing.availableSlots > 0) "✓" else "${listing.availableSlots}",
+                                    text = if (listing.availableSlots == 0) "0" else "✓",
                                     fontFamily = GeistFontFamily,
                                     color = if (isSelected) colors.brandChartreuse else Color.White,
                                     fontSize = 13.sp,
@@ -704,7 +721,9 @@ fun ExploreMapScreen(
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
         ) {
             selectedListing?.let { listing ->
-                val hasSlots = listing.availableSlots in 1..listing.totalSlots &&
+                // The catalog may expose booking status without a live count. FastAPI checks capacity.
+                val hasSlots = listing.id in facilities.available &&
+                    (listing.availableSlots == -1 || listing.availableSlots in 1..listing.totalSlots) &&
                     listing.ratePerHour.isFinite() && listing.ratePerHour > 0
                 val distanceLabel = userCoordinates?.let { (lat, lng) ->
                     String.format(Locale.US, " • %.1f km away", distanceKm(lat, lng, listing.latitude, listing.longitude))
@@ -800,7 +819,11 @@ fun ExploreMapScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                text = if (listing.isPublic && hasSlots) "Available" else "${listing.availableSlots} of ${listing.totalSlots} slots free",
+                                    text = when {
+                                        !hasSlots -> "Unavailable"
+                                        listing.availableSlots == -1 -> "Open for booking"
+                                        else -> "${listing.availableSlots} of ${listing.totalSlots} slots free"
+                                    },
                                     fontFamily = InterFontFamily,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,

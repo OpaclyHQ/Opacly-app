@@ -24,7 +24,9 @@ import io.opacly.app.data.security.StorageFailure
 import io.opacly.app.data.network.ApiInitializationException
 import io.opacly.app.data.network.AuthMeResponse
 import io.opacly.app.data.network.BookingApi
-import io.opacly.app.data.network.CreateListingRequest
+import io.opacly.app.data.network.ChangeFacility
+import io.opacly.app.data.network.CreateFacility
+import io.opacly.app.data.network.FacilityApi
 import io.opacly.app.data.network.WalletApi
 import io.opacly.app.data.network.CreateVehicleRequest
 import io.opacly.app.data.network.CustomerSignupRequest
@@ -37,9 +39,7 @@ import io.opacly.app.data.network.PrivacyConsentRequest
 import io.opacly.app.data.network.RegisterRequest
 import io.opacly.app.data.network.RegisterResponse
 import io.opacly.app.data.network.RetrofitClient
-import io.opacly.app.data.network.SpotDto
 import io.opacly.app.data.network.TokenResponse
-import io.opacly.app.data.network.UpdateListingRequest
 import io.opacly.app.data.network.initializeApi
 import io.opacly.app.data.network.isLoginToken
 import io.opacly.app.data.network.portalRole
@@ -93,6 +93,16 @@ internal fun SessionStatus.authorizedRole(): String? {
     return role.takeIf { it == profile.role && it.portalRole() == it }
 }
 
+internal data class FacilityState(
+    val loading: Boolean = false,
+    val confirmed: Boolean = false,
+    val error: String? = null,
+    val creating: Boolean = false,
+    val pending: Set<String> = emptySet(),
+    val available: Set<String> = emptySet(),
+    val totals: FacilityTotals = FacilityTotals()
+)
+
 class ParkingViewModel internal constructor(
     application: Application,
     private val database: AppDatabase,
@@ -102,6 +112,7 @@ class ParkingViewModel internal constructor(
     private val platformApiFactory: (() -> OpaclyPlatformApi)? = null,
     private val bookingApiFactory: (() -> BookingApi)? = null,
     private val walletApiFactory: (() -> WalletApi)? = null,
+    private val facilityApiFactory: (() -> FacilityApi)? = null,
     private val verifySession: suspend () -> Response<AuthMeResponse>? = {
         platformApiFactory?.let { initializeApi(it) }?.getMe()
     },
@@ -130,6 +141,7 @@ class ParkingViewModel internal constructor(
         platformApiFactory = { RetrofitClient.getPlatformApi(application) },
         bookingApiFactory = { RetrofitClient.getBookingApi(application) },
         walletApiFactory = { RetrofitClient.getWalletApi(application) },
+        facilityApiFactory = { RetrofitClient.getFacilityApi(application) },
         chat = { prompt, instruction, mode ->
             requestPlatformChat(application, prompt, instruction, mode)
         }
@@ -142,6 +154,7 @@ class ParkingViewModel internal constructor(
     }
     private val bookingApi by lazy { bookingApiFactory?.let { initializeApi(it) } }
     private val walletApi by lazy { walletApiFactory?.let { initializeApi(it) } }
+    private val facilityApi by lazy { facilityApiFactory?.let { initializeApi(it) } }
     private val _bookingsRefreshing = MutableStateFlow(false)
     val bookingsRefreshing = _bookingsRefreshing.asStateFlow()
     private val _bookingSyncError = MutableStateFlow<String?>(null)
@@ -173,6 +186,9 @@ class ParkingViewModel internal constructor(
     // Clear replayed data synchronously, even when its screen has no active collectors.
     private val _parkingListings = MutableStateFlow<List<ParkingListing>>(emptyList())
     val parkingListings = _parkingListings.asStateFlow()
+    private val _facilities = MutableStateFlow(FacilityState())
+    internal val facilities = _facilities.asStateFlow()
+    private var facilityRows = emptyMap<String, FacilityRecord>()
     private val _bookings = MutableStateFlow<List<Booking>>(emptyList())
     val bookings = _bookings.asStateFlow()
     private val _vehicles = MutableStateFlow<List<Vehicle>>(emptyList())
@@ -227,7 +243,6 @@ class ParkingViewModel internal constructor(
     internal val announcement = _announcement.asStateFlow()
     val adminUsersLoading = admin.directoryLoading
     val adminUsersError = admin.directoryError
-    private var marketplaceRefresh: Job? = null
 
     // Unread notification badge count
     val unreadNotificationCount: StateFlow<Int> = _notifications
@@ -435,6 +450,8 @@ class ParkingViewModel internal constructor(
         _geocodeResults.value = emptyList()
         _userProfile.value = null
         _parkingListings.value = emptyList()
+        facilityRows = emptyMap()
+        _facilities.value = FacilityState()
         _bookings.value = emptyList()
         _bookingsRefreshing.value = false
         _bookingSyncError.value = null
@@ -444,7 +461,6 @@ class ParkingViewModel internal constructor(
         _notifications.value = emptyList()
         admin.reset()
         _announcement.value = null
-        marketplaceRefresh = null
         _chatMessages.value = initialMessages
         _isChatLoading.value = false
         _pricingLoadingIds.value = emptySet()
@@ -467,7 +483,19 @@ class ParkingViewModel internal constructor(
         // Wait for Room's first account snapshots. An immediate write after login must not
         // race observer registration or leave the UI showing an initial empty list.
         awaitAll(
-            observe(repository.parkingListings, _parkingListings),
+            observe(
+                if (facilityApiFactory == null) repository.parkingListings
+                else repository.facilityCatalog(profile.role).map { rows ->
+                    currentCoroutineContext().ensureActive()
+                    facilityRows = rows.associateBy { it.serverId.toString() }
+                    _facilities.update { state ->
+                        state.copy(available = facilityRows.filterValues { it.available }.keys)
+                    }
+                    _bookingEscrowSupported.value = rows.any { it.available && it.escrowSupported }
+                    rows.map { it.asListing() }
+                },
+                _parkingListings
+            ),
             observe(repository.bookings, _bookings),
             observe(repository.vehicles, _vehicles),
             observe(repository.walletTransactions, _walletTransactions),
@@ -509,7 +537,15 @@ class ParkingViewModel internal constructor(
             }
         }
         fetchFeatureFlags()
-        refreshMarketplaceListings(repository)
+        if (facilityApiFactory != null) {
+            sessionScope.launch {
+                combine(sessionStatus, biometricState, isOnline) { status, lock, online ->
+                    (status.authorizedRole() == profile.role && !lock.locked) to online
+                }.distinctUntilChanged().collect { (unlocked, online) ->
+                    if (unlocked && (online || !facilities.value.confirmed)) refreshFacilities()
+                }
+            }
+        }
         if ((bookingApiFactory != null || walletApiFactory != null) && !isUsingMockBackend.value) {
             if (bookingApiFactory != null) refreshBookings()
             refreshRemoteWalletBalance()
@@ -854,54 +890,84 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    private fun refreshMarketplaceListings(repository: ParkingRepository) {
-        val platform = platformService ?: return
-        if (!_isOnline.value || isUsingMockBackend.value) return
-        marketplaceRefresh = sessionScope.launch {
+    private fun facilitySync(repository: ParkingRepository, role: String, pricing: Boolean = false): FacilitySync {
+        val client = facilityApi ?: throw FacilityFailure("Facility service unavailable. Retry later.")
+        return FacilitySync(repository, role, client, verifySession) {
+            activeRepository === repository && canAccessPortal(role) && !isUsingMockBackend.value &&
+                (!pricing || featurePolicy.value.pricing)
+        }
+    }
+
+    private suspend fun facilityError(error: Exception): String {
+        if (handleSessionFailure(error)) throw CancellationException("Session reset")
+        if (error is FacilitySessionChanged) {
+            revalidateSession()
+            throw CancellationException("Facility access changed")
+        }
+        return when (error) {
+            is FacilityFailure -> error.message.orEmpty()
+            is IOException -> "Connection interrupted. Refresh facilities before retrying."
+            else -> "Could not confirm facility details. Refresh and try again."
+        }
+    }
+
+    fun refreshFacilities() {
+        val repository = activeRepository ?: return
+        val role = sessionStatus.value.authorizedRole() ?: return
+        if (!canAccessPortal(role)) return
+        val state = facilities.value
+        if (state.loading || state.creating || state.pending.isNotEmpty()) return
+        _facilities.value = state.copy(loading = true)
+        sessionScope.launch {
             try {
-                database.bookingSyncLock.withLock {
-                    val response = platform.getSpots()
-                    ensureActive()
-                    val body = response.body()
-                    if (response.isSuccessful && body?.success == true) {
-                        val spots = body.data
-                        if (spots != null) {
-                            repository.cacheBookingSpots(spots)
-                            ensureActive()
-                            _bookingEscrowSupported.value = spots.any { it.escrow_supported }
-                        } else {
-                            repository.upsertListings(body.allSpots().map { it.toParkingListing() })
-                        }
+                val totals = facilitySync(repository, role).refresh()
+                ensureActive()
+                if (activeRepository === repository && canAccessPortal(role)) {
+                    _facilities.update {
+                        it.copy(confirmed = role != "OWNER", totals = totals, error = null)
                     }
                 }
-            } catch (c: CancellationException) {
-                throw c
-            } catch (_: Exception) {
-                // Keep cached Room listings when offline
+            } catch (error: Exception) {
+                val message = facilityError(error)
+                if (activeRepository === repository) _facilities.update { it.copy(error = message) }
+            } finally {
+                if (activeRepository === repository) _facilities.update { it.copy(loading = false) }
             }
         }
     }
 
-    private fun SpotDto.toParkingListing(): ParkingListing {
-        val resolvedRate = price_per_hour?.takeIf { it.isFinite() && it > 0.0 }
-            ?: rate_minor?.let { it / 100.0 }?.takeIf { it.isFinite() && it > 0.0 }
-            ?: 50.0
-        val resolvedCapacity = (capacity ?: total_slots).coerceAtLeast(1)
-        val resolvedAvailable = available_slots.coerceIn(0, resolvedCapacity)
-        return ParkingListing(
-            id = id,
-            accountId = "",
-            name = name,
-            address = address,
-            latitude = latitude,
-            longitude = longitude,
-            ratePerHour = resolvedRate,
-            totalSlots = resolvedCapacity,
-            availableSlots = resolvedAvailable,
-            isAiPricingEnabled = ai_enabled,
-            originalRate = resolvedRate,
-            isPublic = true
-        )
+    private fun facilityMutation(
+        id: String?,
+        onResult: (Boolean, String?) -> Unit,
+        pricing: Boolean = false,
+        action: suspend FacilitySync.() -> Unit
+    ) {
+        if (!requirePortal("OWNER", onResult)) return
+        val repository = activeRepository ?: return
+        val state = facilities.value
+        if (state.loading || (if (id == null) state.creating else id in state.pending)) {
+            onResult(false, "A facility request is already in progress.")
+            return
+        }
+        _facilities.value = if (id == null) state.copy(creating = true)
+            else state.copy(pending = state.pending + id)
+        sessionScope.launch {
+            val failure = try {
+                facilitySync(repository, "OWNER", pricing).action()
+                ensureActive()
+                null
+            } catch (error: Exception) {
+                facilityError(error)
+            } finally {
+                if (activeRepository === repository) _facilities.update {
+                    if (id == null) it.copy(creating = false) else it.copy(pending = it.pending - id)
+                }
+            }
+            if (activeRepository !== repository) return@launch
+            _mutationError.value = failure
+            _facilities.update { it.copy(error = failure) }
+            if (canAccessPortal("OWNER")) onResult(failure == null, failure)
+        }
     }
 
     internal suspend fun serveBiometrics(verifier: BiometricVerifier) = biometrics.serve(verifier)
@@ -1122,14 +1188,14 @@ class ParkingViewModel internal constructor(
 
     fun searchLocations(query: String) {
         geocodeJob?.cancel()
+        _geocodeResults.value = emptyList()
         val trimmed = query.trim()
-        if (trimmed.length < 3) {
-            _geocodeResults.value = emptyList()
-            return
-        }
+        if (trimmed.length < 3) return
         geocodeJob = sessionScope.launch {
             delay(450L)
-            _geocodeResults.value = GeocodingService.searchPlaces(trimmed)
+            val places = GeocodingService.searchPlaces(trimmed)
+            ensureActive()
+            _geocodeResults.value = places
         }
     }
 
@@ -1234,6 +1300,7 @@ class ParkingViewModel internal constructor(
             }
             if (localId != null) {
                 refreshRemoteWalletBalance()
+                if (facilityApiFactory != null) refreshFacilities()
                 onComplete(localId)
             } else if (activeRepository === repository) _mutationError.value?.let(onError)
         }
@@ -1247,7 +1314,10 @@ class ParkingViewModel internal constructor(
                 repository.bookingCall { transition(bookingId, action, proof.trim()) }
             } != null
         }.await()
-        if (accepted) refreshRemoteWalletBalance()
+        if (accepted) {
+            refreshRemoteWalletBalance()
+            if (facilityApiFactory != null) refreshFacilities()
+        }
         return accepted
     }
 
@@ -1262,7 +1332,10 @@ class ParkingViewModel internal constructor(
             val ok = repository.runMutation {
                 repository.bookingCall { transition(bookingId, BookingAction.CANCEL) }
             } != null
-            if (ok) refreshRemoteWalletBalance()
+            if (ok) {
+                refreshRemoteWalletBalance()
+                if (facilityApiFactory != null) refreshFacilities()
+            }
             if (activeRepository === repository) onResult(ok, if (ok) null else _mutationError.value)
         }
     }
@@ -1293,8 +1366,8 @@ class ParkingViewModel internal constructor(
             onResult(false, msg)
             return
         }
-        if (!rate.isFinite() || rate <= 0.0) {
-            val msg = "Enter a valid hourly rate greater than zero."
+        if (!rate.isFinite() || rate <= 0.0 || rate > 10000.0) {
+            val msg = "Enter a valid hourly rate up to ₹10,000."
             _mutationError.value = msg
             onResult(false, msg)
             return
@@ -1312,92 +1385,24 @@ class ParkingViewModel internal constructor(
             return
         }
 
-        withAccount { repository ->
-            if (!requirePortal("OWNER", onResult)) return@withAccount
-            var id = "listing_" + System.currentTimeMillis()
-            var finalRate = rate
-            var finalSlots = slots
-            val platform = platformService
-            if (platform != null && _isOnline.value && !isUsingMockBackend.value) {
-                try {
-                    val resp = withContext(Dispatchers.IO) {
-                        platform.createListing(
-                            CreateListingRequest(
-                                name = cleanName,
-                                address = cleanAddress,
-                                latitude = lat,
-                                longitude = lng,
-                                rate_minor = kotlin.math.round(rate * 100.0).toLong(),
-                                capacity = slots
-                            )
-                        )
-                    }
-                    if (!resp.isSuccessful && resp.code() != 404) {
-                        val msg = resp.body()?.detail ?: "Unable to create listing (HTTP ${resp.code()})."
-                        _mutationError.value = msg
-                        onResult(false, msg)
-                        return@withAccount
-                    }
-                    resp.body()?.listing?.let { created ->
-                        id = created.id
-                        finalRate = created.price_per_hour ?: ((created.rate_minor ?: kotlin.math.round(rate * 100).toLong()) / 100.0)
-                        finalSlots = created.capacity ?: created.total_slots
-                    }
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (_: IOException) {
-                    val msg = "Connect to the internet to publish a new parking facility."
-                    _mutationError.value = msg
-                    onResult(false, msg)
-                    return@withAccount
-                }
-            }
-            _mutationError.value = null
-            val listing = ParkingListing(
-                id = id,
-                name = cleanName,
-                address = cleanAddress,
-                latitude = lat,
-                longitude = lng,
-                ratePerHour = finalRate,
-                totalSlots = finalSlots,
-                availableSlots = finalSlots
-            )
-            if (!requirePortal("OWNER", onResult)) return@withAccount
-            repository.addListing(listing)
-            onResult(true, null)
+        facilityMutation(null, onResult) {
+            create(CreateFacility(cleanName, lat, lng, rate, slots), cleanAddress)
         }
     }
 
     fun deleteListing(id: String, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
         if (!requirePortal("ADMIN", onResult)) return
-        val repository = activeRepository
-        if (repository == null || parkingListings.value.none { it.id == id }) {
-            onResult(false, "This facility is unavailable. Refresh and try again.")
-            return
+        // The mounted FastAPI routes do not expose DELETE. Never remove a cached row
+        // or infer that this device sees every active booking for the facility.
+        val message = when {
+            id !in facilityRows -> "This facility is unavailable. Refresh and try again."
+            bookings.value.any {
+                it.serverId != null && it.parkingId == id && it.status in setOf("PENDING", "ACTIVE")
+            } -> "Cannot delete a facility with pending or active bookings."
+            else -> "Facility deletion is unavailable on the server. No changes were made."
         }
-            if (bookings.value.any { it.serverId != null && it.parkingId == id && (it.status == "PENDING" || it.status == "ACTIVE") }) {
-            val msg = "Cannot delete facility while bookings are pending or active."
-            _mutationError.value = msg
-            onResult(false, msg)
-            return
-        }
-        admin.deleteListing(
-            id,
-            send = {
-                val platform = platformService ?: throw IOException()
-                platform.deleteListing(id)
-            },
-            removeConfirmed = {
-                // An older directory response must not restore this row.
-                marketplaceRefresh?.cancel()
-                repository.deleteListing(id)
-            },
-            complete = { ok, message ->
-                _mutationError.value = message
-                onResult(ok, message)
-            }
-        )
+        _mutationError.value = message
+        onResult(false, message)
     }
 
     fun getAiPricingRecommendation(
@@ -1412,7 +1417,10 @@ class ParkingViewModel internal constructor(
             onResult(PricingSuggestion(success = false, rationale = "", error = "AI pricing is currently disabled by administrator policy."))
             return
         }
-        val listing = parkingListings.value.find { it.id == listingId } ?: return
+        val listing = parkingListings.value.find { it.id == listingId } ?: run {
+            onResult(PricingSuggestion(success = false, rationale = "", error = "Refresh facilities and retry."))
+            return
+        }
         if (listingId in _pricingLoadingIds.value) return
         val account = activeRepository ?: return
         _pricingLoadingIds.value = _pricingLoadingIds.value + listingId
@@ -1446,70 +1454,45 @@ class ParkingViewModel internal constructor(
             onResult(false, msg)
             return
         }
-        withAccount { repository ->
-            if (!requirePortal("OWNER", onResult)) return@withAccount
-            if (!featurePolicy.value.pricing) {
-                onResult(false, "AI pricing is currently disabled by administrator policy.")
-                return@withAccount
+        editFacility(listingId, onResult, pricing = true) { row ->
+            val multiplier = newRate / row.basePrice
+            if (!multiplier.isFinite() || multiplier <= 1.0) {
+                throw FacilityFailure("Dynamic pricing must exceed the base rate. Use Edit Rate for a lower price.")
             }
-            val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
-            val platform = platformService
-            if (platform != null && _isOnline.value && !isUsingMockBackend.value) {
-                try {
-                    val resp = withContext(Dispatchers.IO) {
-                        platform.updateListing(
-                            listingId,
-                            UpdateListingRequest(
-                                rate_minor = kotlin.math.round(newRate * 100.0).toLong(),
-                                ai_enabled = true
-                            )
-                        )
-                    }
-                    if (!resp.isSuccessful && resp.code() != 404) {
-                        val msg = resp.body()?.detail ?: "Server rejected pricing update (HTTP ${resp.code()})."
-                        _mutationError.value = msg
-                        onResult(false, msg)
-                        return@withAccount
-                    }
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (_: IOException) {
-                    val msg = "Connect to the internet to update facility pricing."
-                    _mutationError.value = msg
-                    onResult(false, msg)
-                    return@withAccount
-                }
-            }
-            _mutationError.value = null
-            if (!requirePortal("OWNER", onResult)) return@withAccount
-            repository.updateListing(listing.copy(ratePerHour = newRate, isAiPricingEnabled = true))
-            onResult(true, null)
+            ChangeFacility(dynamic_multiplier = multiplier)
         }
     }
 
-    fun disableDynamicPricing(listingId: String) {
-        if (!canAccessPortal("OWNER")) return
-        withAccount { repository ->
-            if (!canAccessPortal("OWNER")) return@withAccount
-            val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
-            val platform = platformService
-            if (platform != null && _isOnline.value && !isUsingMockBackend.value) {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        platform.updateListing(
-                            listingId,
-                            UpdateListingRequest(
-                                rate_minor = kotlin.math.round(listing.originalRate * 100.0).toLong(),
-                                ai_enabled = false
-                            )
-                        )
-                    }
-                }
-            }
-            currentCoroutineContext().ensureActive()
-            if (!canAccessPortal("OWNER")) return@withAccount
-            repository.updateListing(listing.copy(ratePerHour = listing.originalRate, isAiPricingEnabled = false))
+    private fun editFacility(
+        id: String,
+        onResult: (Boolean, String?) -> Unit,
+        pricing: Boolean = false,
+        change: (FacilityRecord) -> ChangeFacility
+    ) {
+        if (!requirePortal("OWNER", onResult)) return
+        val row = facilityRows[id]
+        if (row == null) {
+            onResult(false, "This facility is unavailable. Refresh and try again.")
+            return
         }
+        facilityMutation(id, onResult, pricing) { update(row, change(row)) }
+    }
+
+    fun setHourlyRate(listingId: String, rate: Double, onResult: (Boolean, String?) -> Unit) {
+        editFacility(listingId, onResult) {
+            if (!rate.isFinite() || rate <= 0.0 || rate > 10000.0) {
+                throw FacilityFailure("Enter a valid hourly rate up to ₹10,000.")
+            }
+            ChangeFacility(base_price = rate, dynamic_multiplier = 1.0)
+        }
+    }
+
+    fun setFacilityAvailability(listingId: String, available: Boolean, onResult: (Boolean, String?) -> Unit) {
+        editFacility(listingId, onResult) { ChangeFacility(is_available = available) }
+    }
+
+    fun disableDynamicPricing(listingId: String, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
+        editFacility(listingId, onResult) { ChangeFacility(dynamic_multiplier = 1.0) }
     }
 
     // --- Gemini Chat Actions ---

@@ -28,6 +28,7 @@ import io.opacly.app.ui.components.OpaclyLogoSize
 import io.opacly.app.ui.components.ThemeToggle
 import io.opacly.app.ui.theme.*
 import io.opacly.app.ui.verifiedPortalProfile
+import java.util.Locale
 
 @Composable
 fun AdminPortal(
@@ -52,7 +53,8 @@ fun AdminPortal(
 
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
-    val bookings by viewModel.bookings.collectAsStateWithLifecycle()
+    val facilities by viewModel.facilities.collectAsStateWithLifecycle()
+    val totals = facilities.totals
     val featureFlags by viewModel.featureFlags.collectAsStateWithLifecycle()
     val adminUsers by viewModel.adminUsersList.collectAsStateWithLifecycle()
     var pendingListingId by remember(profile.email) { mutableStateOf<String?>(null) }
@@ -102,13 +104,44 @@ fun AdminPortal(
                     GlassCard(modifier = Modifier.weight(1f)) {
                         Text("FACILITIES", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = colors.textSecondary, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("${listings.size}", fontFamily = GeistFontFamily, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.interactiveDefault)
+                        Text(totals.facilityCount?.toString() ?: "Unavailable", fontFamily = GeistFontFamily, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.interactiveDefault)
+                        Text("Active catalog", color = colors.textSecondary, fontSize = 12.sp)
                     }
                     GlassCard(modifier = Modifier.weight(1f)) {
-                        Text("BOOKINGS", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = colors.textSecondary, fontWeight = FontWeight.Bold)
+                        Text("PAID REVENUE", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = colors.textSecondary, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("${bookings.size}", fontFamily = GeistFontFamily, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.brandPurpleText)
+                        Text(totals.revenue?.let { String.format(Locale.US, "₹%,.2f", it) } ?: "Unavailable", fontFamily = GeistFontFamily, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.brandPurpleText)
                     }
+                }
+            }
+
+            item {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("BOOKINGS", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = colors.textSecondary)
+                    Text(
+                        "Active ${totals.active ?: "unavailable"} · Pending ${totals.pending ?: "unavailable"} · Completed ${totals.completed ?: "unavailable"}",
+                        color = colors.textPrimary, fontFamily = InterFontFamily
+                    )
+                    Text("Active users ${totals.activeUsers ?: "unavailable"}", color = colors.textSecondary)
+                    val occupancy = totals.occupancyPercent?.let { String.format(Locale.US, "%.1f%%", it) }
+                    Text("Occupancy ${occupancy ?: "unavailable"}", color = colors.textSecondary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            when {
+                                facilities.loading -> "Refreshing dashboard…"
+                                facilities.error != null -> "Updates unavailable. Any figures shown are from the last successful sync."
+                                !facilities.confirmed -> "Facility list may be incomplete."
+                                else -> "Server totals"
+                            },
+                            modifier = Modifier.weight(1f), fontFamily = InterFontFamily,
+                            fontSize = 12.sp, color = colors.textSecondary
+                        )
+                        TextButton(
+                            enabled = !facilities.loading && facilities.pending.isEmpty(),
+                            onClick = { viewModel.refreshFacilities() }
+                        ) { Text(if (facilities.error != null) "Retry" else "Refresh") }
+                    }
+                    facilities.error?.let { Text(it, color = colors.sysError) }
                 }
             }
 
@@ -192,10 +225,16 @@ fun AdminPortal(
 
             item {
                 Text("Parking Facilities", fontFamily = GeistFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                if (listings.isEmpty() && !facilities.loading) {
+                    Text(
+                        if (facilities.confirmed) "No facilities found." else "Facility inventory unavailable.",
+                        color = colors.textSecondary
+                    )
+                }
             }
 
             items(listings, key = { "listing:${it.id}" }) { listing ->
-                val pending = listing.id in admin.pendingListings
+                val pending = listing.id in facilities.pending
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -207,7 +246,7 @@ fun AdminPortal(
                             Text(listing.address, fontFamily = InterFontFamily, fontSize = 12.sp, color = colors.textSecondary)
                             if (pending) Text("Deleting…", color = colors.textSecondary)
                         }
-                        IconButton(enabled = !pending, onClick = { pendingListingId = listing.id }) {
+                        IconButton(enabled = !pending && !facilities.loading, onClick = { pendingListingId = listing.id }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete ${listing.name}", tint = colors.sysError)
                         }
                     }
@@ -234,7 +273,7 @@ fun AdminPortal(
             },
             confirmButton = {
                 TextButton(
-                    enabled = id !in admin.pendingListings,
+                    enabled = id !in facilities.pending && !facilities.loading,
                     onClick = {
                         viewModel.deleteListing(target.id) { ok, err ->
                             Toast.makeText(
