@@ -7,7 +7,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
 import io.opacly.app.data.UserProfile
+import io.opacly.app.data.network.AccountIdentity
 import io.opacly.app.data.network.AdminUserItem
+import io.opacly.app.data.network.AuthMeResponse
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.OpaclyApi
@@ -104,7 +106,11 @@ class SecurityInitFailureTest {
         model = ParkingViewModel(app, database, {
             if (apiUnavailable) throw IllegalArgumentException("private configuration details")
             api
-        }, tokens) { _, _, _ -> "" }
+        }, tokens, verifySession = {
+            val email = requireNotNull(tokens.get()).removePrefix("session-")
+            val role = if (email == admin) "admin" else "customer"
+            Response.success(AuthMeResponse(true, AccountIdentity(1, email, role, true)))
+        }) { _, _, _ -> "" }
     }
 
     private suspend fun restart() {

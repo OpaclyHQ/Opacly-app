@@ -1020,3 +1020,9 @@
 - `Database.kt` migrates v4 to v5 without promoting unverified historical amounts. `WalletLedger.kt`, `WalletSync.kt`, `ParkingRepository.kt`, `BookingCache.kt` and `BookingSync.kt` reconcile integer paise, stable operations, durable checkout intents and confirmed booking charges under a shared lock.
 - `ParkingViewModel.kt`, `DriverWalletAndAi.kt`, `DriverBookingsAndSetup.kt` and `OwnerPortal.kt` expose pending and error states, guard sensitive actions and derive escrow and operator displays from ledger direction. Added JVM, HTTP, Room migration, biometric and Compose coverage.
 - FastAPI still needs provider-backed checkout, idempotent verified callbacks, checkout references, versioned available and held amounts, and separate hold, settlement, refund and operator payout events.
+
+## 2026-12-23T04:59:00Z | Server-confirmed sign-in and recovery (#2)
+
+- Verified FastAPI main at `f071169`. `OpaclyApi.kt`, `ServerSignIn.kt` and `RetrofitClient.kt` exchange the login form for a bearer, then require an active matching account from `/auth/me` before persistence.
+- `ParkingViewModel.kt` rechecks saved sessions, blocks concurrent submissions and only acknowledges accepted reset requests. `Screens.kt` waits for verification and biometric unlock. `WelcomeScreen.kt` clears passwords and uses email-only shortcuts from the debug version of `SignInPresets.kt`. The release list is empty.
+- Added `SignInAndRecoveryTest.kt` and `SignInComposeTest.kt` and updated the auth and storage test doubles for verified identities. FastAPI still needs reset token issuance, email delivery, single-use validation and a real credential update.

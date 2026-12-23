@@ -45,9 +45,12 @@ object RetrofitClient {
 
     private val sessionCookieJar = object : CookieJar {
         private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
+        private fun bearerOnly(url: HttpUrl) = url.encodedPath in setOf(
+            "/api/v1/auth/token", "/api/v1/auth/me", "/api/v1/auth/password-reset-request"
+        )
 
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            if (cookies.isEmpty()) return
+            if (cookies.isEmpty() || bearerOnly(url)) return
             val existing = cookieStore.getOrPut(url.host) { mutableListOf() }
             synchronized(existing) {
                 for (cookie in cookies) {
@@ -60,6 +63,7 @@ object RetrofitClient {
         }
 
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            if (bearerOnly(url)) return emptyList()
             val now = System.currentTimeMillis()
             val stored = cookieStore[url.host] ?: return emptyList()
             return synchronized(stored) {
@@ -73,6 +77,7 @@ object RetrofitClient {
         }
 
         fun csrfTokenFor(url: HttpUrl): String? {
+            if (bearerOnly(url)) return null
             val stored = cookieStore[url.host] ?: return null
             return synchronized(stored) {
                 stored.firstOrNull { it.name == "csrf_token" || it.name == "opacly_csrf_token" }?.value
@@ -126,9 +131,15 @@ object RetrofitClient {
                 outgoing.header("X-CSRF-Token", csrf)
             }
             val method = request.tag(Invocation::class.java)?.method()
+            // A Retrofit invocation tag can stringify form arguments, including credentials.
+            if (url.encodedPath.startsWith("/api/v1/auth/")) outgoing.tag(Invocation::class.java, null)
             if (method?.isAnnotationPresent(RequiresSession::class.java) == true) {
-                val token = readToken()
-                if (token.isNullOrBlank() || token.startsWith("mock_") || token.any { it !in '!'..'~' }) {
+                val token = if (method.declaringClass == FastApiSignIn::class.java) {
+                    request.tag(PendingBearer::class.java)?.value
+                } else {
+                    readToken()
+                }
+                if (!token.isLoginToken()) {
                     throw StorageException(StorageFailure.MISSING)
                 }
                 outgoing.header("Authorization", "Bearer $token")
@@ -139,14 +150,18 @@ object RetrofitClient {
     @Volatile
     private var platformService: OpaclyPlatformApi? = null
 
-    internal fun createService(baseUrl: String, client: OkHttpClient): OpaclyApi =
-        Retrofit.Builder()
+    internal fun createService(baseUrl: String, client: OkHttpClient): OpaclyApi {
+        val retrofit = Retrofit.Builder()
             .baseUrl(baseUrl)
             .client(client)
             .addConverterFactory(MoshiConverterFactory.create())
             .validateEagerly(true)
             .build()
-            .create(OpaclyApi::class.java)
+        return ServerSignIn(
+            retrofit.create(FastApiSignIn::class.java),
+            retrofit.create(ApplicationEndpoints::class.java)
+        )
+    }
 
     internal fun createPlatformService(baseUrl: String, client: OkHttpClient): OpaclyPlatformApi =
         Retrofit.Builder()

@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -154,13 +153,18 @@ fun AppNavigation(
         lock.error?.let { Toast.makeText(context, it.feedback(), Toast.LENGTH_LONG).show() }
     }
 
-    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+    // Only a verified, unlocked session can expose a portal, including during restoration.
+    val session by viewModel.sessionStatus.collectAsState()
+    if (session == SessionStatus.Restoring || session == SessionStatus.Locked) {
+        LinearProgressIndicator(modifier.fillMaxWidth())
+        return
+    }
+    val profile = (session as? SessionStatus.Verified)?.profile
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val admin by viewModel.adminState.collectAsStateWithLifecycle()
     val announcement by viewModel.announcement.collectAsStateWithLifecycle()
     val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
-    val isUsingMockBackend by viewModel.isUsingMockBackend.collectAsStateWithLifecycle()
 
     var currentScreen by remember { mutableStateOf("welcome") }
     var selectedListingForBooking by remember(profile?.email, profile?.role) { mutableStateOf<ParkingListing?>(null) }
@@ -229,17 +233,17 @@ fun AppNavigation(
                     }
                 }
                 if (profile != null) {
-                    AnnouncementBanner(policy, announcement?.takeIf { it.accountId == profile?.email })
+                    AnnouncementBanner(policy, announcement?.takeIf { it.accountId == profile.email })
                 }
                 AnimatedVisibility(
-                    visible = !isOnline || isUsingMockBackend,
+                    visible = !isOnline,
                     enter = slideInVertically() + fadeIn(),
                     exit = slideOutVertically() + fadeOut()
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isUsingMockBackend) colors.sysWarning else colors.sysError)
+                            .background(colors.sysError)
                             .padding(vertical = 6.dp, horizontal = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -248,18 +252,14 @@ fun AppNavigation(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             Icon(
-                                imageVector = if (isUsingMockBackend) Icons.Default.CloudQueue else Icons.Default.CloudOff,
+                                imageVector = Icons.Default.CloudOff,
                                 contentDescription = "Network Status",
                                 tint = Color.White,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (isUsingMockBackend) {
-                                    "Debug Sandbox Mode: Local prototype data active"
-                                } else {
-                                    "Offline: Showing cached data. Live actions require a connection."
-                                },
+                                text = "Offline. Live actions require a connection.",
                                 fontFamily = InterFontFamily,
                                 color = Color.White,
                                 fontSize = 11.sp,
@@ -275,19 +275,7 @@ fun AppNavigation(
             val target = gateTarget
             val listingToBook = selectedListingForBooking
             when {
-                profile == null || currentScreen == "welcome" -> {
-                    WelcomeScreen(
-                        viewModel = viewModel,
-                        onLoginSuccess = { _, role ->
-                            currentScreen = when (role) {
-                                "DRIVER" -> "driver_main"
-                                "OWNER" -> "owner_main"
-                                "ADMIN" -> "admin_main"
-                                else -> "welcome"
-                            }
-                        }
-                    )
-                }
+                profile == null || currentScreen == "welcome" -> WelcomeScreen(viewModel)
 
                 target != null -> BookingGateScanner(target, viewModel) { gateTarget = null }
 
