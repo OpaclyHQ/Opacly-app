@@ -172,6 +172,20 @@ object RetrofitClient {
             .build()
             .create(OpaclyPlatformApi::class.java)
 
+    internal fun createFacilityService(baseUrl: String, client: OkHttpClient): FacilityApi =
+        Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(client)
+            .addConverterFactory(MoshiConverterFactory.create())
+            .validateEagerly(true)
+            .build()
+            .create(FacilityApi::class.java)
+
+    internal fun getFacilityApi(context: Context): FacilityApi = initializeApi {
+        val origin = resolveBaseUrl()
+        createFacilityService(origin, createOkHttpClient(context, origin))
+    }
+
     internal fun createWalletService(baseUrl: String, client: OkHttpClient): WalletApi =
         Retrofit.Builder()
             .baseUrl(baseUrl)

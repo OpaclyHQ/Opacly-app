@@ -1033,3 +1033,9 @@
 - `AndroidManifest.xml` and `MainActivity.kt` consume the login destination once on cold and warm starts. Link parameters cannot supply credentials or roles. Background returns and valid warm deliveries recheck the active account while preserving its biometric gate.
 - `ServerSignIn.kt` and `ParkingViewModel.kt` bind portal access to one verified role. Room refreshes cannot rewrite that grant. `Screens.kt` and the driver, owner and admin portals check access before rendering. Operator and admin actions also check the live session.
 - Added `DeepLinkActivityTest.kt`, `DeepLinkAndPortalAuthTest.kt` and `PortalAuthorizationComposeTest.kt`. FastAPI main at `f071169` returns a single role from `/api/v1/auth/me`. Cross-role switching remains unavailable pending explicit server grants and authorization.
+
+## 2026-12-23T17:59:00Z | Confirmed facility catalogs and dashboard data (#12)
+
+- `Database.kt` and `ParkingRepository.kt` add a v5 to v6 migration and an account- and role-scoped catalog. Legacy listing IDs remain available for booking history without becoming proof of ownership.
+- `OpaclyApi.kt`, `FacilityApi.kt`, `RetrofitClient.kt` and `FacilitySync.kt` use the active spots catalog, parking creation, spot detail and update, and admin stats contracts. `ParkingViewModel.kt` and the driver, owner and admin portals preserve confirmed state on errors and expose refresh, pending and unavailable states.
+- Added facility HTTP, reconciliation, ViewModel and migration tests. Updated the prior platform, pricing and wallet migration fixtures. FastAPI at `f071169` still needs complete operator inventory, conditional writes, deletion with booking checks, and operator settlement and booking totals. The client withholds unsupported actions and figures.

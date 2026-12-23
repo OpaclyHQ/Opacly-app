@@ -27,6 +27,27 @@ data class ParkingListing(
     @ColumnInfo(defaultValue = "0") val isPublic: Boolean = false
 )
 
+// Membership comes only from a confirmed catalog. A spot may belong to several different
+// account views. Removing it here must never remove a booking or its historical listing.
+@Entity(tableName = "facility_catalog", primaryKeys = ["accountId", "role", "serverId"])
+data class FacilityRecord(
+    val accountId: String,
+    val role: String,
+    val serverId: Long,
+    val name: String,
+    val latitude: Double,
+    val longitude: Double,
+    val basePrice: Double,
+    val multiplier: Double,
+    val capacity: Int,
+    val availableSlots: Int?,
+    val available: Boolean,
+    val version: String? = null,
+    val address: String = "",
+    val escrowSupported: Boolean = false,
+    val ownerId: Long? = null
+)
+
 @Entity(
     tableName = "bookings",
     indices = [Index(value = ["accountId", "serverId"], unique = true)]
@@ -170,6 +191,21 @@ interface ParkingDao {
 }
 
 @Dao
+interface FacilityDao {
+    @Query("SELECT * FROM facility_catalog WHERE accountId = :accountId AND role = :role ORDER BY serverId")
+    fun catalog(accountId: String, role: String): Flow<List<FacilityRecord>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(rows: List<FacilityRecord>)
+
+    @Query("DELETE FROM facility_catalog WHERE accountId = :accountId AND role = :role")
+    suspend fun clear(accountId: String, role: String)
+
+    @Query("DELETE FROM facility_catalog WHERE accountId = :accountId AND role = :role AND serverId = :id")
+    suspend fun remove(accountId: String, role: String, id: Long)
+}
+
+@Dao
 interface BookingDao {
     @Query("SELECT * FROM bookings WHERE accountId = :accountId AND visible = 1 ORDER BY id DESC")
     fun getAll(accountId: String): Flow<List<Booking>>
@@ -290,6 +326,7 @@ interface UserProfileDao {
 @Database(
     entities = [
         ParkingListing::class,
+        FacilityRecord::class,
         Booking::class,
         BookingAttempt::class,
         Vehicle::class,
@@ -299,12 +336,13 @@ interface UserProfileDao {
         NotificationItem::class,
         UserProfile::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     // Serialize refreshes and writes across activities. Network calls never hold a Room transaction.
     internal val bookingSyncLock = Mutex()
+    internal val facilitySyncLock = Mutex()
 
     companion object {
         // V2 had no owner for these rows, even when just one profile remains.
@@ -370,9 +408,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // v5 rows cannot prove ownership or server membership. Leave them intact
+                // for booking history and start each verified catalog empty.
+                db.execSQL("""CREATE TABLE IF NOT EXISTS facility_catalog (
+                    accountId TEXT NOT NULL, role TEXT NOT NULL, serverId INTEGER NOT NULL,
+                    name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL,
+                    basePrice REAL NOT NULL, multiplier REAL NOT NULL, capacity INTEGER NOT NULL,
+                    availableSlots INTEGER, available INTEGER NOT NULL, version TEXT,
+                    address TEXT NOT NULL, escrowSupported INTEGER NOT NULL, ownerId INTEGER,
+                    PRIMARY KEY(accountId, role, serverId))""")
+            }
+        }
+
         internal fun open(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
 
         @Volatile private var instance: AppDatabase? = null
@@ -383,6 +435,7 @@ abstract class AppDatabase : RoomDatabase() {
     }
 
     abstract fun parkingDao(): ParkingDao
+    abstract fun facilityDao(): FacilityDao
     abstract fun bookingDao(): BookingDao
     abstract fun vehicleDao(): VehicleDao
     abstract fun walletDao(): WalletDao

@@ -65,35 +65,6 @@ interface OpaclyPlatformApi {
         @Body request: PasswordResetRequest
     ): Response<PasswordResetResponse>
 
-    @GET("api/v1/spots")
-    suspend fun getSpots(): Response<SpotsResponse>
-
-    @GET("api/v1/listings")
-    suspend fun getListings(@Query("q") query: String? = null): Response<SpotsResponse>
-
-    @RequiresSession
-    @GET("api/v1/owner/listings")
-    suspend fun getOwnerListings(): Response<SpotsResponse>
-
-    @RequiresSession
-    @POST("api/v1/listings")
-    suspend fun createListing(
-        @Body request: CreateListingRequest
-    ): Response<ListingActionResponse>
-
-    @RequiresSession
-    @PATCH("api/v1/listings/{id}")
-    suspend fun updateListing(
-        @Path("id") id: String,
-        @Body request: UpdateListingRequest
-    ): Response<ListingActionResponse>
-
-    @RequiresSession
-    @DELETE("api/v1/listings/{id}")
-    suspend fun deleteListing(
-        @Path("id") id: String
-    ): Response<SimpleSuccessResponse>
-
     @RequiresSession
     @GET("api/v1/vehicles")
     suspend fun getVehicles(): Response<VehiclesResponse>
@@ -357,55 +328,6 @@ data class PasswordResetResponse(
     val data: ResetAcknowledgement? = null
 )
 
-@JsonClass(generateAdapter = true)
-data class SpotDto(
-    val id: String,
-    val name: String,
-    val address: String = "",
-    val latitude: Double = 28.6315,
-    val longitude: Double = 77.2167,
-    val price_per_hour: Double? = null,
-    val rate_minor: Long? = null,
-    val total_slots: Int = 10,
-    val capacity: Int? = null,
-    val available_slots: Int = 10,
-    val ai_enabled: Boolean = false
-)
-
-@JsonClass(generateAdapter = true)
-data class SpotsResponse(
-    val success: Boolean = false,
-    val spots: List<SpotDto> = emptyList(),
-    val listings: List<SpotDto> = emptyList(),
-    val data: List<BookingSpot>? = null
-) {
-    fun allSpots(): List<SpotDto> = spots.ifEmpty { listings }
-}
-
-@JsonClass(generateAdapter = true)
-data class CreateListingRequest(
-    val name: String,
-    val address: String,
-    val latitude: Double,
-    val longitude: Double,
-    val rate_minor: Long,
-    val capacity: Int
-)
-
-@JsonClass(generateAdapter = true)
-data class UpdateListingRequest(
-    val rate_minor: Long,
-    val ai_enabled: Boolean,
-    val version: Int = 1
-)
-
-@JsonClass(generateAdapter = true)
-data class ListingActionResponse(
-    val success: Boolean = false,
-    val listing: SpotDto? = null,
-    val detail: String? = null
-)
-
 // FastAPI returns a bare booking on creation, but wraps lists and status changes in data.
 interface BookingApi {
     @RequiresSession
@@ -461,7 +383,8 @@ data class BookingSpot(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val quote_version: Long? = null,
-    val escrow_supported: Boolean = false
+    val escrow_supported: Boolean = false,
+    val owner_id: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
