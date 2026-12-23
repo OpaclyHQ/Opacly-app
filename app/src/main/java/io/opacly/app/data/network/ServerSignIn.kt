@@ -40,17 +40,19 @@ internal fun String?.isLoginToken(): Boolean =
 
 private val accountEmail = Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")
 
+internal fun String.portalRole(): String? = when (uppercase()) {
+    "CUSTOMER", "DRIVER" -> "DRIVER"
+    "VENDOR", "OWNER" -> "OWNER"
+    "ADMIN" -> "ADMIN"
+    else -> null
+}
+
 internal fun AuthMeResponse.verifiedIdentity(expectedEmail: String): AccountIdentity? {
     val account = data ?: return null
     if (!success || !account.is_active || account.id <= 0 || !accountEmail.matches(account.email) ||
         !account.email.equals(expectedEmail, ignoreCase = true)
     ) return null
-    val role = when (account.role.uppercase()) {
-        "CUSTOMER", "DRIVER" -> "DRIVER"
-        "VENDOR", "OWNER" -> "OWNER"
-        "ADMIN" -> "ADMIN"
-        else -> return null
-    }
+    val role = account.role.portalRole() ?: return null
     return account.copy(role = role)
 }
 

@@ -33,6 +33,7 @@ import io.opacly.app.ui.components.OpaclyLogo
 import io.opacly.app.ui.components.OpaclyLogoSize
 import io.opacly.app.ui.components.ThemeToggle
 import io.opacly.app.ui.theme.*
+import io.opacly.app.ui.verifiedPortalProfile
 import java.util.Locale
 
 @Composable
@@ -68,14 +69,13 @@ fun OwnerPortal(
     viewModel: ParkingViewModel,
     onLogOut: () -> Unit
 ) {
+    val profile = viewModel.verifiedPortalProfile("OWNER") ?: return
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
     val bookings by viewModel.bookings.collectAsStateWithLifecycle()
-    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     val ledger by viewModel.walletTransactions.collectAsStateWithLifecycle()
-    val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val pricingLoadingIds by viewModel.pricingLoadingIds.collectAsStateWithLifecycle()
     val geocodeResults by viewModel.geocodeResults.collectAsStateWithLifecycle()
@@ -91,9 +91,9 @@ fun OwnerPortal(
     var pendingPricingReview by remember(policy.pricing) { mutableStateOf<Pair<ParkingListing, PricingSuggestion>?>(null) }
 
     val confirmed = bookings.filter { it.serverId != null }
-    val settledRevenue = remember(ledger, profile?.email) {
+    val settledRevenue = remember(ledger, profile.email) {
         val payouts = ledger.filter {
-            it.accountId == profile?.email && it.serverId != null && it.status == "SUCCESS" &&
+            it.accountId == profile.email && it.serverId != null && it.status == "SUCCESS" &&
                 it.currency == "INR" && it.type == "PAYOUT" && it.direction == "CREDIT"
         }
         if (payouts.isEmpty()) return@remember null
@@ -186,24 +186,13 @@ fun OwnerPortal(
             }
 
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Managed Facilities (${listings.size})",
-                        fontFamily = GeistFontFamily,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary
-                    )
-                    if ("DRIVER" in allowedRoles) {
-                        TextButton(onClick = { viewModel.switchRole("DRIVER") }) {
-                            Text("Switch to Driver", fontFamily = InterFontFamily, color = colors.interactiveDefault)
-                        }
-                    }
-                }
+                Text(
+                    text = "Managed Facilities (${listings.size})",
+                    fontFamily = GeistFontFamily,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
+                )
             }
 
             items(listings, key = { it.id }) { listing ->
