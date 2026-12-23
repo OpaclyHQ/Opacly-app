@@ -18,7 +18,18 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Assemble release locally on the runner
-        run: bash ./gradlew :app:assembleRelease --stacktrace
+        run: |
+          set -euo pipefail
+          STORE="$RUNNER_TEMP/temporary-signing.p12"
+          PASS="$(openssl rand -hex 24)"
+          echo "::add-mask::$PASS"
+          keytool -genkeypair -alias inspection -keystore "$STORE" -storepass "$PASS" \
+            -keypass "$PASS" -keyalg RSA -keysize 2048 -dname "CN=Temporary APK inspection" -validity 1
+          bash ./gradlew :app:assembleRelease --stacktrace \
+            -Pandroid.injected.signing.store.file="$STORE" \
+            -Pandroid.injected.signing.store.password="$PASS" \
+            -Pandroid.injected.signing.key.alias=inspection \
+            -Pandroid.injected.signing.key.password="$PASS"
       - name: Check packaged code and resources without publishing the APK
         run: |
           python3 - <<'PY'

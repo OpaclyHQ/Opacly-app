@@ -120,7 +120,9 @@ class AdminActionsAndFeatureFlagsTest {
                 runBlocking(main) {
                     val app = ApplicationProvider.getApplicationContext<Application>()
                     val database = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
-                    model = ParkingViewModel(app, database, api, tokens) { _, _, _ -> "" }
+                    model = ParkingViewModel(app, database, { api }, tokens, verifySession = {
+                        if (tokens.get() == "session-$driver") verifiedCustomer(driver) else null
+                    }) { _, _, _ -> "" }
                     try {
                         withTimeout(20_000) {
                             model.featureFlags.first { it == flags }
@@ -187,7 +189,9 @@ class AdminActionsAndFeatureFlagsTest {
         login()
         model.adminUsersList.first { it == users }
         model.retrySession()
-        model.userProfile.first { it?.role == "ADMIN" }
+        model.sessionStatus.first { it == io.opacly.app.ui.SessionStatus.SignedOut }
+        assertNull(model.userProfile.value)
+        assertTrue(model.allowedRoles.value.isEmpty())
         model.featureFlags.first { it == flags }
         model.fetchAdminUsers()
         assertFalse(model.adminState.value.authorized)

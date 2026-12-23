@@ -97,7 +97,8 @@ class ApiInitializationTest {
         val http = client({ "fixture-${++reads}" }) { request ->
             requests.add(request)
             when (request.url.encodedPath) {
-                "/api/v1/auth/token" -> """{"access_token":"session","token_type":"bearer","email":"a@test","name":"A","role":"DRIVER"}"""
+                "/api/v1/auth/token" -> """{"success":true,"data":{"access_token":"session","token_type":"bearer"}}"""
+                "/api/v1/auth/me" -> """{"success":true,"data":{"id":1,"email":"a@example.test","full_name":"A","is_active":true,"role":"customer"}}"""
                 "/api/v1/auth/register" -> """{"success":true,"message":"ok"}"""
                 "/api/v1/feature-flags" -> """[{"name":"sample","value":true}]"""
                 "/api/v1/admin/users" -> """[{"email":"a@test","name":"A","role":"DRIVER"}]"""
@@ -106,16 +107,16 @@ class ApiInitializationTest {
             }
         }
         val api = RetrofitClient.createService(base, http)
-        val login = api.login("a@test", "fixture")
-        assertEquals(TokenResponse("session", "bearer", "a@test", "A", "DRIVER"), login.body())
+        val login = api.login("a@example.test", "fixture")
+        assertEquals(TokenResponse("session", "bearer", "a@example.test", "A", "DRIVER"), login.body())
         val registration = RegisterRequest("a@test", "fixture", "A", "DRIVER", accepted_terms = true)
         assertEquals(RegisterResponse(true, "ok"), api.register(registration).body())
         assertEquals(listOf(FeatureFlag("sample", true)), api.getFeatureFlags().body())
         assertEquals(0, reads)
-        assertTrue(requests.all { it.header("Authorization") == null })
-        assertEquals(listOf("POST", "POST", "GET"), requests.map { it.method })
+        assertEquals(listOf(null, "Bearer session", null, null), requests.map { it.header("Authorization") })
+        assertEquals(listOf("POST", "GET", "POST", "GET"), requests.map { it.method })
         val body = Buffer()
-        requireNotNull(requests[1].body).writeTo(body)
+        requireNotNull(requests[2].body).writeTo(body)
         assertTrue(body.readUtf8().contains("\"accepted_terms\":true"))
 
         assertEquals(listOf(AdminUserItem("a@test", "A", "DRIVER")), api.getUsers().body())
@@ -123,7 +124,7 @@ class ApiInitializationTest {
         assertEquals(FeatureFlag("sample", false), updated.body())
         assertTrue(api.deleteUser("a@test").isSuccessful)
         assertEquals(3, reads)
-        requests.drop(3).forEachIndexed { index, request ->
+        requests.drop(4).forEachIndexed { index, request ->
             assertEquals(listOf("Bearer fixture-${index + 1}"), request.headers("Authorization"))
         }
     }

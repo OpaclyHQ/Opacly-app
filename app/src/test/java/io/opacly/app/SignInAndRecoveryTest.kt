@@ -7,6 +7,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
 import io.opacly.app.data.UserProfile
+import io.opacly.app.data.network.AccountIdentity
+import io.opacly.app.data.network.AuthMeResponse
 import io.opacly.app.data.network.RetrofitClient
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.SessionStatus
@@ -43,6 +45,10 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+
+// Restore fixtures explicitly supply a server identity. A local profile alone cannot unlock a session.
+internal fun verifiedCustomer(email: String) =
+    retrofit2.Response.success(AuthMeResponse(true, AccountIdentity(1, email, "customer", true)))
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -247,6 +253,24 @@ class SignInAndRecoveryTest {
         for (reply in listOf(Reply(401), Reply(403), Reply(500), Reply(0, failure = IOException(BEARER)))) {
             identity = reply
             rejectLogin(TOKEN, ME)
+        }
+    }
+
+    @Test
+    fun invalidOrMismatchedIdentityOnRestoreNeverPublishesCachedUser() = scenario {
+        requireNotNull(signIn())
+        for (reply in listOf(
+            Reply(500), Reply(204), Reply(200, "{}"),
+            Reply(200, ACTIVE.replace(EMAIL, "other@example.test")),
+            Reply(200, ACTIVE.replace("\"is_active\":true", "\"is_active\":false"))
+        )) {
+            identity = reply
+            restart()
+            assertEquals(listOf(ME), paths)
+            assertEquals(SessionStatus.SignedOut, vm.sessionStatus.value)
+            assertNull(vm.userProfile.value)
+            assertTrue(vm.allowedRoles.value.isEmpty())
+            assertTrue(!vm.authError.value.isNullOrBlank())
         }
     }
 

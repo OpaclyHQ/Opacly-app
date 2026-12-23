@@ -38,9 +38,11 @@ internal fun String?.isLoginToken(): Boolean =
     !isNullOrBlank() && all { it in '!'..'~' } && !startsWith("mock_", ignoreCase = true) &&
         !startsWith("session_", ignoreCase = true) && !equals("null", ignoreCase = true)
 
+private val accountEmail = Regex("""[^\s@]+@[^\s@]+\.[^\s@]+""")
+
 internal fun AuthMeResponse.verifiedIdentity(expectedEmail: String): AccountIdentity? {
     val account = data ?: return null
-    if (!success || !account.is_active || account.id <= 0 || account.email.isBlank() ||
+    if (!success || !account.is_active || account.id <= 0 || !accountEmail.matches(account.email) ||
         !account.email.equals(expectedEmail, ignoreCase = true)
     ) return null
     val role = when (account.role.uppercase()) {
