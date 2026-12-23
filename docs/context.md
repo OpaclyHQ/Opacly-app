@@ -1027,3 +1027,9 @@
 - `ParkingViewModel.kt` rechecks saved sessions, blocks concurrent submissions and only acknowledges accepted reset requests. `Screens.kt` waits for verification and biometric unlock. `WelcomeScreen.kt` clears passwords and uses email-only shortcuts from the debug version of `SignInPresets.kt`. The release list is empty.
 - Removed the public legal contact from debug quick-fill. The APK check distinguishes the existing legal disclosures from standalone account presets. The legal text is unchanged.
 - Added `SignInAndRecoveryTest.kt` and `SignInComposeTest.kt` and updated the auth and storage test doubles for verified identities. FastAPI still needs reset token issuance, email delivery, single-use validation and a real credential update.
+
+## 2026-12-23T13:13:00Z | Verified portal access and login links (#4)
+
+- `AndroidManifest.xml` and `MainActivity.kt` consume the login destination once on cold and warm starts. Link parameters cannot supply credentials or roles. Background returns and valid warm deliveries recheck the active account while preserving its biometric gate.
+- `ServerSignIn.kt` and `ParkingViewModel.kt` bind portal access to one verified role. Room refreshes cannot rewrite that grant. `Screens.kt` and the driver, owner and admin portals check access before rendering. Operator and admin actions also check the live session.
+- Added `DeepLinkActivityTest.kt`, `DeepLinkAndPortalAuthTest.kt` and `PortalAuthorizationComposeTest.kt`. FastAPI main at `f071169` returns a single role from `/api/v1/auth/me`. Cross-role switching remains unavailable pending explicit server grants and authorization.

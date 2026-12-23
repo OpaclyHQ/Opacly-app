@@ -27,6 +27,7 @@ import io.opacly.app.ui.components.OpaclyLogo
 import io.opacly.app.ui.components.OpaclyLogoSize
 import io.opacly.app.ui.components.ThemeToggle
 import io.opacly.app.ui.theme.*
+import io.opacly.app.ui.verifiedPortalProfile
 
 @Composable
 fun AdminPortal(
@@ -36,9 +37,8 @@ fun AdminPortal(
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
     val admin by viewModel.adminState.collectAsStateWithLifecycle()
-    val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
-    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
-    if (!admin.authorized || profile?.role != "ADMIN" || "ADMIN" !in allowedRoles) {
+    val profile = viewModel.verifiedPortalProfile("ADMIN")
+    if (!admin.authorized || profile == null) {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -55,7 +55,7 @@ fun AdminPortal(
     val bookings by viewModel.bookings.collectAsStateWithLifecycle()
     val featureFlags by viewModel.featureFlags.collectAsStateWithLifecycle()
     val adminUsers by viewModel.adminUsersList.collectAsStateWithLifecycle()
-    var pendingListingId by remember(profile?.email) { mutableStateOf<String?>(null) }
+    var pendingListingId by remember(profile.email) { mutableStateOf<String?>(null) }
 
     Scaffold(
         containerColor = colors.canvasEditorial,
@@ -113,18 +113,7 @@ fun AdminPortal(
             }
 
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Feature Flags", fontFamily = GeistFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                    if ("DRIVER" in allowedRoles) {
-                        TextButton(onClick = { viewModel.switchRole("DRIVER") }) {
-                            Text("Switch to Driver", fontFamily = InterFontFamily, color = colors.interactiveDefault)
-                        }
-                    }
-                }
+                Text("Feature Flags", fontFamily = GeistFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                 AdminSectionStatus(
                     admin.loadingFlags, admin.flagError,
                     emptyMessage = if (featureFlags.isEmpty()) "No feature flags." else null,
@@ -178,7 +167,7 @@ fun AdminPortal(
 
             items(adminUsers, key = { "user:${it.email}" }) { user ->
                 val pending = user.email in admin.pendingUsers
-                val self = user.email.equals(profile?.email, ignoreCase = true)
+                val self = user.email.equals(profile.email, ignoreCase = true)
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

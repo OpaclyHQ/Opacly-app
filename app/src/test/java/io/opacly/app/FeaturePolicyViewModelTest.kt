@@ -64,9 +64,9 @@ class FeaturePolicyViewModelTest {
         override fun clear() { value = null }
     }
 
-    private val api = object : OpaclyApi {
+    private fun api(role: String) = object : OpaclyApi {
         override suspend fun login(email: String, password: String) =
-            Response.success(TokenResponse("session-$email", "bearer", email, email, "DRIVER"))
+            Response.success(TokenResponse("session-$email", "bearer", email, email, role))
         override suspend fun getFeatureFlags() = Response.success(snapshot ?: throw IOException("offline"))
         override suspend fun getUsers(): Nothing = error("Unexpected user list")
         override suspend fun register(request: RegisterRequest): Nothing = error("Unexpected registration")
@@ -75,7 +75,7 @@ class FeaturePolicyViewModelTest {
         override suspend fun deleteUser(email: String): Nothing = error("Unexpected deletion")
     }
 
-    private fun scenario(vararg flags: FeatureFlag, test: suspend () -> Unit) {
+    private fun scenario(vararg flags: FeatureFlag, role: String = "DRIVER", test: suspend () -> Unit) {
         snapshot = flags.takeIf { it.isNotEmpty() }?.toList()
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
             Dispatchers.setMain(main)
@@ -86,7 +86,7 @@ class FeaturePolicyViewModelTest {
                     account = ParkingRepository(database, email)
                     val bookingApi = FixtureBookingApi()
                     model = ParkingViewModel(
-                        app, database, { api }, tokens,
+                        app, database, { api(role) }, tokens,
                         bookingApiFactory = { bookingApi },
                         requestPricing = { listing, _ ->
                             pricingRequests.add(listing.id)
@@ -209,7 +209,21 @@ class FeaturePolicyViewModelTest {
     }
 
     @Test
-    fun pricingGuardsBothRecommendationAndSave() = scenario(FeatureFlag("ai_pricing_enabled", false)) {
+    fun enabledPricingDoesNotGrantDriverAccessToOperatorActions() = scenario(FeatureFlag("ai_pricing_enabled", true)) {
+        addLot()
+        assertTrue(model.featurePolicy.value.pricing)
+        val denied = CompletableDeferred<PricingSuggestion>()
+        model.getAiPricingRecommendation("lot") { denied.complete(it) }
+        assertFalse(denied.await().success)
+        val saved = CompletableDeferred<Boolean>()
+        model.saveDynamicPricing("lot", 99.0) { ok, _ -> saved.complete(ok) }
+        assertFalse(saved.await())
+        assertTrue(pricingRequests.isEmpty())
+        assertEquals(20.0, account.parkingListings.first().single().ratePerHour, 0.0)
+    }
+
+    @Test
+    fun pricingGuardsBothRecommendationAndSave() = scenario(FeatureFlag("ai_pricing_enabled", false), role = "OWNER") {
         addLot()
         val rate = CompletableDeferred<Double>()
         val denied = CompletableDeferred<PricingSuggestion>()
@@ -233,7 +247,9 @@ class FeaturePolicyViewModelTest {
     }
 
     @Test
-    fun maintenanceSuppressesRecommendationAlreadyInFlight() = scenario(FeatureFlag("ai_pricing_enabled", true)) {
+    fun maintenanceSuppressesRecommendationAlreadyInFlight() = scenario(
+        FeatureFlag("ai_pricing_enabled", true), role = "OWNER"
+    ) {
         addLot()
         var delivered = false
         model.getAiPricingRecommendation("lot") { delivered = true }

@@ -42,6 +42,7 @@ import io.opacly.app.data.network.TokenResponse
 import io.opacly.app.data.network.UpdateListingRequest
 import io.opacly.app.data.network.initializeApi
 import io.opacly.app.data.network.isLoginToken
+import io.opacly.app.data.network.portalRole
 import io.opacly.app.data.network.verifiedIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -83,6 +84,13 @@ sealed interface SessionStatus {
     data object SignedOut : SessionStatus
     data object Locked : SessionStatus
     data class Verified(val profile: UserProfile, val allowedRoles: Set<String>) : SessionStatus
+}
+
+// FastAPI currently grants one role. Never infer another portal from a profile or link.
+internal fun SessionStatus.authorizedRole(): String? {
+    if (this !is SessionStatus.Verified) return null
+    val role = allowedRoles.singleOrNull() ?: return null
+    return role.takeIf { it == profile.role && it.portalRole() == it }
 }
 
 class ParkingViewModel internal constructor(
@@ -206,8 +214,7 @@ class ParkingViewModel internal constructor(
     private val admin = AdminControls(
         session = { sessionScope },
         canManage = {
-            userProfile.value?.role == "ADMIN" && "ADMIN" in allowedRoles.value &&
-                !biometricState.value.locked && !isUsingMockBackend.value
+            canAccessPortal("ADMIN") && !isUsingMockBackend.value
         },
         service = { service },
         sessionFailure = { handleSessionFailure(it) }
@@ -287,13 +294,6 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    private fun normalizeRole(raw: String?): String = when (raw?.trim()?.uppercase()) {
-        "CUSTOMER", "DRIVER" -> "DRIVER"
-        "OWNER", "VENDOR" -> "OWNER"
-        "ADMIN" -> "ADMIN"
-        else -> "DRIVER"
-    }
-
     private suspend fun persistCredentials(token: String, email: String) = credentials {
         tokens.save(token)
         if (tokens.get() != token) throw StorageException(StorageFailure.DECRYPTION)
@@ -328,17 +328,36 @@ class ParkingViewModel internal constructor(
         return true
     }
 
-    private fun checkSavedSession() {
+    internal fun revalidateSession() {
+        if (isAuthLoading.value || sessionStatus.value == SessionStatus.Restoring) return
+        if (activeRepository == null) return
+        val email = userProfile.value?.email ?: return
+        if (sessionStatus.value == SessionStatus.SignedOut) return
+
+        // Drop the old account scope and its pending work before requesting current claims.
+        // Preserve a live biometric challenge, including lockout or recovery state.
+        resetSession(preserveGate = true)
+        checkSavedSession(expectedEmail = email)
+    }
+
+    private fun checkSavedSession(expectedEmail: String? = null) {
         _sessionStatus.value = SessionStatus.Restoring
         sessionScope.launch {
             try {
                 // Initialize TLS and adapters before any account can be published.
                 withContext(Dispatchers.IO) { service }
-                val email = credentials {
-                    tokens.get()?.takeIf { it.isLoginToken() }?.let { session.getString(sessionKey(it), null) }
+                val (token, email) = credentials {
+                    val saved = tokens.get()?.takeIf { it.isLoginToken() }
+                    saved to saved?.let { session.getString(sessionKey(it), null) }
+                }
+                if (expectedEmail != null && email != null && email != expectedEmail) {
+                    finishSignedOut("Your session changed. Sign in again.")
+                    return@launch
                 }
                 val profile = email?.takeIf { it.isNotBlank() }?.let { database.userProfileDao().getProfile(it) }
-                if (profile == null || profile.email.startsWith("demo:", ignoreCase = true)) {
+                if (token == null || profile == null || profile.email != email ||
+                    profile.email.startsWith("demo:", ignoreCase = true)
+                ) {
                     clearCredentials()
                     finishSignedOut()
                     return@launch
@@ -347,11 +366,19 @@ class ParkingViewModel internal constructor(
                 // Local ownership is a prerequisite, never evidence that a token is still valid.
                 val response = withContext(Dispatchers.IO) { verifySession() }
                 ensureActive()
+                // Do not publish a response for a token that was replaced during the request.
+                if (!credentials { tokens.get() == token && session.getString(sessionKey(token), null) == email }) {
+                    finishSignedOut("Your session changed. Sign in again.")
+                    return@launch
+                }
                 val account = response?.takeIf { it.isSuccessful }?.body()?.verifiedIdentity(profile.email)
                 if (account == null) {
                     if (response?.code() == 401 || response?.code() == 403) {
                         clearCredentials(invalidate = true)
                         finishSignedOut("Your session expired. Sign in again.")
+                    } else if (response?.body()?.data?.is_active == false) {
+                        clearCredentials()
+                        finishSignedOut("This account is unavailable. Sign in again.")
                     } else {
                         finishSignedOut("Could not verify your session. Retry or sign in again.", retry = true)
                     }
@@ -364,7 +391,7 @@ class ParkingViewModel internal constructor(
                 )
                 if (confirmed != profile) database.userProfileDao().saveProfile(confirmed)
                 ensureActive()
-                activate(confirmed, setOf(account.role), adminConfirmed = account.role == "ADMIN")
+                activate(confirmed)
             } catch (error: Exception) {
                 if (!handleSessionFailure(error)) finishSignedOut(authFailureMessage(error), retry = true)
             }
@@ -372,6 +399,7 @@ class ParkingViewModel internal constructor(
     }
 
     private fun finishSignedOut(message: String? = null, retry: Boolean = false) {
+        biometrics.bind(null, enabled = false)
         _authError.value = message
         _canRetrySession.value = retry
         _sessionStatus.value = SessionStatus.SignedOut
@@ -384,7 +412,7 @@ class ParkingViewModel internal constructor(
         checkSavedSession()
     }
 
-    private fun resetSession() {
+    private fun resetSession(preserveGate: Boolean = false) {
         upiPollingJob?.cancel()
         geocodeJob?.cancel()
         chatJob?.cancel()
@@ -392,9 +420,9 @@ class ParkingViewModel internal constructor(
         sessionScope.cancel()
         sessionScope = newSessionScope()
         activeRepository = null
-        biometrics.bind(null, enabled = false)
+        if (!preserveGate) biometrics.bind(null, enabled = false)
         _sessionFailure.value = null
-        _sessionStatus.value = SessionStatus.SignedOut
+        _sessionStatus.value = if (preserveGate) SessionStatus.Restoring else SessionStatus.SignedOut
         _allowedRoles.value = emptySet()
         _isAuthLoading.value = false
         clearAuthError()
@@ -434,11 +462,7 @@ class ParkingViewModel internal constructor(
         return ready
     }
 
-    private suspend fun activate(
-        profile: UserProfile,
-        authorizedRoles: Set<String>,
-        adminConfirmed: Boolean = false
-    ) {
+    private suspend fun activate(profile: UserProfile) {
         val repository = ParkingRepository(database, profile.email)
         // Wait for Room's first account snapshots. An immediate write after login must not
         // race observer registration or leave the UI showing an initial empty list.
@@ -452,9 +476,9 @@ class ParkingViewModel internal constructor(
         )
         currentCoroutineContext().ensureActive()
         recoveryAccount = null
-        val effectiveRoles = authorizedRoles + normalizeRole(profile.role)
+        val effectiveRoles = setOf(profile.role)
         _allowedRoles.value = effectiveRoles
-        biometrics.bind(profile.email, profile.isBiometricEnabled)
+        if (!biometricState.value.enabled) biometrics.bind(profile.email, profile.isBiometricEnabled)
         activeRepository = repository
         _userProfile.value = profile
         _sessionStatus.value = if (biometricState.value.locked) {
@@ -462,7 +486,10 @@ class ParkingViewModel internal constructor(
         } else {
             SessionStatus.Verified(profile, effectiveRoles)
         }
-        observe(repository.userProfile.onEach { refreshed ->
+        // Room supplies mutable profile fields, never the authenticated principal or role.
+        observe(repository.userProfile.map { cached ->
+            cached?.takeIf { it.email == profile.email }?.copy(role = profile.role)
+        }.onEach { refreshed ->
             // A different activity can enable this account's lock. A refresh must never
             // lower the gate or turn a verified local enable into a second prompt.
             val lock = biometricState.value
@@ -475,7 +502,7 @@ class ParkingViewModel internal constructor(
                 when {
                     current == null -> SessionStatus.SignedOut
                     lock.locked -> SessionStatus.Locked
-                    else -> SessionStatus.Verified(current, _allowedRoles.value)
+                    else -> SessionStatus.Verified(current, effectiveRoles)
                 }
             }.collect { status ->
                 if (activeRepository === repository) _sessionStatus.value = status
@@ -497,11 +524,11 @@ class ParkingViewModel internal constructor(
                     }
             }
         }
-        if (adminConfirmed && "ADMIN" in authorizedRoles && !isUsingMockBackend.value) {
-            admin.setAuthorized(profile.role == "ADMIN" && !biometricState.value.locked)
+        if (profile.role == "ADMIN" && !isUsingMockBackend.value) {
+            admin.setAuthorized(canAccessPortal("ADMIN"))
             sessionScope.launch {
-                combine(userProfile, biometricState) { user, lock ->
-                    user != null && user.email == profile.email && user.role == "ADMIN" && !lock.locked
+                combine(sessionStatus, biometricState) { status, lock ->
+                    status.authorizedRole() == "ADMIN" && !lock.locked
                 }.distinctUntilChanged().collect {
                     ensureActive()
                     admin.setAuthorized(it)
@@ -520,7 +547,7 @@ class ParkingViewModel internal constructor(
     }
 
     private fun withAccount(action: suspend (ParkingRepository) -> Unit) {
-        if (biometricState.value.locked) return
+        if (biometricState.value.locked || sessionStatus.value.authorizedRole() == null) return
         val repository = activeRepository ?: return
         sessionScope.launch { action(repository) }
     }
@@ -611,7 +638,7 @@ class ParkingViewModel internal constructor(
                         else -> "Could not verify your sign-in. Please try again."
                     }
                 } else {
-                    activate(profile, setOf(profile.role), adminConfirmed = profile.role == "ADMIN")
+                    activate(profile)
                 }
                 profile
             } catch (error: Exception) {
@@ -663,7 +690,7 @@ class ParkingViewModel internal constructor(
                     throw StorageException(StorageFailure.KEYSTORE)
                 }
             }
-            confirmed = checkNotNull(repository.getProfile())
+            confirmed = checkNotNull(repository.getProfile()).copy(email = user.email, role = user.role)
         }
         return confirmed
     }
@@ -803,25 +830,18 @@ class ParkingViewModel internal constructor(
         admin.deleteUser(email, onResult)
     }
 
+    internal fun canAccessPortal(role: String): Boolean {
+        val requested = role.portalRole() ?: return false
+        val verified = sessionStatus.value as? SessionStatus.Verified ?: return false
+        return !biometricState.value.locked && verified.authorizedRole() == requested &&
+            userProfile.value?.email == verified.profile.email && activeRepository != null
+    }
+
+    // No role-switch contract exists. A same-portal request is an idempotent permission check.
     fun switchRole(role: String): Boolean {
-        val normalized = normalizeRole(role)
-        if (normalized !in _allowedRoles.value || normalized !in setOf("DRIVER", "OWNER", "ADMIN")) {
-            _mutationError.value = "You are not authorized to access the $normalized portal."
-            return false
-        }
-        withAccount { repository ->
-            val current = repository.getProfile() ?: return@withAccount
-            val updated = current.copy(role = normalized)
-            repository.saveProfile(updated)
-            if (activeRepository === repository) {
-                _sessionStatus.value = if (biometricState.value.locked) {
-                    SessionStatus.Locked
-                } else {
-                    SessionStatus.Verified(updated, _allowedRoles.value)
-                }
-            }
-        }
-        return true
+        if (canAccessPortal(role)) return true
+        _mutationError.value = "Your verified session does not allow access to this portal."
+        return false
     }
 
     fun markNotificationRead(id: Long) {
@@ -1247,6 +1267,14 @@ class ParkingViewModel internal constructor(
         }
     }
 
+    private fun requirePortal(role: String, onDenied: (Boolean, String?) -> Unit): Boolean {
+        if (canAccessPortal(role)) return true
+        val message = "Your verified session does not allow this action."
+        _mutationError.value = message
+        onDenied(false, message)
+        return false
+    }
+
     fun addListing(
         name: String,
         address: String,
@@ -1256,6 +1284,7 @@ class ParkingViewModel internal constructor(
         lng: Double,
         onResult: (Boolean, String?) -> Unit = { _, _ -> }
     ) {
+        if (!requirePortal("OWNER", onResult)) return
         val cleanName = name.trim()
         val cleanAddress = address.trim()
         if (cleanName.isBlank() || cleanAddress.isBlank()) {
@@ -1284,6 +1313,7 @@ class ParkingViewModel internal constructor(
         }
 
         withAccount { repository ->
+            if (!requirePortal("OWNER", onResult)) return@withAccount
             var id = "listing_" + System.currentTimeMillis()
             var finalRate = rate
             var finalSlots = slots
@@ -1333,12 +1363,14 @@ class ParkingViewModel internal constructor(
                 totalSlots = finalSlots,
                 availableSlots = finalSlots
             )
+            if (!requirePortal("OWNER", onResult)) return@withAccount
             repository.addListing(listing)
             onResult(true, null)
         }
     }
 
     fun deleteListing(id: String, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
+        if (!requirePortal("ADMIN", onResult)) return
         val repository = activeRepository
         if (repository == null || parkingListings.value.none { it.id == id }) {
             onResult(false, "This facility is unavailable. Refresh and try again.")
@@ -1372,7 +1404,11 @@ class ParkingViewModel internal constructor(
         listingId: String,
         onResult: (PricingSuggestion) -> Unit
     ) {
-        if (!featurePolicy.value.pricing || biometricState.value.locked) {
+        if (!canAccessPortal("OWNER")) {
+            onResult(PricingSuggestion(success = false, rationale = "", error = "An operator session is required."))
+            return
+        }
+        if (!featurePolicy.value.pricing) {
             onResult(PricingSuggestion(success = false, rationale = "", error = "AI pricing is currently disabled by administrator policy."))
             return
         }
@@ -1382,10 +1418,10 @@ class ParkingViewModel internal constructor(
         _pricingLoadingIds.value = _pricingLoadingIds.value + listingId
         sessionScope.launch {
             try {
-                if (!featurePolicy.value.pricing || biometricState.value.locked) return@launch
+                if (!featurePolicy.value.pricing || !canAccessPortal("OWNER")) return@launch
                 val suggestion = requestPricing(listing, platformService)
                 ensureActive()
-                if (featurePolicy.value.pricing && !biometricState.value.locked) onResult(suggestion)
+                if (featurePolicy.value.pricing && canAccessPortal("OWNER")) onResult(suggestion)
             } finally {
                 if (activeRepository === account) _pricingLoadingIds.value = _pricingLoadingIds.value - listingId
             }
@@ -1397,6 +1433,7 @@ class ParkingViewModel internal constructor(
         newRate: Double,
         onResult: (Boolean, String?) -> Unit = { _, _ -> }
     ) {
+        if (!requirePortal("OWNER", onResult)) return
         if (!featurePolicy.value.pricing) {
             val msg = "AI pricing is currently disabled by administrator policy."
             _mutationError.value = msg
@@ -1410,6 +1447,7 @@ class ParkingViewModel internal constructor(
             return
         }
         withAccount { repository ->
+            if (!requirePortal("OWNER", onResult)) return@withAccount
             if (!featurePolicy.value.pricing) {
                 onResult(false, "AI pricing is currently disabled by administrator policy.")
                 return@withAccount
@@ -1443,13 +1481,16 @@ class ParkingViewModel internal constructor(
                 }
             }
             _mutationError.value = null
+            if (!requirePortal("OWNER", onResult)) return@withAccount
             repository.updateListing(listing.copy(ratePerHour = newRate, isAiPricingEnabled = true))
             onResult(true, null)
         }
     }
 
     fun disableDynamicPricing(listingId: String) {
+        if (!canAccessPortal("OWNER")) return
         withAccount { repository ->
+            if (!canAccessPortal("OWNER")) return@withAccount
             val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
             val platform = platformService
             if (platform != null && _isOnline.value && !isUsingMockBackend.value) {
@@ -1465,6 +1506,8 @@ class ParkingViewModel internal constructor(
                     }
                 }
             }
+            currentCoroutineContext().ensureActive()
+            if (!canAccessPortal("OWNER")) return@withAccount
             repository.updateListing(listing.copy(ratePerHour = listing.originalRate, isAiPricingEnabled = false))
         }
     }

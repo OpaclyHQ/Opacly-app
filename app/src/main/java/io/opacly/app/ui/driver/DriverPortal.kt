@@ -55,6 +55,7 @@ import io.opacly.app.ui.components.OpaclyLogo
 import io.opacly.app.ui.components.OpaclyLogoSize
 import io.opacly.app.ui.components.ThemeToggle
 import io.opacly.app.ui.theme.*
+import io.opacly.app.ui.verifiedPortalProfile
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.*
@@ -83,9 +84,9 @@ fun DriverPortal(
     onScanEntry: (Booking) -> Unit,
     onScanExit: (Booking) -> Unit
 ) {
+    val profile = viewModel.verifiedPortalProfile("DRIVER") ?: return
     val colors = OpaclyTheme.colors
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
-    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val unreadCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
     var showNotificationsSheet by remember { mutableStateOf(false) }
@@ -109,7 +110,7 @@ fun DriverPortal(
                         size = OpaclyLogoSize.XS,
                         framed = true,
                         showWordmark = true,
-                        subtitle = profile?.name ?: "Driver Portal"
+                        subtitle = profile.name.ifBlank { "Driver Portal" }
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -209,7 +210,7 @@ fun DriverPortal(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            key(profile?.email) {
+            key(profile.email) {
                 when (selectedTab) {
                     0 -> ExploreMapScreen(
                         viewModel = viewModel,
