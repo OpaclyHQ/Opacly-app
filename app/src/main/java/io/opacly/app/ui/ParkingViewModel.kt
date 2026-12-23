@@ -13,7 +13,6 @@ import android.net.NetworkRequest
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import io.opacly.app.BuildConfig
 import io.opacly.app.data.*
 import io.opacly.app.data.security.BiometricGate
 import io.opacly.app.data.security.BiometricVerifier
@@ -23,11 +22,11 @@ import io.opacly.app.data.security.SecureStorage
 import io.opacly.app.data.security.StorageException
 import io.opacly.app.data.security.StorageFailure
 import io.opacly.app.data.network.ApiInitializationException
+import io.opacly.app.data.network.AuthMeResponse
 import io.opacly.app.data.network.BookingApi
 import io.opacly.app.data.network.CreateListingRequest
 import io.opacly.app.data.network.WalletApi
 import io.opacly.app.data.network.CreateVehicleRequest
-import io.opacly.app.data.network.CustomerLoginRequest
 import io.opacly.app.data.network.CustomerSignupRequest
 import io.opacly.app.data.network.GeocodePlace
 import io.opacly.app.data.network.GeocodingService
@@ -42,6 +41,8 @@ import io.opacly.app.data.network.SpotDto
 import io.opacly.app.data.network.TokenResponse
 import io.opacly.app.data.network.UpdateListingRequest
 import io.opacly.app.data.network.initializeApi
+import io.opacly.app.data.network.isLoginToken
+import io.opacly.app.data.network.verifiedIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -93,6 +94,9 @@ class ParkingViewModel internal constructor(
     private val platformApiFactory: (() -> OpaclyPlatformApi)? = null,
     private val bookingApiFactory: (() -> BookingApi)? = null,
     private val walletApiFactory: (() -> WalletApi)? = null,
+    private val verifySession: suspend () -> Response<AuthMeResponse>? = {
+        platformApiFactory?.let { initializeApi(it) }?.getMe()
+    },
     private val requestPricing: suspend (ParkingListing, OpaclyPlatformApi?) -> PricingSuggestion = { listing, platform ->
         GeminiService.requestPricingSuggestion(
             listingId = listing.id, listingName = listing.name, address = listing.address,
@@ -155,6 +159,8 @@ class ParkingViewModel internal constructor(
     val isAuthLoading: StateFlow<Boolean> = _isAuthLoading.asStateFlow()
     private val _authError = MutableStateFlow<String?>(null)
     val authError: StateFlow<String?> = _authError.asStateFlow()
+    private val _canRetrySession = MutableStateFlow(false)
+    internal val canRetrySession = _canRetrySession.asStateFlow()
 
     // Clear replayed data synchronously, even when its screen has no active collectors.
     private val _parkingListings = MutableStateFlow<List<ParkingListing>>(emptyList())
@@ -194,9 +200,8 @@ class ParkingViewModel internal constructor(
         uiPrefs.edit().putBoolean("dark_mode", dark).apply()
     }
 
-    // Track if the app is currently running in a mock backend fallback mode
-    private val _isUsingMockBackend = MutableStateFlow(false)
-    val isUsingMockBackend: StateFlow<Boolean> = _isUsingMockBackend.asStateFlow()
+    // Read-only compatibility signal. There is no simulated session mode.
+    val isUsingMockBackend: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
 
     private val admin = AdminControls(
         session = { sessionScope },
@@ -282,18 +287,6 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    private fun rolesKey(token: String) = "${sessionKey(token)}_roles"
-
-    private fun parseAllowedRoles(raw: String?, fallbackRole: String): Set<String> {
-        val valid = setOf("DRIVER", "OWNER", "ADMIN")
-        val parsed = raw.orEmpty()
-            .split(",")
-            .map { normalizeRole(it) }
-            .filter { it in valid }
-            .toSet()
-        return parsed.ifEmpty { setOf(normalizeRole(fallbackRole).takeIf { it in valid } ?: "DRIVER") }
-    }
-
     private fun normalizeRole(raw: String?): String = when (raw?.trim()?.uppercase()) {
         "CUSTOMER", "DRIVER" -> "DRIVER"
         "OWNER", "VENDOR" -> "OWNER"
@@ -301,18 +294,10 @@ class ParkingViewModel internal constructor(
         else -> "DRIVER"
     }
 
-    private suspend fun persistCredentials(
-        token: String,
-        email: String,
-        roles: Set<String> = emptySet()
-    ) = credentials {
+    private suspend fun persistCredentials(token: String, email: String) = credentials {
         tokens.save(token)
         if (tokens.get() != token) throw StorageException(StorageFailure.DECRYPTION)
-        val editor = session.edit().clear().putString(sessionKey(token), email)
-        if (roles.isNotEmpty()) {
-            editor.putString(rolesKey(token), roles.joinToString(","))
-        }
-        if (!editor.commit()) {
+        if (!session.edit().clear().putString(sessionKey(token), email).commit()) {
             throw StorageException(StorageFailure.PERSISTENCE)
         }
     }
@@ -347,80 +332,54 @@ class ParkingViewModel internal constructor(
         _sessionStatus.value = SessionStatus.Restoring
         sessionScope.launch {
             try {
-                // Confirm the client (including TLS and DTO adapters) before publishing any account.
+                // Initialize TLS and adapters before any account can be published.
                 withContext(Dispatchers.IO) { service }
-                val storedToken = credentials { tokens.get()?.takeIf { it.isLoginToken() } }
-                val email = storedToken?.let { token ->
-                    credentials { session.getString(sessionKey(token), null) }
+                val email = credentials {
+                    tokens.get()?.takeIf { it.isLoginToken() }?.let { session.getString(sessionKey(it), null) }
                 }
-                val savedRolesRaw = storedToken?.let { token ->
-                    credentials { session.getString(rolesKey(token), null) }
-                }
-                val localProfile = email?.takeIf { it.isNotBlank() }?.let { database.userProfileDao().getProfile(it) }
-                ensureActive()
-                if (localProfile != null) {
-                    var resolvedProfile = localProfile
-                    var resolvedRoles = parseAllowedRoles(savedRolesRaw, localProfile.role)
-                    val platform = platformService
-                    // A cached portal role alone cannot grant access to the directory.
-                    var adminConfirmed = false
-                    if (platform != null) {
-                        try {
-                            val meResp = withContext(Dispatchers.IO) { platform.getMe() }
-                            ensureActive()
-                            if (meResp.code() == 401 || meResp.code() == 403) {
-                                clearCredentials(invalidate = true)
-                                resetSession()
-                                _sessionStatus.value = SessionStatus.SignedOut
-                                fetchFeatureFlags()
-                                return@launch
-                            }
-                            val meBody = meResp.body()
-                            if (meResp.isSuccessful && meBody != null) {
-                                val serverRole = normalizeRole(meBody.session?.role ?: meBody.role ?: localProfile.role)
-                                val serverRolesList = (meBody.session?.allowed_roles ?: meBody.allowed_roles)
-                                    ?.map { normalizeRole(it) }
-                                    ?.filter { it in setOf("DRIVER", "OWNER", "ADMIN") }
-                                    ?.toSet()
-                                val confirmedEmail = meBody.session?.email ?: meBody.email
-                                val confirmedRole = meBody.session?.role ?: meBody.role
-                                adminConfirmed = meBody.success && localProfile.email.equals(confirmedEmail, true) &&
-                                    (normalizeRole(confirmedRole) == "ADMIN" || "ADMIN" in serverRolesList.orEmpty())
-                                resolvedRoles = if (!serverRolesList.isNullOrEmpty()) {
-                                    serverRolesList + serverRole
-                                } else {
-                                    setOf(serverRole)
-                                }
-                                resolvedProfile = localProfile.copy(
-                                    name = (meBody.session?.name ?: meBody.name)?.takeIf { it.isNotBlank() } ?: localProfile.name,
-                                    role = serverRole
-                                )
-                                if (resolvedProfile != localProfile) {
-                                    database.userProfileDao().saveProfile(resolvedProfile)
-                                }
-                            }
-                        } catch (c: CancellationException) {
-                            throw c
-                        } catch (_: IOException) {
-                            // Offline restoration keeps cached local profile and persisted allowedRoles
-                        } catch (_: Exception) {
-                            // Transient decoding/network error preserves cached local profile
-                        }
-                    }
-                    activate(resolvedProfile, resolvedRoles, adminConfirmed)
-                } else {
-                    // A legacy token has no reliable association with any one v2 profile.
+                val profile = email?.takeIf { it.isNotBlank() }?.let { database.userProfileDao().getProfile(it) }
+                if (profile == null || profile.email.startsWith("demo:", ignoreCase = true)) {
                     clearCredentials()
-                    _sessionStatus.value = SessionStatus.SignedOut
-                    fetchFeatureFlags()
+                    finishSignedOut()
+                    return@launch
                 }
+
+                // Local ownership is a prerequisite, never evidence that a token is still valid.
+                val response = withContext(Dispatchers.IO) { verifySession() }
+                ensureActive()
+                val account = response?.takeIf { it.isSuccessful }?.body()?.verifiedIdentity(profile.email)
+                if (account == null) {
+                    if (response?.code() == 401 || response?.code() == 403) {
+                        clearCredentials(invalidate = true)
+                        finishSignedOut("Your session expired. Sign in again.")
+                    } else {
+                        finishSignedOut("Could not verify your session. Retry or sign in again.", retry = true)
+                    }
+                    return@launch
+                }
+
+                val confirmed = profile.copy(
+                    name = account.full_name?.takeIf { it.isNotBlank() } ?: profile.name,
+                    role = account.role
+                )
+                if (confirmed != profile) database.userProfileDao().saveProfile(confirmed)
+                ensureActive()
+                activate(confirmed, setOf(account.role), adminConfirmed = account.role == "ADMIN")
             } catch (error: Exception) {
-                if (!handleSessionFailure(error)) throw error
+                if (!handleSessionFailure(error)) finishSignedOut(authFailureMessage(error), retry = true)
             }
         }
     }
 
+    private fun finishSignedOut(message: String? = null, retry: Boolean = false) {
+        _authError.value = message
+        _canRetrySession.value = retry
+        _sessionStatus.value = SessionStatus.SignedOut
+        fetchFeatureFlags()
+    }
+
     fun retrySession() {
+        if (_isAuthLoading.value || _sessionStatus.value == SessionStatus.Restoring) return
         resetSession()
         checkSavedSession()
     }
@@ -438,7 +397,7 @@ class ParkingViewModel internal constructor(
         _sessionStatus.value = SessionStatus.SignedOut
         _allowedRoles.value = emptySet()
         _isAuthLoading.value = false
-        _authError.value = null
+        clearAuthError()
         _mutationPending.value = false
         _mutationError.value = null
         _upiCheckout.value = null
@@ -461,7 +420,6 @@ class ParkingViewModel internal constructor(
         _chatMessages.value = initialMessages
         _isChatLoading.value = false
         _pricingLoadingIds.value = emptySet()
-        _isUsingMockBackend.value = false
     }
 
     private fun <T> observe(source: Flow<T>, state: MutableStateFlow<T>): Deferred<Unit> {
@@ -511,14 +469,18 @@ class ParkingViewModel internal constructor(
             if (activeRepository === repository && refreshed?.isBiometricEnabled == true &&
                 !lock.enabled && !lock.busy
             ) biometrics.bind(refreshed.email, enabled = true)
-            if (activeRepository === repository && refreshed != null) {
-                _sessionStatus.value = if (biometricState.value.locked) {
-                    SessionStatus.Locked
-                } else {
-                    SessionStatus.Verified(refreshed, _allowedRoles.value)
-                }
-            }
         }, _userProfile)
+        sessionScope.launch {
+            combine(userProfile, biometricState) { current, lock ->
+                when {
+                    current == null -> SessionStatus.SignedOut
+                    lock.locked -> SessionStatus.Locked
+                    else -> SessionStatus.Verified(current, _allowedRoles.value)
+                }
+            }.collect { status ->
+                if (activeRepository === repository) _sessionStatus.value = status
+            }
+        }
         fetchFeatureFlags()
         refreshMarketplaceListings(repository)
         if ((bookingApiFactory != null || walletApiFactory != null) && !isUsingMockBackend.value) {
@@ -535,7 +497,7 @@ class ParkingViewModel internal constructor(
                     }
             }
         }
-        if (adminConfirmed && "ADMIN" in authorizedRoles && !_isUsingMockBackend.value) {
+        if (adminConfirmed && "ADMIN" in authorizedRoles && !isUsingMockBackend.value) {
             admin.setAuthorized(profile.role == "ADMIN" && !biometricState.value.locked)
             sessionScope.launch {
                 combine(userProfile, biometricState) { user, lock ->
@@ -621,105 +583,39 @@ class ParkingViewModel internal constructor(
 
     fun clearAuthError() {
         _authError.value = null
+        _canRetrySession.value = false
     }
 
     fun loginUser(email: String, password: String, onResult: (UserProfile?) -> Unit) {
         if (_isAuthLoading.value) return
-        resetSession()
         val trimmedEmail = email.trim()
         if (trimmedEmail.isBlank() || password.isBlank()) {
             _authError.value = "Enter your email address and password."
             onResult(null)
             return
         }
+        resetSession()
         _isAuthLoading.value = true
-        _authError.value = null
         sessionScope.launch {
-            var profile: UserProfile? = null
-            var serverRoles: Set<String> = emptySet()
-            var adminConfirmed = false
-            var errorMessage: String? = null
-            try {
+            val signedIn = try {
                 clearCredentials()
                 val client = withContext(Dispatchers.IO) { service }
-                val legacyResponse = client.login(trimmedEmail, password)
-                var confirmedCredential = legacyResponse.isSuccessful
-                val response = if (legacyResponse.code() == 404 && platformService != null) {
-                    val platform = withContext(Dispatchers.IO) { platformService }
-                    val customerResp = platform?.loginCustomer(CustomerLoginRequest(trimmedEmail.lowercase(), password))
-                    val cBody = customerResp?.body()
-                    if (customerResp != null && customerResp.isSuccessful && cBody?.user != null) {
-                        val user = cBody.user
-                        confirmedCredential = cBody.success && cBody.profileToken.isLoginToken()
-                        val normalized = normalizeRole(user.role)
-                        serverRoles = setOf(normalized)
-                        Response.success(
-                            TokenResponse(
-                                access_token = cBody.profileToken ?: "session_${user.id}",
-                                token_type = "bearer",
-                                email = user.email,
-                                name = cBody.profile?.full_name ?: user.full_name ?: user.email.substringBefore("@"),
-                                role = normalized,
-                                wallet_balance = cBody.profile?.wallet_balance
-                            )
-                        )
-                    } else if (customerResp != null) {
-                        errorMessage = when (customerResp.code()) {
-                            401, 403 -> "Invalid email or password."
-                            429 -> "Too many sign-in attempts. Please wait a moment and try again."
-                            else -> cBody?.detail ?: "Unable to sign in right now. Please try again."
-                        }
-                        legacyResponse
-                    } else {
-                        legacyResponse
+                val response = client.login(trimmedEmail, password)
+                ensureActive()
+                val profile = commitLogin(response, trimmedEmail)
+                if (profile == null) {
+                    _authError.value = when (response.code()) {
+                        400, 401, 403, 422 -> "Invalid email or password."
+                        429 -> "Too many sign-in attempts. Please wait a moment and try again."
+                        404, 405, 501 -> "Sign-in service unavailable. Please try again later."
+                        else -> "Could not verify your sign-in. Please try again."
                     }
                 } else {
-                    if (!legacyResponse.isSuccessful) {
-                        errorMessage = when (legacyResponse.code()) {
-                            401, 403 -> "Invalid email or password."
-                            429 -> "Too many sign-in attempts. Please wait a moment and try again."
-                            404 -> "Sign-in service unavailable. Check your connection and try again."
-                            else -> "Unable to sign in (HTTP ${legacyResponse.code()})."
-                        }
-                    }
-                    legacyResponse
+                    activate(profile, setOf(profile.role), adminConfirmed = profile.role == "ADMIN")
                 }
-                ensureActive()
-                response.authenticatedProfile { token, user ->
-                    val normalizedRole = normalizeRole(user.role)
-                    val resolvedRoles = (serverRoles + normalizedRole).filter { it in setOf("DRIVER", "OWNER", "ADMIN") }.toSet()
-                    serverRoles = resolvedRoles
-                    adminConfirmed = confirmedCredential && "ADMIN" in resolvedRoles
-                    val repository = ParkingRepository(database, user.email)
-                    val previous = repository.getProfile()
-                    val current = user.copy(
-                        role = normalizedRole,
-                        isBiometricEnabled = previous?.isBiometricEnabled ?: false,
-                        vendorType = previous?.vendorType
-                    )
-                    persistCredentials(token, user.email, resolvedRoles)
-                    repository.saveProfile(current)
-                    ensureActive()
-                    // Only an explicit recovery followed by a new, verified login for this
-                    // account may reset an unusable key. Session restoration never comes here.
-                    if (recoveryAccount == user.email && current.isBiometricEnabled) {
-                        try {
-                            removeBiometricKey(user.email)
-                            repository.updateBiometric(false)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            throw StorageException(StorageFailure.KEYSTORE)
-                        }
-                    }
-                    profile = repository.getProfile()
-                }
-            } catch (e: CancellationException) {
-                throw e
+                profile
             } catch (error: Exception) {
-                // Storage and client initialization failures can also be IOExceptions.
                 if (handleSessionFailure(error, discard = true)) {
-                    _isAuthLoading.value = false
                     onResult(null)
                     return@launch
                 }
@@ -727,118 +623,100 @@ class ParkingViewModel internal constructor(
                     clearCredentials()
                 } catch (cleanup: StorageException) {
                     handleSessionFailure(cleanup)
-                    _isAuthLoading.value = false
                     onResult(null)
                     return@launch
                 }
-                errorMessage = if (error is IOException) {
-                    "Could not reach the server. Check your internet connection."
-                } else {
-                    "Sign-in failed. Please try again."
-                }
+                ensureActive()
+                _authError.value = authFailureMessage(error)
+                null
             }
             ensureActive()
             _isAuthLoading.value = false
-            profile?.let { signedIn ->
-                _authError.value = null
-                activate(signedIn, serverRoles.ifEmpty { setOf(normalizeRole(signedIn.role)) }, adminConfirmed)
-                onResult(signedIn)
-                return@launch
-            }
-            _authError.value = errorMessage ?: "Invalid email or password."
-            onResult(null)
+            onResult(signedIn)
         }
     }
 
-    /**
-     * Local sandbox preview login strictly gated to debug builds (`BuildConfig.DEBUG`).
-     */
-    fun loginDebugDemo(email: String, onResult: (UserProfile?) -> Unit) {
-        if (!BuildConfig.DEBUG || !featurePolicy.value.quickFill) {
-            _authError.value = "Demo accounts are unavailable."
-            onResult(null)
-            return
-        }
-        val trimmedEmail = email.trim()
-        val mockRole = when (trimmedEmail) {
-            "opacly.main.1@gmail.com", "demo.admin@demo.io" -> "ADMIN"
-            "vendor@demo.io" -> "OWNER"
-            "customer@demo.io" -> "DRIVER"
-            else -> {
-                onResult(null)
-                return
-            }
-        }
-        val displayName = when (trimmedEmail) {
-            "opacly.main.1@gmail.com" -> "Primary Administrator"
-            "demo.admin@demo.io" -> "Demo Administrator"
-            "vendor@demo.io" -> "Demo Vendor"
-            else -> "Demo Customer"
-        }
-        resetSession()
-        sessionScope.launch {
-            val demoAccount = "demo:$trimmedEmail"
-            val demo = ParkingRepository(database, demoAccount)
-            demo.seedDemoPrototypeIfEmpty()
-            val demoProfile = UserProfile(
-                email = demoAccount,
-                name = displayName,
-                role = mockRole
+    private suspend fun commitLogin(response: Response<TokenResponse>, email: String): UserProfile? {
+        var confirmed: UserProfile? = null
+        response.authenticatedProfile(expectedEmail = email) { token, user ->
+            val repository = ParkingRepository(database, user.email)
+            val previous = repository.getProfile()
+            val current = user.copy(
+                isBiometricEnabled = previous?.isBiometricEnabled ?: false,
+                vendorType = previous?.vendorType,
+                // FastAPI /me does not carry a wallet snapshot.
+                walletBalance = if (response.body()?.wallet_balance == null && previous != null) {
+                    previous.walletBalance
+                } else user.walletBalance
             )
-            demo.saveProfile(demoProfile)
-            ensureActive()
-            _isUsingMockBackend.value = true
-            activate(demoProfile, setOf(mockRole))
-            onResult(demoProfile)
+            persistCredentials(token, user.email)
+            repository.saveProfile(current)
+            currentCoroutineContext().ensureActive()
+            // Only a fresh verified login for this account can recover an unusable biometric key.
+            if (recoveryAccount == user.email && current.isBiometricEnabled) {
+                try {
+                    removeBiometricKey(user.email)
+                    repository.updateBiometric(false)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    throw StorageException(StorageFailure.KEYSTORE)
+                }
+            }
+            confirmed = checkNotNull(repository.getProfile())
         }
+        return confirmed
+    }
+
+    private fun authFailureMessage(error: Exception) = when (error) {
+        is java.io.EOFException, is com.squareup.moshi.JsonEncodingException ->
+            "Could not verify the server response. Please try again."
+        is java.net.SocketTimeoutException -> "The server timed out. Please try again."
+        is IOException -> "Could not reach the server. Check your internet connection."
+        else -> "Could not verify the server response. Please try again."
     }
 
     fun requestPasswordReset(email: String, onResult: (Boolean, String) -> Unit) {
+        if (_isAuthLoading.value) return
+        clearAuthError()
         val trimmed = email.trim().lowercase()
-        val emailRegex = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
-        if (!emailRegex.matches(trimmed)) {
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(trimmed).matches()) {
             onResult(false, "Enter a valid email address to reset your password.")
             return
         }
-        if (_isAuthLoading.value) return
         _isAuthLoading.value = true
         sessionScope.launch {
             val result = try {
                 val platform = withContext(Dispatchers.IO) { platformService }
-                if (platform == null) {
-                    false to "Password reset is unavailable right now."
-                } else {
-                    val primary = platform.requestPasswordReset(PasswordResetRequest(trimmed))
-                    val response = if (primary.code() == 404) {
-                        platform.forgotPassword(PasswordResetRequest(trimmed))
-                    } else {
-                        primary
-                    }
-                    when {
-                        response.isSuccessful -> {
-                            true to "If an account exists for $trimmed, password reset instructions have been sent."
-                        }
-                        response.code() == 429 -> {
-                            false to "Too many reset requests. Please wait a few minutes before retrying."
-                        }
-                        else -> {
-                            false to (response.body()?.detail ?: "Unable to process password reset right now.")
-                        }
-                    }
+                val response = platform?.requestPasswordReset(PasswordResetRequest(trimmed))
+                val body = response?.body()
+                when {
+                    response == null || response.code() in setOf(404, 405, 501) ->
+                        false to "Password reset is unavailable right now."
+                    response.isSuccessful && body?.success == true && !body.data?.message.isNullOrBlank() ->
+                        true to "Reset request accepted. Email delivery is not confirmed."
+                    response.code() == 429 ->
+                        false to "Too many reset requests. Please wait a few minutes before retrying."
+                    response.code() == 400 || response.code() == 422 ->
+                        false to "Check the email address and try again."
+                    else -> false to "Could not confirm your reset request. Please try again."
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: IOException) {
-                false to "Check your internet connection and try again."
-            } catch (_: Exception) {
-                false to "Unable to reach the reset service."
+            } catch (error: Exception) {
+                if (handleSessionFailure(error)) {
+                    onResult(false, "Password reset is unavailable right now.")
+                    return@launch
+                }
+                false to authFailureMessage(error)
             }
+            ensureActive()
             _isAuthLoading.value = false
             onResult(result.first, result.second)
         }
     }
 
     internal fun registerUser(request: RegisterRequest, onResult: (RegistrationResult) -> Unit) {
+        if (_isAuthLoading.value) return
+        _isAuthLoading.value = true
         sessionScope.launch {
             val result = try {
                 submitRegistration(request) { submitted ->
@@ -885,6 +763,7 @@ class ParkingViewModel internal constructor(
                 return@launch
             }
             ensureActive()
+            _isAuthLoading.value = false
             if (result == RegistrationResult.CREATED) {
                 if (_sessionFailure.value == SessionFailure.ApiInitialization) {
                     _sessionFailure.value = null
@@ -949,7 +828,7 @@ class ParkingViewModel internal constructor(
         withAccount { repository ->
             repository.markNotificationRead(id)
             val platform = platformService
-            if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+            if (platform != null && _isOnline.value && !isUsingMockBackend.value) {
                 runCatching { platform.markNotificationRead(id.toString()) }
             }
         }
@@ -957,7 +836,7 @@ class ParkingViewModel internal constructor(
 
     private fun refreshMarketplaceListings(repository: ParkingRepository) {
         val platform = platformService ?: return
-        if (!_isOnline.value || _isUsingMockBackend.value) return
+        if (!_isOnline.value || isUsingMockBackend.value) return
         marketplaceRefresh = sessionScope.launch {
             try {
                 database.bookingSyncLock.withLock {
@@ -1049,7 +928,7 @@ class ParkingViewModel internal constructor(
         withAccount { repository ->
             repository.addVehicle(Vehicle(licensePlate = normalizedPlate, type = normalizedType))
             val platform = platformService
-            if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+            if (platform != null && _isOnline.value && !isUsingMockBackend.value) {
                 runCatching {
                     platform.addVehicle(CreateVehicleRequest(normalizedPlate, normalizedType))
                 }
@@ -1409,7 +1288,7 @@ class ParkingViewModel internal constructor(
             var finalRate = rate
             var finalSlots = slots
             val platform = platformService
-            if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+            if (platform != null && _isOnline.value && !isUsingMockBackend.value) {
                 try {
                     val resp = withContext(Dispatchers.IO) {
                         platform.createListing(
@@ -1537,7 +1416,7 @@ class ParkingViewModel internal constructor(
             }
             val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
             val platform = platformService
-            if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+            if (platform != null && _isOnline.value && !isUsingMockBackend.value) {
                 try {
                     val resp = withContext(Dispatchers.IO) {
                         platform.updateListing(
@@ -1573,7 +1452,7 @@ class ParkingViewModel internal constructor(
         withAccount { repository ->
             val listing = parkingListings.value.find { it.id == listingId } ?: return@withAccount
             val platform = platformService
-            if (platform != null && _isOnline.value && !_isUsingMockBackend.value) {
+            if (platform != null && _isOnline.value && !isUsingMockBackend.value) {
                 runCatching {
                     withContext(Dispatchers.IO) {
                         platform.updateListing(
@@ -1695,13 +1574,13 @@ internal suspend fun submitRegistration(
     }
 }
 
-private fun String?.isLoginToken() = !isNullOrBlank() && !startsWith("mock_")
-
 internal suspend fun Response<TokenResponse>.authenticatedProfile(
+    expectedEmail: String? = null,
     saveSession: suspend (String, UserProfile) -> Unit
 ): UserProfile? {
     val login = body() ?: return null
-    if (!isSuccessful || !login.access_token.isLoginToken() || login.email.isBlank() ||
+    if (!isSuccessful || !login.access_token.isLoginToken() || !login.token_type.equals("bearer", true) ||
+        login.email.isBlank() || (expectedEmail != null && !login.email.equals(expectedEmail, true)) ||
         login.role !in setOf("DRIVER", "OWNER", "ADMIN")
     ) return null
     val profile = UserProfile(

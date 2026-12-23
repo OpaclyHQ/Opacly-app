@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
+import io.opacly.app.data.network.AccountIdentity
 import io.opacly.app.data.network.AdminUserItem
 import io.opacly.app.data.network.AiChatRequest
 import io.opacly.app.data.network.AiChatResponse
@@ -15,7 +16,6 @@ import io.opacly.app.data.network.AuthMeResponse
 import io.opacly.app.data.network.CreateListingRequest
 import io.opacly.app.data.network.CreateVehicleRequest
 import io.opacly.app.data.network.CustomerAuthResponse
-import io.opacly.app.data.network.CustomerLoginRequest
 import io.opacly.app.data.network.CustomerSignupRequest
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
@@ -31,6 +31,7 @@ import io.opacly.app.data.network.PricingRecommendationResponse
 import io.opacly.app.data.network.PrivacyConsentRequest
 import io.opacly.app.data.network.PrivacyConsentResponse
 import io.opacly.app.data.network.RegisterRequest
+import io.opacly.app.data.network.ResetAcknowledgement
 import io.opacly.app.data.network.SimpleSuccessResponse
 import io.opacly.app.data.network.SpotsResponse
 import io.opacly.app.data.network.TokenResponse
@@ -79,8 +80,6 @@ class AuthAndPolicySecurityTest {
     }
 
     private open class StubPlatformApi : OpaclyPlatformApi {
-        override suspend fun loginCustomer(request: CustomerLoginRequest): Response<CustomerAuthResponse> =
-            Response.error(401, "{}".toResponseBody())
         override suspend fun signupCustomer(request: CustomerSignupRequest): Response<CustomerAuthResponse> =
             Response.error(404, "{}".toResponseBody())
         override suspend fun logoutCustomer(): Response<SimpleSuccessResponse> =
@@ -88,9 +87,7 @@ class AuthAndPolicySecurityTest {
         override suspend fun getMe(): Response<AuthMeResponse> =
             Response.error(404, "{}".toResponseBody())
         override suspend fun requestPasswordReset(request: PasswordResetRequest): Response<PasswordResetResponse> =
-            Response.success(PasswordResetResponse(true))
-        override suspend fun forgotPassword(request: PasswordResetRequest): Response<PasswordResetResponse> =
-            Response.success(PasswordResetResponse(true))
+            Response.success(PasswordResetResponse(true, ResetAcknowledgement("Accepted")))
         override suspend fun getSpots(): Response<SpotsResponse> =
             Response.success(SpotsResponse(true))
         override suspend fun getListings(query: String?): Response<SpotsResponse> =
@@ -212,9 +209,7 @@ class AuthAndPolicySecurityTest {
                 Response.success(
                     AuthMeResponse(
                         success = true,
-                        email = "driver@example.test",
-                        role = "DRIVER",
-                        allowed_roles = listOf("DRIVER")
+                        data = AccountIdentity(1, "driver@example.test", "customer", true)
                     )
                 )
         }
