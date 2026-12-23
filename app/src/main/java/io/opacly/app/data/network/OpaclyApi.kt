@@ -11,14 +11,12 @@ import retrofit2.http.*
 @Retention(AnnotationRetention.RUNTIME)
 internal annotation class RequiresSession
 
-interface OpaclyApi {
-    @POST("api/v1/auth/token")
-    @FormUrlEncoded
-    suspend fun login(
-        @Field("username") email: String,
-        @Field("password")password: String
-    ): Response<TokenResponse>
+interface OpaclyApi : ApplicationEndpoints {
+    /** A verified token and its matching active account, never a raw token exchange. */
+    suspend fun login(email: String, password: String): Response<TokenResponse>
+}
 
+interface ApplicationEndpoints {
     @POST("api/v1/auth/register")
     suspend fun register(
         @Body request: RegisterRequest
@@ -50,11 +48,6 @@ interface OpaclyApi {
  * synchronized with d:\opacly.
  */
 interface OpaclyPlatformApi {
-    @POST("api/v1/auth/customer/login")
-    suspend fun loginCustomer(
-        @Body request: CustomerLoginRequest
-    ): Response<CustomerAuthResponse>
-
     @POST("api/v1/auth/customer/signup")
     suspend fun signupCustomer(
         @Body request: CustomerSignupRequest
@@ -69,11 +62,6 @@ interface OpaclyPlatformApi {
 
     @POST("api/v1/auth/password-reset-request")
     suspend fun requestPasswordReset(
-        @Body request: PasswordResetRequest
-    ): Response<PasswordResetResponse>
-
-    @POST("api/v1/auth/forgot-password")
-    suspend fun forgotPassword(
         @Body request: PasswordResetRequest
     ): Response<PasswordResetResponse>
 
@@ -162,7 +150,9 @@ data class TokenResponse(
     val name: String,
     val role: String,
     val wallet_balance: Double? = null
-)
+) {
+    override fun toString() = "TokenResponse(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class RegisterRequest(
@@ -200,12 +190,6 @@ data class AdminUserItem(
     val name: String,
     val role: String,
     val is_protected: Boolean = false
-)
-
-@JsonClass(generateAdapter = true)
-data class CustomerLoginRequest(
-    val email: String,
-    val password: String
 )
 
 @JsonClass(generateAdapter = true)
@@ -341,35 +325,36 @@ data class HealthStatusResponse(
 )
 
 @JsonClass(generateAdapter = true)
-data class AuthSessionDto(
-    val user_id: String? = null,
-    val email: String? = null,
-    val name: String? = null,
-    val role: String? = null,
-    val allowed_roles: List<String>? = null
-)
+data class AccountIdentity(
+    val id: Long,
+    val email: String,
+    val role: String,
+    val is_active: Boolean,
+    val full_name: String? = null
+) {
+    override fun toString() = "AccountIdentity(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class AuthMeResponse(
-    val success: Boolean = false,
-    val id: String? = null,
-    val email: String? = null,
-    val name: String? = null,
-    val role: String? = null,
-    val allowed_roles: List<String>? = null,
-    val session: AuthSessionDto? = null
+    val success: Boolean,
+    val data: AccountIdentity? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class PasswordResetRequest(
     val email: String
-)
+) {
+    override fun toString() = "PasswordResetRequest(redacted)"
+}
+
+@JsonClass(generateAdapter = true)
+data class ResetAcknowledgement(val message: String)
 
 @JsonClass(generateAdapter = true)
 data class PasswordResetResponse(
-    val success: Boolean = false,
-    val detail: String? = null,
-    val message: String? = null
+    val success: Boolean,
+    val data: ResetAcknowledgement? = null
 )
 
 @JsonClass(generateAdapter = true)

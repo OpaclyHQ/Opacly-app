@@ -87,6 +87,7 @@ class BiometricLockTest {
     private fun start(bookingApi: FixtureBookingApi? = null) {
         model = ParkingViewModel(
             app, database, { api }, tokens, removeBiometricKey = { deleted.add(it) },
+            verifySession = { verifiedCustomer(driver) },
             bookingApiFactory = bookingApi?.let { service -> { service } },
             walletApiFactory = bookingApi?.let { service -> { service } }
         ) { _, _, _ -> "" }

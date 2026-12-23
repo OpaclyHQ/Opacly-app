@@ -88,7 +88,10 @@ class LogoutIsolationTest {
 
     private fun start() {
         database = AppDatabase.open(app, databaseName)
-        model = ParkingViewModel(app, database, api, tokens) { _, _, _ ->
+        model = ParkingViewModel(app, database, { api }, tokens, verifySession = {
+            assertEquals("session-$accountB", tokens.get())
+            verifiedCustomer(accountB)
+        }) { _, _, _ ->
             chatStarted.complete(currentCoroutineContext().job)
             // Simulate a service that completes even after its caller has been cancelled.
             withContext(NonCancellable) { releaseReply.await() }
