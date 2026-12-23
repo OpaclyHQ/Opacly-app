@@ -1,5 +1,6 @@
 package io.opacly.app
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.view.WindowManager
@@ -25,11 +26,27 @@ import io.opacly.app.ui.theme.OpaclyAppTheme
 import io.opacly.app.ui.theme.OpaclyTheme
 import kotlinx.coroutines.launch
 
+// The only public destination is the verified home screen (or sign-in). Never read query claims.
+internal fun Intent.isLoginLink(): Boolean {
+    val uri = data ?: return false
+    return action == Intent.ACTION_VIEW && uri.isHierarchical && uri.scheme == "opacly" &&
+        uri.encodedAuthority == "login" && uri.encodedPath.orEmpty() in setOf("", "/") &&
+        uri.encodedFragment == null
+}
+
+private fun Intent.consumeLink() =
+    if (action == Intent.ACTION_VIEW || data != null) Intent(Intent.ACTION_MAIN) else this
+
 class MainActivity : FragmentActivity() {
     private val viewModel: ParkingViewModel by viewModels()
+    private var returningFromBackground = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val loginLink = intent?.isLoginLink() == true
+        intent?.let { setIntent(it.consumeLink()) }
         super.onCreate(savedInstanceState)
+        // A new ViewModel already checks /me. Recheck a retained session before composing it.
+        if (loginLink || savedInstanceState != null) viewModel.revalidateSession()
         enableEdgeToEdge()
         val verifier = AndroidBiometricVerifier(this)
         lifecycleScope.launch {
@@ -45,17 +62,6 @@ class MainActivity : FragmentActivity() {
             }
         }
         MapplsInitializer.initialize(application)
-
-        val intentUri = intent?.data
-        var initialEmail: String? = null
-        var initialRole: String? = null
-        if (intentUri != null && intentUri.scheme == "opacly" &&
-            intentUri.host in setOf(null, "", "login", "portal", "open")
-        ) {
-            initialEmail = intentUri.getQueryParameter("email")?.trim()?.takeIf { it.isNotBlank() }
-            initialRole = intentUri.getQueryParameter("role")?.trim()?.uppercase()
-                ?.takeIf { it in setOf("DRIVER", "OWNER", "ADMIN") }
-        }
 
         setContent {
             val isDarkMode by viewModel.isDarkMode.collectAsState()
@@ -80,15 +86,28 @@ class MainActivity : FragmentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     containerColor = OpaclyTheme.colors.canvasEditorial
                 ) { innerPadding ->
-                    AppNavigation(
-                        viewModel = viewModel,
-                        modifier = Modifier.padding(innerPadding),
-                        initialEmailFromDeepLink = initialEmail,
-                        initialRoleFromDeepLink = initialRole
-                    )
+                    AppNavigation(viewModel, Modifier.padding(innerPadding))
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        val sanitized = intent.consumeLink()
+        super.onNewIntent(sanitized)
+        setIntent(sanitized)
+        if (intent.isLoginLink()) {
+            returningFromBackground = false
+            viewModel.revalidateSession()
+        }
+    }
+
+    override fun onStart() {
+        if (returningFromBackground) {
+            returningFromBackground = false
+            viewModel.revalidateSession()
+        }
+        super.onStart()
     }
 
     override fun onPause() {
@@ -98,6 +117,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onStop() {
+        returningFromBackground = true
         viewModel.onBackground()
         super.onStop()
     }

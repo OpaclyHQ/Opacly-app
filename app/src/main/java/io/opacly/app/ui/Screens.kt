@@ -18,7 +18,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.NotificationItem
 import io.opacly.app.data.ParkingListing
+import io.opacly.app.data.UserProfile
 import io.opacly.app.data.security.BiometricResult
 import io.opacly.app.ui.admin.AdminPortal
 import io.opacly.app.ui.auth.WelcomeScreen
@@ -89,7 +89,7 @@ private fun BookingGateScanner(target: GateTarget, viewModel: ParkingViewModel, 
                 it.id == target.bookingId && it.serverId == target.serverId && it.accountId == account &&
                     it.status == expected && it.paymentStatus.equals("paid", ignoreCase = true)
             }
-            if (!current || viewModel.biometricState.value.locked) {
+            if (!current || !viewModel.canAccessPortal("DRIVER")) {
                 error = "This pass is unavailable. Go back and refresh your bookings."
                 return@QrScannerScreen
             }
@@ -103,7 +103,7 @@ private fun BookingGateScanner(target: GateTarget, viewModel: ParkingViewModel, 
                     } else {
                         viewModel.checkOutVehicle(target.bookingId, code)
                     }
-                    if (viewModel.userProfile.value?.email != account || viewModel.biometricState.value.locked) {
+                    if (viewModel.userProfile.value?.email != account || !viewModel.canAccessPortal("DRIVER")) {
                         return@launch
                     }
                     if (success) {
@@ -121,12 +121,19 @@ private fun BookingGateScanner(target: GateTarget, viewModel: ParkingViewModel, 
     )
 }
 
+// Also guard direct composable calls, including when a foreground refresh closes a portal.
+@Composable
+internal fun ParkingViewModel.verifiedPortalProfile(role: String): UserProfile? {
+    val session by sessionStatus.collectAsState()
+    val lock by biometricState.collectAsState()
+    if (lock.locked || session.authorizedRole() != role || !canAccessPortal(role)) return null
+    return (session as? SessionStatus.Verified)?.profile?.takeIf { it.email == userProfile.value?.email }
+}
+
 @Composable
 fun AppNavigation(
     viewModel: ParkingViewModel,
-    modifier: Modifier = Modifier,
-    initialEmailFromDeepLink: String? = null,
-    initialRoleFromDeepLink: String? = null
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
@@ -159,56 +166,20 @@ fun AppNavigation(
         LinearProgressIndicator(modifier.fillMaxWidth())
         return
     }
-    val profile = (session as? SessionStatus.Verified)?.profile
+    val role = session.authorizedRole()?.takeIf(viewModel::canAccessPortal)
+    val profile = (session as? SessionStatus.Verified)?.profile?.takeIf {
+        role != null && it.email == viewModel.userProfile.value?.email
+    }
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val admin by viewModel.adminState.collectAsStateWithLifecycle()
     val announcement by viewModel.announcement.collectAsStateWithLifecycle()
-    val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
 
-    var currentScreen by remember { mutableStateOf("welcome") }
-    var selectedListingForBooking by remember(profile?.email, profile?.role) { mutableStateOf<ParkingListing?>(null) }
-    var gateTarget by remember(profile?.email, profile?.role) { mutableStateOf<GateTarget?>(null) }
-    var deepLinkHandled by rememberSaveable(initialEmailFromDeepLink, initialRoleFromDeepLink) { mutableStateOf(false) }
-    var driverTabIndex by rememberSaveable(profile?.email) { mutableIntStateOf(0) }
-    var exploreSearchQuery by rememberSaveable(profile?.email) { mutableStateOf("") }
-
-    LaunchedEffect(initialEmailFromDeepLink, initialRoleFromDeepLink, profile, allowedRoles) {
-        val currentProfile = profile
-        if (currentProfile == null) {
-            selectedListingForBooking = null
-            gateTarget = null
-            currentScreen = "welcome"
-            return@LaunchedEffect
-        }
-
-        if (!deepLinkHandled && !initialRoleFromDeepLink.isNullOrBlank()) {
-            deepLinkHandled = true
-            val requestedRole = initialRoleFromDeepLink.trim().uppercase()
-            if (requestedRole in allowedRoles && viewModel.switchRole(requestedRole)) {
-                currentScreen = when (requestedRole) {
-                    "DRIVER" -> "driver_main"
-                    "OWNER" -> "owner_main"
-                    "ADMIN" -> "admin_main"
-                    else -> "driver_main"
-                }
-                return@LaunchedEffect
-            } else {
-                Toast.makeText(
-                    context,
-                    "Requested role ($requestedRole) is not authorized for this account.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-
-        currentScreen = when (currentProfile.role) {
-            "DRIVER" -> "driver_main"
-            "OWNER" -> "owner_main"
-            "ADMIN" -> "admin_main"
-            else -> "welcome"
-        }
-    }
+    // Private routes belong only to the current verified principal. Never restore them from a Bundle.
+    var selectedListingForBooking by remember(profile?.email, role) { mutableStateOf<ParkingListing?>(null) }
+    var gateTarget by remember(profile?.email, role) { mutableStateOf<GateTarget?>(null) }
+    var driverTabIndex by remember(profile?.email, role) { mutableIntStateOf(0) }
+    var exploreSearchQuery by remember(profile?.email, role) { mutableStateOf("") }
 
     Scaffold(
         containerColor = colors.canvasEditorial,
@@ -272,10 +243,10 @@ fun AppNavigation(
         }
     ) { innerPadding ->
         Box(modifier = modifier.padding(innerPadding)) {
-            val target = gateTarget
-            val listingToBook = selectedListingForBooking
+            val target = gateTarget.takeIf { role == "DRIVER" }
+            val listingToBook = selectedListingForBooking.takeIf { role == "DRIVER" }
             when {
-                profile == null || currentScreen == "welcome" -> WelcomeScreen(viewModel)
+                profile == null -> WelcomeScreen(viewModel)
 
                 target != null -> BookingGateScanner(target, viewModel) { gateTarget = null }
 
@@ -297,14 +268,14 @@ fun AppNavigation(
                     )
                 }
 
-                currentScreen == "driver_main" -> {
+                role == "DRIVER" -> {
                     DriverPortal(
                         viewModel = viewModel,
                         selectedTab = driverTabIndex,
                         onSelectTab = { driverTabIndex = it },
                         searchQuery = exploreSearchQuery,
                         onSearchQueryChange = { exploreSearchQuery = it },
-                        onLogOut = { currentScreen = "welcome" },
+                        onLogOut = {},
                         onBookListing = { listing -> selectedListingForBooking = listing },
                         onScanEntry = { booking ->
                             booking.serverId?.let { gateTarget = GateTarget(booking.id, it, entry = true) }
@@ -315,19 +286,9 @@ fun AppNavigation(
                     )
                 }
 
-                currentScreen == "owner_main" -> {
-                    OwnerPortal(
-                        viewModel = viewModel,
-                        onLogOut = { currentScreen = "welcome" }
-                    )
-                }
-
-                currentScreen == "admin_main" -> {
-                    AdminPortal(
-                        viewModel = viewModel,
-                        onLogOut = { currentScreen = "welcome" }
-                    )
-                }
+                role == "OWNER" -> OwnerPortal(viewModel, onLogOut = {})
+                role == "ADMIN" -> AdminPortal(viewModel, onLogOut = {})
+                else -> WelcomeScreen(viewModel)
             }
         }
     }
