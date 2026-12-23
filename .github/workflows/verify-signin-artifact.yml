@@ -1,0 +1,47 @@
+name: Verify Issue 2 release APK
+on:
+  push:
+    branches: [fix/issue-2-server-confirmed-signin-recovery]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Check release APK for sign-in fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Assemble release locally on the runner
+        run: bash ./gradlew :app:assembleRelease --stacktrace
+      - name: Check packaged code and resources without publishing the APK
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          fixture = Path('app/src/debug/java/io/opacly/app/ui/auth/SignInPresets.kt').read_text()
+          emails = set(re.findall(r'Triple\("([^"]+@[^"]+)"', fixture))
+          assert len(emails) == 4, 'Missing debug fixture input'
+          markers = emails | {'loginDebugDemo', 'onDemoLogin'}
+          forbidden = [value.encode(codec) for value in markers for codec in ('utf-8', 'utf-16-le')]
+          apks = list(Path('app/build/outputs/apk/release').glob('*.apk'))
+          assert apks, 'Release APK missing'
+          for apk in apks:
+              checked = 0
+              with ZipFile(apk) as archive:
+                  for name in archive.namelist():
+                      data = archive.read(name)
+                      if any(pattern in data for pattern in forbidden):
+                          raise SystemExit('Unexpected debug sign-in marker in ' + name)
+                      if name.endswith('.dex'):
+                          checked += 1
+                  assert checked, 'No bytecode found'
+                  print(f'PASS: {checked} DEX files and all APK entries checked, no sign-in fixtures or mock entry points')
+          PY
