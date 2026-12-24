@@ -9,7 +9,7 @@ import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.PricingSuggestion
 import io.opacly.app.data.UserProfile
-import io.opacly.app.data.Vehicle
+import io.opacly.app.data.network.VehicleDto
 import io.opacly.app.data.network.AccountIdentity
 import io.opacly.app.data.network.AuthMeResponse
 import io.opacly.app.data.network.FeatureFlag
@@ -92,7 +92,13 @@ class FeaturePolicyViewModelTest {
                         app, database, { api(role) }, tokens,
                         bookingApiFactory = { bookingApi },
                         facilityApiFactory = if (role == "OWNER") ({ facilities }) else null,
-                        verifySession = { Response.success(AuthMeResponse(true, AccountIdentity(10, email, role, true))) },
+                        vehicleApiFactory = if (role == "DRIVER") ({
+                            FixtureVehicleApi(listOf(VehicleDto("42", "CAR1", "Car", 17, true)))
+                        }) else null,
+                        verifySession = {
+                            val id = if (role == "DRIVER") 17L else 10L
+                            Response.success(AuthMeResponse(true, AccountIdentity(id, email, role, true)))
+                        },
                         requestPricing = { listing, _ ->
                             pricingRequests.add(listing.id)
                             started.complete(Unit)
@@ -132,7 +138,7 @@ class FeaturePolicyViewModelTest {
     private suspend fun prepareBooking() {
         model.bookingsRefreshing.first { !it }
         account.addListing(ParkingListing("1", "Lot", "Road", 1.0, 1.0, 20.0, 1, 1))
-        account.addVehicle(Vehicle("CAR1", "Car"))
+        model.vehicleState.first { it.canBook }
         model.parkingListings.first { it.any { row -> row.id == "1" } }
         model.vehicles.first { it.any { row -> row.licensePlate == "CAR1" } }
     }

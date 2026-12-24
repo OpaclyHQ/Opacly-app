@@ -8,7 +8,9 @@ import io.opacly.app.data.AppDatabase
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
-import io.opacly.app.data.Vehicle
+import io.opacly.app.data.network.AccountIdentity
+import io.opacly.app.data.network.AuthMeResponse
+import io.opacly.app.data.network.VehicleDto
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.OpaclyApi
@@ -87,7 +89,13 @@ class BiometricLockTest {
     private fun start(bookingApi: FixtureBookingApi? = null) {
         model = ParkingViewModel(
             app, database, { api }, tokens, removeBiometricKey = { deleted.add(it) },
-            verifySession = { verifiedCustomer(driver) },
+            verifySession = {
+                if (bookingApi == null) verifiedCustomer(driver)
+                else Response.success(AuthMeResponse(true, AccountIdentity(17, driver, "DRIVER", true)))
+            },
+            vehicleApiFactory = bookingApi?.let {
+                { FixtureVehicleApi(listOf(VehicleDto("42", "CAR1", "Car", 17, true))) }
+            },
             bookingApiFactory = bookingApi?.let { service -> { service } },
             walletApiFactory = bookingApi?.let { service -> { service } }
         ) { _, _, _ -> "" }
@@ -252,7 +260,7 @@ class BiometricLockTest {
             model.walletRefreshing.first { !it }
             enable()
             account.addListing(ParkingListing("1", "Lot", "Road", 1.0, 1.0, 20.0, 1, 1))
-            account.addVehicle(Vehicle("CAR1", "Car"))
+            model.vehicleState.first { it.canBook }
             model.parkingListings.first { it.any { listing -> listing.id == "1" } }
             model.vehicles.first { it.any { vehicle -> vehicle.licensePlate == "CAR1" } }
             var reservations = 0
