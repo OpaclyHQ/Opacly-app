@@ -8,6 +8,7 @@ import io.opacly.app.data.BookingAction
 import io.opacly.app.data.BookingFailure
 import io.opacly.app.data.BookingSync
 import io.opacly.app.data.ParkingListing
+import io.opacly.app.data.RegisteredVehicle
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.Vehicle
@@ -70,8 +71,10 @@ class BookingAndGateSyncTest {
 
     private fun client(api: BookingApi = server) = BookingSync(repo, api) { now }
 
+    private fun registered(plate: String) = RegisteredVehicle("id-$plate", 17L, Vehicle(plate, "Car", email))
+
     private suspend fun BookingSync.reserve(escrow: Boolean = false) =
-        create("7", "CAR1", 1, 20.0, escrow)
+        create("7", registered("CAR1"), 1, 20.0, escrow)
 
     // An unresolved request may leave replay metadata, but no confirmed table may change.
     private suspend fun snapshot() = listOf(
@@ -111,7 +114,7 @@ class BookingAndGateSyncTest {
             book.await()
         }
         repo.addVehicle(Vehicle("CAR2", "Car"))
-        rejected { client(finalSlot).create("7", "CAR2", 1, 20.0, false) }
+        rejected { client(finalSlot).create("7", registered("CAR2"), 1, 20.0, false) }
         assertEquals(0L, db.walletDao().account(email)?.availableMinor)
         assertEquals(1, db.walletDao().entries(email).size)
         assertEquals(1, repo.bookings.first().size)
@@ -191,8 +194,8 @@ class BookingAndGateSyncTest {
             }
         }
         val sync = client(api)
-        rejected { sync.create("8", "CAR1", 1, 20.0, false) }
-        rejected { sync.create("7", "UNKNOWN", 1, 20.0, false) }
+        rejected { sync.create("8", registered("CAR1"), 1, 20.0, false) }
+        rejected { sync.create("7", registered("UNKNOWN"), 1, 20.0, false) }
         rejected { sync.reserve() }
         full = true
         rejected { sync.reserve() }
@@ -217,7 +220,7 @@ class BookingAndGateSyncTest {
         assertEquals(sent.single().first, db.bookingDao().attempt(email, "create")?.requestKey)
         now += 600_000L
         val retry = client(api)
-        rejected { retry.create("7", "CAR1", 2, 40.0, false) }
+        rejected { retry.create("7", registered("CAR1"), 2, 40.0, false) }
         retry.reserve()
         assertEquals(2, sent.size)
         assertEquals(sent.first(), sent.last())
@@ -261,6 +264,35 @@ class BookingAndGateSyncTest {
         assertEquals(41L, repo.bookings.first().single().serverId)
         assertEquals(1, repo.walletTransactions.first().size)
         assertEquals(1, repo.notifications.first().size)
+    }
+
+    @Test
+    fun unconfirmedRegistrationCannotBeReplayedAgainstAReplacementWithTheSamePlate() = scenario {
+        var calls = 0
+        val api = object : BookingApi by server {
+            override suspend fun createBooking(key: String, request: CreateBookingRequest): Response<BookingDto> {
+                calls++
+                assertEquals("id-CAR1", request.vehicle_id)
+                val actual = requireNotNull(server.createBooking(key, request).body())
+                return Response.success(actual.copy(vehicle_id = null))
+            }
+        }
+        rejected { client(api).reserve() }
+        val pending = requireNotNull(db.bookingDao().attempt(email, "create"))
+        val replacement = registered("CAR1").copy(id = "new-car")
+        rejected { client(api).create("7", replacement, 1, 20.0, false) }
+        assertEquals(1, calls)
+        assertEquals(pending, db.bookingDao().attempt(email, "create"))
+        assertTrue(repo.bookings.first().isEmpty())
+        val actual = requireNotNull(server.getBookings().body()?.data).single()
+        val wrong = object : BookingApi by server {
+            override suspend fun getBookings() =
+                Response.success(BookingsResponse(true, listOf(actual.copy(vehicle_id = replacement.id))))
+        }
+        rejected { client(wrong).refresh() }
+        client().refresh()
+        assertEquals("CAR1", repo.bookings.first().single().vehicleNo)
+        assertNull(db.bookingDao().attempt(email, "create"))
     }
 
     @Test

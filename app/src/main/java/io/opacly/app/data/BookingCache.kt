@@ -90,6 +90,9 @@ internal suspend fun ParkingRepository.applySnapshot(rows: List<BookingDto>) {
         dao.hideSnapshot(accountId)
         val pending = dao.attempt(accountId, "create")
         val recoveredRow = pending?.let { attempt -> rows.singleOrNull { attempt.identifies(it) } }
+        if (pending != null && rows.any { it.idempotency_key == pending.requestKey && it !== recoveredRow }) {
+            invalidBooking()
+        }
         for (row in rows) {
             val recovered = pending?.takeIf { row === recoveredRow }
             reconcile(row, profile, recovered, snapshot = true)
@@ -127,7 +130,7 @@ private suspend fun ParkingRepository.reconcile(
         paymentStatus = remote.payment_status,
         parkingId = parkingId,
         parkingName = listing?.name ?: previous?.parkingName ?: "Parking #$parkingId",
-        vehicleNo = remote.vehicle_number ?: previous?.vehicleNo ?: attempt?.vehicle.orEmpty(),
+        vehicleNo = remote.vehicle_number ?: previous?.vehicleNo ?: attempt?.registration?.plate.orEmpty(),
         fromTime = start,
         toTime = utcTime(instant(remote.end_time)),
         amount = remote.total_amount,
