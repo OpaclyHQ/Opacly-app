@@ -90,7 +90,7 @@ class AuthAndPolicySecurityTest {
             Response.error(404, "{}".toResponseBody())
         override suspend fun deleteVehicle(id: String): Response<Unit> =
             Response.error(404, "{}".toResponseBody())
-        override suspend fun getNotifications(): Response<NotificationsResponse> =
+        override suspend fun getNotifications(cursor: String?): Response<NotificationsResponse> =
             Response.success(NotificationsResponse(true))
         override suspend fun markNotificationRead(id: String, request: MarkNotificationReadRequest): Response<SimpleSuccessResponse> =
             Response.success(SimpleSuccessResponse(true))
