@@ -11,6 +11,7 @@ import io.opacly.app.data.BookingSync
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
+import io.opacly.app.data.RegisteredVehicle
 import io.opacly.app.data.Vehicle
 import io.opacly.app.data.WalletSync
 import io.opacly.app.data.network.AdminUserItem
@@ -160,7 +161,8 @@ class LogoutIsolationTest {
         database.parkingDao().insertAll(listOf(listing.copy(id = "shared", name = "Public", isPublic = true)))
         val server = FixtureBookingApi(capacity = 2)
         WalletSync(first, server).refresh()
-        val id = BookingSync(first, server).create("7", "TEST01", 1, 20.0, true)
+        val selected = RegisteredVehicle("first-car", 17L, first.vehicles.first().single())
+        val id = BookingSync(first, server).create("7", selected, 1, 20.0, true)
         val booking = model.bookings.first { it.isNotEmpty() }.single()
         assertEquals(id, booking.id)
         model.wallet.first {

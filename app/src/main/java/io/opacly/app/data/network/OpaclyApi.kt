@@ -47,7 +47,7 @@ interface ApplicationEndpoints {
  * Live Vercel / Render BFF customer auth and consent endpoints
  * synchronized with d:\opacly.
  */
-interface OpaclyPlatformApi {
+interface OpaclyPlatformApi : VehicleApi {
     @POST("api/v1/auth/customer/signup")
     suspend fun signupCustomer(
         @Body request: CustomerSignupRequest
@@ -64,22 +64,6 @@ interface OpaclyPlatformApi {
     suspend fun requestPasswordReset(
         @Body request: PasswordResetRequest
     ): Response<PasswordResetResponse>
-
-    @RequiresSession
-    @GET("api/v1/vehicles")
-    suspend fun getVehicles(): Response<VehiclesResponse>
-
-    @RequiresSession
-    @POST("api/v1/vehicles")
-    suspend fun addVehicle(
-        @Body request: CreateVehicleRequest
-    ): Response<VehicleDto>
-
-    @RequiresSession
-    @DELETE("api/v1/vehicles/{id}")
-    suspend fun deleteVehicle(
-        @Path("id") id: String
-    ): Response<Unit>
 
     @RequiresSession
     @GET("api/v1/notifications")
@@ -406,7 +390,8 @@ data class BookingDto(
     val wallet_balance: Double? = null,
     val version: Long? = null,
     val idempotency_key: String? = null,
-    val wallet: WalletDto? = null
+    val wallet: WalletDto? = null,
+    val vehicle_id: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -419,7 +404,8 @@ data class CreateBookingRequest(
     val end_time: String,
     val vehicle_number: String,
     val payment_mode: String,
-    val quote_version: Long? = null
+    val quote_version: Long? = null,
+    val vehicle_id: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -433,24 +419,49 @@ data class GateVerifyRequest(val gate_proof: String, val direction: String, val 
     override fun toString(): String = "GateVerifyRequest(direction=$direction)"
 }
 
+// Existing Android contract. FastAPI has not mounted these routes yet. A missing
+// list, identity or ownership field must never deserialize as an empty garage.
+interface VehicleApi {
+    @RequiresSession
+    @GET("api/v1/vehicles")
+    suspend fun getVehicles(): Response<VehiclesResponse>
+
+    @RequiresSession
+    @POST("api/v1/vehicles")
+    suspend fun addVehicle(@Body request: CreateVehicleRequest): Response<VehicleDto>
+
+    @RequiresSession
+    @DELETE("api/v1/vehicles/{id}")
+    suspend fun deleteVehicle(@Path("id") id: String): Response<Unit>
+}
+
 @JsonClass(generateAdapter = true)
 data class VehicleDto(
-    val id: String? = null,
+    val id: String,
     val license_plate: String,
-    val type: String = "Car"
-)
+    val type: String,
+    val user_id: Long,
+    val is_active: Boolean
+) {
+    override fun toString() = "VehicleDto(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class VehiclesResponse(
-    val success: Boolean = false,
-    val vehicles: List<VehicleDto> = emptyList()
+    val success: Boolean,
+    val vehicles: List<VehicleDto>? = null,
+    // Listing support alone does not establish that POST /bookings/ checks vehicle_id.
+    val booking_vehicle_id_supported: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
 data class CreateVehicleRequest(
     val license_plate: String,
-    val type: String
-)
+    val type: String,
+    @Transient val idempotencyKey: String = java.util.UUID.randomUUID().toString()
+) {
+    override fun toString() = "CreateVehicleRequest(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class NotificationDto(

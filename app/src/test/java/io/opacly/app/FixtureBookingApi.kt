@@ -73,7 +73,7 @@ internal class FixtureBookingApi(
             id = 41L, user_id = 17L, spot_id = request.spot_id,
             start_time = request.start_time, end_time = request.end_time,
             total_amount = hourlyRate, booking_status = "reserved", payment_status = "paid",
-            vehicle_number = request.vehicle_number, payment_mode = request.payment_mode,
+            vehicle_number = request.vehicle_number, vehicle_id = request.vehicle_id, payment_mode = request.payment_mode,
             available_slots = capacity - 1, wallet_balance = balanceBeforeBooking - hourlyRate,
             version = 1L, idempotency_key = key,
             wallet = if (request.payment_mode == "escrow") {

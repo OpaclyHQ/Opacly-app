@@ -29,6 +29,7 @@ import io.opacly.app.data.network.CreateFacility
 import io.opacly.app.data.network.FacilityApi
 import io.opacly.app.data.network.WalletApi
 import io.opacly.app.data.network.CreateVehicleRequest
+import io.opacly.app.data.network.VehicleApi
 import io.opacly.app.data.network.CustomerSignupRequest
 import io.opacly.app.data.network.GeocodePlace
 import io.opacly.app.data.network.GeocodingService
@@ -93,6 +94,33 @@ internal fun SessionStatus.authorizedRole(): String? {
     return role.takeIf { it == profile.role && it.portalRole() == it }
 }
 
+internal data class VehicleState(
+    val items: List<RegisteredVehicle> = emptyList(),
+    val selected: RegisteredVehicle? = null,
+    val confirmed: Boolean = false,
+    val bookingSupported: Boolean = false,
+    val loading: Boolean = false,
+    val creating: Boolean = false,
+    val deletingId: String? = null,
+    val error: String? = null
+) {
+    val busy get() = loading || creating || deletingId != null
+    val canBook get() = confirmed && !busy && bookingSupported && selected != null && selected in items
+
+    fun select(id: String): VehicleState {
+        if (busy || !confirmed || !bookingSupported) return this
+        return copy(selected = items.singleOrNull { it.id == id }, error = null)
+    }
+
+    fun reconcile(snapshot: VehicleSnapshot): VehicleState {
+        // Preselect the first registration only for an empty garage. A replacement,
+        // edit or removal requires the driver to choose again and review payment.
+        val next = if (items.isEmpty()) snapshot.items.firstOrNull()
+            else selected?.takeIf { it in snapshot.items }
+        return VehicleState(snapshot.items, next, confirmed = true, bookingSupported = snapshot.bookingSupported)
+    }
+}
+
 internal data class FacilityState(
     val loading: Boolean = false,
     val confirmed: Boolean = false,
@@ -113,6 +141,7 @@ class ParkingViewModel internal constructor(
     private val bookingApiFactory: (() -> BookingApi)? = null,
     private val walletApiFactory: (() -> WalletApi)? = null,
     private val facilityApiFactory: (() -> FacilityApi)? = null,
+    private val vehicleApiFactory: (() -> VehicleApi)? = null,
     private val verifySession: suspend () -> Response<AuthMeResponse>? = {
         platformApiFactory?.let { initializeApi(it) }?.getMe()
     },
@@ -142,6 +171,7 @@ class ParkingViewModel internal constructor(
         bookingApiFactory = { RetrofitClient.getBookingApi(application) },
         walletApiFactory = { RetrofitClient.getWalletApi(application) },
         facilityApiFactory = { RetrofitClient.getFacilityApi(application) },
+        vehicleApiFactory = { RetrofitClient.getPlatformApi(application) },
         chat = { prompt, instruction, mode ->
             requestPlatformChat(application, prompt, instruction, mode)
         }
@@ -155,6 +185,7 @@ class ParkingViewModel internal constructor(
     private val bookingApi by lazy { bookingApiFactory?.let { initializeApi(it) } }
     private val walletApi by lazy { walletApiFactory?.let { initializeApi(it) } }
     private val facilityApi by lazy { facilityApiFactory?.let { initializeApi(it) } }
+    private val vehicleApi by lazy { vehicleApiFactory?.let { initializeApi(it) } }
     private val _bookingsRefreshing = MutableStateFlow(false)
     val bookingsRefreshing = _bookingsRefreshing.asStateFlow()
     private val _bookingSyncError = MutableStateFlow<String?>(null)
@@ -193,6 +224,9 @@ class ParkingViewModel internal constructor(
     val bookings = _bookings.asStateFlow()
     private val _vehicles = MutableStateFlow<List<Vehicle>>(emptyList())
     val vehicles = _vehicles.asStateFlow()
+    private val _vehicleState = MutableStateFlow(VehicleState())
+    internal val vehicleState = _vehicleState.asStateFlow()
+    private var pendingRegistration: CreateVehicleRequest? = null
     private val _walletTransactions = MutableStateFlow<List<WalletTransaction>>(emptyList())
     val walletTransactions = _walletTransactions.asStateFlow()
     private val _wallet = MutableStateFlow<WalletAccount?>(null)
@@ -457,6 +491,8 @@ class ParkingViewModel internal constructor(
         _bookingSyncError.value = null
         _bookingEscrowSupported.value = false
         _vehicles.value = emptyList()
+        _vehicleState.value = VehicleState()
+        pendingRegistration = null
         _walletTransactions.value = emptyList()
         _notifications.value = emptyList()
         admin.reset()
@@ -537,6 +573,16 @@ class ParkingViewModel internal constructor(
             }
         }
         fetchFeatureFlags()
+        if (vehicleApiFactory != null && profile.role == "DRIVER") {
+            refreshVehicles()
+            sessionScope.launch {
+                combine(sessionStatus, biometricState, isOnline) { status, lock, online ->
+                    (status.authorizedRole() == "DRIVER" && !lock.locked) to online
+                }.distinctUntilChanged().drop(1).collect { (unlocked, online) ->
+                    if (unlocked && (online || !vehicleState.value.confirmed)) refreshVehicles()
+                }
+            }
+        }
         if (facilityApiFactory != null) {
             sessionScope.launch {
                 combine(sessionStatus, biometricState, isOnline) { status, lock, online ->
@@ -999,43 +1045,98 @@ class ParkingViewModel internal constructor(
         }
     }
 
-    fun addVehicle(licensePlate: String, type: String): Boolean {
-        val normalizedPlate = licensePlate.trim().uppercase()
-        if (!Regex("^[A-Z0-9-]{4,15}$").matches(normalizedPlate)) {
-            _mutationError.value = "Enter a valid license plate (4 to 15 letters, numbers, or hyphens)."
-            return false
+    private fun vehicleSync(repository: ParkingRepository): VehicleSync {
+        val client = vehicleApi ?: throw VehicleFailure("Vehicle service unavailable. Retry later.")
+        return VehicleSync(repository, client, verifySession) {
+            activeRepository === repository && canAccessPortal("DRIVER") && !isUsingMockBackend.value
         }
-        if (_vehicles.value.any { it.licensePlate.equals(normalizedPlate, ignoreCase = true) }) {
-            _mutationError.value = "Vehicle $normalizedPlate is already registered."
-            return false
-        }
-        val normalizedType = type.trim().ifBlank { "Car" }
-        _mutationError.value = null
-        withAccount { repository ->
-            repository.addVehicle(Vehicle(licensePlate = normalizedPlate, type = normalizedType))
-            val platform = platformService
-            if (platform != null && _isOnline.value && !isUsingMockBackend.value) {
-                runCatching {
-                    platform.addVehicle(CreateVehicleRequest(normalizedPlate, normalizedType))
-                }
-            }
-        }
-        return true
     }
 
-    fun deleteVehicle(vehicle: Vehicle, onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
-        withAccount { repository ->
-            // A committed cancellation may not yet have reached the UI's booking snapshot.
-            if (repository.hasActiveBookingForVehicle(vehicle.licensePlate)) {
-                val msg = "Cannot remove ${vehicle.licensePlate} while it has a pending or active booking."
-                _mutationError.value = msg
-                onResult(false, msg)
-                return@withAccount
+    private suspend fun vehicleError(error: Exception): String {
+        if (handleSessionFailure(error)) throw CancellationException("Session reset")
+        if (error is VehicleSessionChanged) {
+            revalidateSession()
+            throw CancellationException("Vehicle access changed")
+        }
+        return when (error) {
+            is VehicleFailure -> error.message.orEmpty()
+            is IOException -> "Connection interrupted. Refresh vehicles before retrying."
+            else -> "Could not verify vehicles. Refresh and try again."
+        }
+    }
+
+    private fun vehicleRequest(
+        pending: VehicleState,
+        onResult: (Boolean, String?) -> Unit,
+        call: suspend VehicleSync.() -> VehicleSnapshot
+    ) {
+        if (!requirePortal("DRIVER", onResult)) return
+        val repository = activeRepository ?: return
+        val previous = vehicleState.value
+        if (previous.busy || mutationPending.value) {
+            onResult(false, "A request is already in progress.")
+            return
+        }
+        _vehicleState.value = pending.copy(error = null)
+        sessionScope.launch {
+            val confirmed = try {
+                vehicleSync(repository).call()
+            } catch (error: Exception) {
+                val message = vehicleError(error)
+                if (activeRepository === repository) {
+                    _vehicleState.value = previous.copy(confirmed = previous.confirmed && !pending.loading, error = message)
+                    onResult(false, message)
+                }
+                return@launch
             }
-            _mutationError.value = null
-            repository.deleteVehicle(vehicle)
+            ensureActive()
+            if (activeRepository !== repository) return@launch
+            if (pending.creating) pendingRegistration = null
+            _vehicleState.value = previous.reconcile(confirmed)
             onResult(true, null)
         }
+    }
+
+    fun refreshVehicles() {
+        if (!canAccessPortal("DRIVER")) return
+        vehicleRequest(vehicleState.value.copy(loading = true), { _, _ -> }) { refresh() }
+    }
+
+    fun selectVehicle(id: String) {
+        if (canAccessPortal("DRIVER") && !mutationPending.value) {
+            _vehicleState.update { it.select(id) }
+        }
+    }
+
+    fun addVehicle(licensePlate: String, type: String, onResult: (Boolean, String?) -> Unit) {
+        if (!requirePortal("DRIVER", onResult)) return
+        val plate = normalizedPlate(licensePlate)
+        if (plate == null || type !in vehicleTypes) {
+            onResult(false, "Choose a supported type and enter 4 to 15 letters and digits.")
+            return
+        }
+        val state = vehicleState.value
+        if (state.confirmed && state.items.any { it.vehicle.licensePlate == plate }) {
+            onResult(false, "Vehicle already registered.")
+            return
+        }
+        vehicleRequest(state.copy(creating = true), onResult) {
+            // Reuse the original key after an ambiguous response. A successful list
+            // also rejects an already committed plate before retrying POST.
+            val request = pendingRegistration?.takeIf { it.license_plate == plate && it.type == type }
+                ?: CreateVehicleRequest(plate, type).also { pendingRegistration = it }
+            register(request)
+        }
+    }
+
+    internal fun deleteVehicle(target: RegisteredVehicle, onResult: (Boolean, String?) -> Unit) {
+        if (!requirePortal("DRIVER", onResult)) return
+        val state = vehicleState.value
+        if (!state.confirmed || target !in state.items) {
+            onResult(false, "Vehicle changed. Refresh before removing it.")
+            return
+        }
+        vehicleRequest(state.copy(deletingId = target.id), onResult) { delete(target) }
     }
 
     fun clearMutationError() {
@@ -1270,6 +1371,7 @@ class ParkingViewModel internal constructor(
         durationHours: Int,
         amount: Double,
         isEscrow: Boolean = false,
+        vehicleId: String? = vehicleState.value.selected?.id,
         onError: (String) -> Unit = {},
         onComplete: (Long) -> Unit
     ) {
@@ -1292,10 +1394,35 @@ class ParkingViewModel internal constructor(
             onError(message)
             return
         }
+        val state = vehicleState.value
+        val selected = state.selected
+        if (!canAccessPortal("DRIVER") || !state.canBook || selected == null ||
+            selected.id != vehicleId || selected.vehicle.licensePlate != normalizedPlate(vehicleNo)
+        ) {
+            val message = "Select a verified vehicle for this account and retry."
+            _mutationError.value = message
+            onError(message)
+            return
+        }
         withAccount { repository ->
             val localId = repository.runMutation {
-                repository.bookingCall {
-                    create(parkingId, vehicleNo, durationHours, amount, isEscrow, ::verifyPolicy)
+                try {
+                    vehicleSync(repository).withSelection(selected, { snapshot ->
+                        _vehicleState.update { it.reconcile(snapshot) }
+                    }) {
+                        repository.bookingCall {
+                            create(parkingId, selected, durationHours, amount, isEscrow) {
+                                verifyPolicy()
+                                if (activeRepository !== repository || !canAccessPortal("DRIVER") ||
+                                    vehicleState.value.selected != selected
+                                ) throw BookingFailure("Vehicle or session changed. Review the booking again.")
+                            }
+                        }
+                    }
+                } catch (error: Exception) {
+                    val message = vehicleError(error)
+                    _vehicleState.update { it.copy(error = message, confirmed = false) }
+                    Result.failure(BookingFailure(message))
                 }
             }
             if (localId != null) {

@@ -21,6 +21,7 @@ import io.opacly.app.data.AppDatabase
 import io.opacly.app.data.BookingAction
 import io.opacly.app.data.BookingSync
 import io.opacly.app.data.Vehicle
+import io.opacly.app.data.RegisteredVehicle
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
@@ -144,9 +145,10 @@ class PortalNavigationAndUiTest {
             val completedBooking = runBlocking {
                 val repo = ParkingRepository(db, "driver@example.test")
                 repo.addListing(ParkingListing("7", "Metro Lot", "Delhi", 28.6, 77.2, 50.0, 2, 2))
-                repo.addVehicle(Vehicle("DL01AB1234", "Car"))
+                val vehicle = Vehicle("DL01AB1234", "Car", repo.accountId)
+                repo.replaceVehicles(listOf(vehicle))
                 val client = BookingSync(repo, FixtureBookingApi(hourlyRate = 50.0, capacity = 2))
-                val bId = client.create("7", "DL01AB1234", 1, 50.0, true)
+                val bId = client.create("7", RegisteredVehicle("42", 17, vehicle), 1, 50.0, true)
                 client.transition(bId, BookingAction.ENTRY, "0123")
                 client.transition(bId, BookingAction.EXIT, "0456")
                 requireNotNull(db.bookingDao().getById(bId, "driver@example.test"))

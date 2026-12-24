@@ -11,7 +11,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ConfirmationNumber
-import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -44,7 +43,7 @@ fun BookingSetupScreen(
     onBookingConfirmed: (Long) -> Unit
 ) {
     val colors = OpaclyTheme.colors
-    val vehicles by viewModel.vehicles.collectAsStateWithLifecycle()
+    val garage by viewModel.vehicleState.collectAsStateWithLifecycle()
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
@@ -75,14 +74,11 @@ fun BookingSetupScreen(
     MutationFeedback(viewModel)
     val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
 
-    var selectedVehicle by remember { mutableStateOf(vehicles.firstOrNull()?.licensePlate.orEmpty()) }
+    val selectedVehicle = garage.selected
     var selectedHours by remember { mutableIntStateOf(2) }
     var reviewedRate by remember { mutableDoubleStateOf(listing.ratePerHour) }
 
-    LaunchedEffect(vehicles) {
-        // Removing the chosen vehicle must not silently transfer consent to another plate.
-        if (vehicles.none { it.licensePlate == selectedVehicle }) selectedVehicle = ""
-    }
+    LaunchedEffect(bookingAccount) { viewModel.refreshVehicles() }
 
     val totalAmount = java.math.BigDecimal.valueOf(liveListing.ratePerHour)
         .multiply(java.math.BigDecimal.valueOf(selectedHours.toLong()))
@@ -187,75 +183,12 @@ fun BookingSetupScreen(
                 }
             }
 
-            Text(
-                "Select Vehicle",
-                fontFamily = GeistFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                color = colors.textPrimary
+            BookingVehiclePicker(
+                state = garage,
+                enabled = !pending,
+                onSelect = viewModel::selectVehicle,
+                onRefresh = viewModel::refreshVehicles
             )
-
-            if (vehicles.isEmpty()) {
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "No vehicles saved on this account. Add a vehicle in the Profile tab before reserving a slot.",
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        color = colors.sysError
-                    )
-                }
-            } else {
-                vehicles.forEach { vehicle ->
-                    val isSelected = selectedVehicle == vehicle.licensePlate
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !pending) { selectedVehicle = vehicle.licensePlate },
-                        shape = OpaclyShapes.CardShape,
-                        color = colors.surfaceDefault,
-                        border = BorderStroke(
-                            width = if (isSelected) 2.dp else 1.dp,
-                            color = if (isSelected) colors.interactiveDefault else colors.borderDefault
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.DirectionsCar,
-                                    contentDescription = null,
-                                    tint = colors.interactiveDefault
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        vehicle.licensePlate,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = colors.textPrimary
-                                    )
-                                    Text(
-                                        vehicle.type,
-                                        fontFamily = InterFontFamily,
-                                        fontSize = 12.sp,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                            }
-                            RadioButton(
-                                selected = isSelected,
-                                enabled = !pending,
-                                onClick = { selectedVehicle = vehicle.licensePlate },
-                                colors = RadioButtonDefaults.colors(selectedColor = colors.interactiveDefault)
-                            )
-                        }
-                    }
-                }
-            }
 
             Text(
                 "Duration (Hours)",
@@ -312,14 +245,16 @@ fun BookingSetupScreen(
                 ReservationPaymentControls(
                     policy = policy.copy(escrow = policy.escrow && escrowSupported),
                     pending = pending,
-                    hasVehicle = selectedVehicle.isNotBlank() && vehicles.any { it.licensePlate == selectedVehicle },
+                    hasVehicle = garage.canBook,
                     walletBalance = available / 100.0,
                     totalAmount = totalAmount,
                     hasAvailableSlots = hasAvailableSlots
                 ) { useEscrow ->
+                    val chosen = selectedVehicle ?: return@ReservationPaymentControls
                     viewModel.reserveSlot(
                         parkingId = liveListing.id,
-                        vehicleNo = selectedVehicle,
+                        vehicleNo = chosen.vehicle.licensePlate,
+                        vehicleId = chosen.id,
                         durationHours = selectedHours,
                         amount = totalAmount,
                         isEscrow = useEscrow,

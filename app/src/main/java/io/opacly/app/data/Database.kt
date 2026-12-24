@@ -245,8 +245,14 @@ interface BookingDao {
 
 @Dao
 interface VehicleDao {
-    @Query("SELECT * FROM vehicles WHERE accountId = :accountId")
+    @Query("SELECT * FROM vehicles WHERE accountId = :accountId ORDER BY licensePlate")
     fun getAll(accountId: String): Flow<List<Vehicle>>
+
+    @Query("DELETE FROM vehicles WHERE accountId = :accountId")
+    suspend fun clear(accountId: String)
+
+    @Insert
+    suspend fun insertConfirmed(vehicles: List<Vehicle>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(vehicle: Vehicle)
@@ -343,6 +349,7 @@ abstract class AppDatabase : RoomDatabase() {
     // Serialize refreshes and writes across activities. Network calls never hold a Room transaction.
     internal val bookingSyncLock = Mutex()
     internal val facilitySyncLock = Mutex()
+    internal val vehicleSyncLock = Mutex()
 
     companion object {
         // V2 had no owner for these rows, even when just one profile remains.
