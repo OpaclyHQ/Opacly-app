@@ -1059,3 +1059,10 @@
 - `CameraPermission.kt` requests camera access on a tap and rechecks it on resume. `QrScannerScreen.kt` and `GateSubmissionGuard.kt` keep manual entry available and share a single verification attempt. A rejected QR requires explicit retry before the camera can resubmit it.
 - `Screens.kt` and `ParkingViewModel.kt` retain the booking and direction through same-driver revalidation, reject stale callbacks and keep the existing server check-in and check-out paths. No Room, TLS or dependency changes.
 - Added decoder, frame, lifecycle, Compose and ViewModel tests. `android-pr-tests.yml` also compiles `GateQrInstrumentationTest.kt`. Run it on Android and check actual lens focus, low light, permission prompts, rotation and backgrounding on a device.
+
+## 2026-12-24T21:32:52+05:30 | Explore map and foreground location (#16)
+
+- `app/build.gradle.kts` and `OpaclyApplication.kt` use the variant's existing Mappls license-file check. Only a boolean reaches BuildConfig. No SDK, Room or TLS changes.
+- `DriverPortal.kt`, `ExploreMapModels.kt`, `ExploreMapHost.kt` and `MapplsSurface.kt` share the confirmed inventory between a searchable list and a lifecycle-bound map. Marker IDs resolve current availability and pricing at selection. The list works without a map or location permission.
+- `ExploreLocation.kt` requests a fresh foreground fix on demand. Coordinates stay on the device. `GeocodingService.kt` and `ParkingViewModel.kt` report place-search errors separately from empty facility results and clear search state at session reset.
+- Added `ExploreMapAndLocationTest.kt`, `ExploreMapHostTest.kt` and `ExploreLocationTest.kt`. Follow up on a licensed device for tile loading, GL teardown, actual system permission dialogs and GPS behavior.

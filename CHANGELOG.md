@@ -261,3 +261,8 @@ Implement further security-layer updates including encrypted keystore integratio
 
 - QR scanning handles cropped and padded camera frames in all four orientations. Leaving the scanner releases its camera and analysis worker.
 - Drivers can enter a four-digit code without granting camera access. Both methods wait for server verification and guard against repeated submissions.
+
+## Unreleased | Explore map and location (#16)
+
+- Explore shows synced parking facilities on Mappls. Search, availability and booking remain accessible in a list when the map cannot load.
+- My location uses a recent approximate or precise fix to center the map and sort parking by distance. Drivers can also search by place without granting permission.

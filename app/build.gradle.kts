@@ -14,6 +14,11 @@ ksp {
   arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+fun File.hasMapplsConfig() = listFiles()?.any { it.isFile && it.name.endsWith(".a.olf") } == true
+val commonMappls = projectDir.hasMapplsConfig()
+val releaseMappls = commonMappls || file("src/release").hasMapplsConfig()
+val debugMappls = commonMappls || file("src/debug").hasMapplsConfig()
+
 android {
   namespace = "io.opacly.app"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -46,6 +51,7 @@ android {
 
   buildTypes {
     release {
+      buildConfigField("boolean", "MAPPLS_CONFIGURED", releaseMappls.toString())
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -59,6 +65,7 @@ android {
       }
     }
     debug {
+      buildConfigField("boolean", "MAPPLS_CONFIGURED", debugMappls.toString())
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
@@ -90,15 +97,11 @@ googleServices {
 }
 
 tasks.matching { it.name == "processReleaseMapplsServices" }.configureEach {
-  val hasReleaseOlf = file("src/release").listFiles()?.any { it.name.endsWith(".a.olf") } == true
-  val hasAppOlf = projectDir.listFiles()?.any { it.name.endsWith(".a.olf") } == true
-  enabled = hasReleaseOlf || hasAppOlf
+  enabled = releaseMappls
 }
 
 tasks.matching { it.name == "processDebugMapplsServices" }.configureEach {
-  val hasDebugOlf = file("src/debug").listFiles()?.any { it.name.endsWith(".a.olf") } == true
-  val hasAppOlf = projectDir.listFiles()?.any { it.name.endsWith(".a.olf") } == true
-  enabled = hasDebugOlf || hasAppOlf
+  enabled = debugMappls
 }
 
 
