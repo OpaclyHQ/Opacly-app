@@ -25,6 +25,7 @@ import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.PricingSuggestion
 import io.opacly.app.data.network.GeocodePlace
 import io.opacly.app.ui.FeaturePolicy
+import io.opacly.app.ui.NotificationInbox
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassButton
 import io.opacly.app.ui.components.GlassCard
@@ -164,12 +165,14 @@ fun OwnerPortal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OpaclyLogo(
+                        modifier = Modifier.weight(1f),
                         size = OpaclyLogoSize.XS,
                         framed = true,
                         showWordmark = true,
                         subtitle = "Operator Portal"
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        NotificationInbox(viewModel, profile.email)
                         ThemeToggle(isDarkMode = isDarkMode, onToggle = { viewModel.setDarkMode(it) })
                         IconButton(onClick = { viewModel.logOut { onLogOut() } }) {
                             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign Out", tint = colors.sysError)

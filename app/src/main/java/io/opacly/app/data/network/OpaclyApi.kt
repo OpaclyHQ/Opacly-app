@@ -43,11 +43,29 @@ interface ApplicationEndpoints {
     ): Response<Unit>
 }
 
+interface NotificationApi {
+    // FastAPI exposes readiness at the origin, outside the versioned API.
+    @GET("ready")
+    suspend fun getHealth(): Response<HealthStatusResponse>
+
+    // Proposed inbox contract (#14). A missing route is not an empty inbox.
+    @RequiresSession
+    @GET("api/v1/notifications")
+    suspend fun getNotifications(@Query("cursor") cursor: String? = null): Response<NotificationsResponse>
+
+    @RequiresSession
+    @PATCH("api/v1/notifications/{id}")
+    suspend fun markNotificationRead(
+        @Path("id") id: String,
+        @Body request: MarkNotificationReadRequest = MarkNotificationReadRequest(true)
+    ): Response<SimpleSuccessResponse>
+}
+
 /**
  * Live Vercel / Render BFF customer auth and consent endpoints
  * synchronized with d:\opacly.
  */
-interface OpaclyPlatformApi : VehicleApi {
+interface OpaclyPlatformApi : VehicleApi, NotificationApi {
     @POST("api/v1/auth/customer/signup")
     suspend fun signupCustomer(
         @Body request: CustomerSignupRequest
@@ -66,17 +84,6 @@ interface OpaclyPlatformApi : VehicleApi {
     ): Response<PasswordResetResponse>
 
     @RequiresSession
-    @GET("api/v1/notifications")
-    suspend fun getNotifications(): Response<NotificationsResponse>
-
-    @RequiresSession
-    @PATCH("api/v1/notifications/{id}")
-    suspend fun markNotificationRead(
-        @Path("id") id: String,
-        @Body request: MarkNotificationReadRequest = MarkNotificationReadRequest(true)
-    ): Response<SimpleSuccessResponse>
-
-    @RequiresSession
     @POST("api/v1/ai/chat")
     suspend fun aiChat(
         @Body request: AiChatRequest
@@ -92,9 +99,6 @@ interface OpaclyPlatformApi : VehicleApi {
     suspend fun recordPrivacyConsent(
         @Body request: PrivacyConsentRequest
     ): Response<PrivacyConsentResponse>
-
-    @GET("api/v1/health")
-    suspend fun getHealth(): Response<HealthStatusResponse>
 }
 
 @JsonClass(generateAdapter = true)
@@ -470,13 +474,18 @@ data class NotificationDto(
     val message: String,
     val created_at: String? = null,
     val read_at: String? = null
-)
+) {
+    override fun toString() = "NotificationDto(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class NotificationsResponse(
     val success: Boolean = false,
-    val items: List<NotificationDto> = emptyList()
-)
+    val items: List<NotificationDto>? = null,
+    val next_cursor: String? = null
+) {
+    override fun toString() = "NotificationsResponse(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class MarkNotificationReadRequest(
