@@ -58,7 +58,8 @@ internal fun AnnouncementBanner(policy: FeaturePolicy, item: NotificationItem?) 
     }
 }
 
-internal data class GateTarget(val bookingId: Long, val serverId: Long, val entry: Boolean) {
+// Reopening even the same booking must create a distinct route and discard late callbacks.
+internal class GateTarget(val bookingId: Long, val serverId: Long, val entry: Boolean) {
     val submissions = GateSubmissionGuard()
 }
 

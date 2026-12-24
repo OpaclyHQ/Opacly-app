@@ -169,8 +169,8 @@ class GateVerificationTest {
     }
 
     @Test fun staleTargetWrongDirectionMalformedProofAndLogoutCannotVerify() = scenario {
-        assertNotNull(model.verifyGate(target.copy(serverId = target.serverId + 1), "0123"))
-        assertNotNull(model.verifyGate(target.copy(entry = false), "0456"))
+        assertNotNull(model.verifyGate(GateTarget(target.bookingId, target.serverId + 1, true), "0123"))
+        assertNotNull(model.verifyGate(GateTarget(target.bookingId, target.serverId, false), "0456"))
         assertNotNull(model.verifyGate(target, "123"))
         val signedOut = CompletableDeferred<Unit>()
         model.logOut { signedOut.complete(Unit) }
@@ -178,5 +178,16 @@ class GateVerificationTest {
         assertNull(model.gateTarget.value)
         assertNotNull(model.verifyGate(target, "0123"))
         assertTrue(requests.isEmpty())
+    }
+
+    @Test fun reopeningTheSameBookingRejectsThePreviousScannerCallback() = scenario {
+        model.closeGate()
+        model.openGate(model.bookings.value.single(), entry = true)
+        val reopened = requireNotNull(model.gateTarget.value)
+        assertNotSame(target, reopened)
+        assertNotNull(model.verifyGate(target, "0123"))
+        assertTrue(requests.isEmpty())
+        assertNull(model.verifyGate(reopened, "0123"))
+        assertEquals(1, requests.size)
     }
 }
