@@ -134,12 +134,21 @@ class ParkingRepository internal constructor(
     suspend fun hasActiveBookingForVehicle(licensePlate: String): Boolean = withContext(Dispatchers.IO) {
         val currentBookings = bookings.firstOrNull() ?: emptyList()
         currentBookings.any {
-            it.serverId != null && it.vehicleNo.equals(licensePlate, ignoreCase = true) &&
+            it.serverId != null && normalizedPlate(it.vehicleNo) == licensePlate &&
                 (it.status == "PENDING" || it.status == "ACTIVE")
         }
     }
 
     // --- Vehicle Functions ---
+    // v6 stores display data. Only a fresh authenticated response supplies a selectable ID.
+    internal suspend fun replaceVehicles(vehicles: List<Vehicle>) {
+        require(vehicles.all { it.accountId == accountId })
+        database.withTransaction {
+            database.vehicleDao().clear(accountId)
+            database.vehicleDao().insertConfirmed(vehicles)
+        }
+    }
+
     suspend fun addVehicle(vehicle: Vehicle) = withContext(Dispatchers.IO) {
         database.vehicleDao().insert(vehicle.copy(accountId = accountId))
     }

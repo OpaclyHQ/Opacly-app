@@ -1039,3 +1039,9 @@
 - `Database.kt` and `ParkingRepository.kt` add a v5 to v6 migration and an account- and role-scoped catalog. Legacy listing IDs remain available for booking history without becoming proof of ownership.
 - `OpaclyApi.kt`, `FacilityApi.kt`, `RetrofitClient.kt` and `FacilitySync.kt` use the active spots catalog, parking creation, spot detail and update, and admin stats contracts. `ParkingViewModel.kt` and the driver, owner and admin portals preserve confirmed state on errors and expose refresh, pending and unavailable states.
 - Added facility HTTP, reconciliation, ViewModel and migration tests. Updated the prior platform, pricing and wallet migration fixtures. FastAPI at `f071169` still needs complete operator inventory, conditional writes, deletion with booking checks, and operator settlement and booking totals. The client withholds unsupported actions and figures.
+
+## 2026-12-24T03:24:00Z | Vehicle registration and checkout (#13)
+
+- `VehicleSync.kt`, `OpaclyApi.kt`, `RetrofitClient.kt`, `Database.kt` and `ParkingRepository.kt` validate driver identity, active registrations and registration responses before replacing a single account's Room snapshot. The schema remains v6.
+- `ParkingViewModel.kt`, `DriverProfileScreen.kt`, `DriverBookingsAndSetup.kt` and `BookingVehiclePicker.kt` use server IDs, explicit submission results and a fresh check at checkout. `BookingSync.kt` and `BookingCache.kt` bind retries to the same vehicle and user in the existing pending request payload. Previous plate-only requests can still reconcile.
+- Added HTTP, Room, ViewModel, replay and Compose tests. Backend main at `f071169` has no garage routes or vehicle validation during booking. The server must provide authenticated registration, an active inventory, deletion checks and atomic booking ownership enforcement before new bookings can proceed.

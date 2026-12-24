@@ -88,13 +88,17 @@ internal class BookingSync(
     }
 
     suspend fun create(
-        spot: String, vehicle: String, hours: Int, amount: Double, escrow: Boolean,
+        spot: String, vehicle: RegisteredVehicle, hours: Int, amount: Double, escrow: Boolean,
         checkPolicy: () -> Unit = {}
     ): Long = db.bookingSyncLock.withLock {
         val id = spot.toLongOrNull()?.takeIf { it > 0 && it.toString() == spot }
             ?: throw BookingFailure("Choose a current server listing.")
         val mode = if (escrow) "escrow" else "direct"
-        val plate = vehicle.trim().uppercase(Locale.ROOT)
+        val plate = vehicle.vehicle.licensePlate
+        if (vehicle.vehicle.accountId != account || vehicle.id.isBlank() || vehicle.userId <= 0 ||
+            normalizedPlate(plate) != plate || vehicle.vehicle !in repository.vehicles.first()
+        ) throw BookingFailure("Choose a verified vehicle on this account.")
+        val registration = BookingVehicle(plate, vehicle.id, vehicle.userId)
         if (hours !in 1..24 || plate.isBlank() || !amount.isFinite() || amount <= 0) invalidBooking()
         if (dao.alreadyReserved(account, spot, plate)) {
             throw BookingFailure("This vehicle already has a reservation here. Refresh your bookings.")
@@ -104,7 +108,7 @@ internal class BookingSync(
         val attempt = if (pending != null) {
             // A timeout may follow a successful debit. Replay the original UTC window
             // and key even if the resulting reservation consumed the last slot.
-            if (pending.spotId != id || pending.vehicle != plate || pending.paymentMode != mode ||
+            if (pending.spotId != id || pending.registration != registration || pending.paymentMode != mode ||
                 pending.durationHours != hours || pending.amount != amount
             ) throw BookingFailure("Your previous reservation is unconfirmed. Refresh or retry the same booking.")
             pending
@@ -118,9 +122,6 @@ internal class BookingSync(
             val listing = db.parkingDao().getById(spot, account)
                 ?: throw BookingFailure("Parking space unavailable. Refresh and choose a listing.")
             if (listing.availableSlots !in 1..listing.totalSlots) throw BookingFailure("No slots remain.")
-            if (repository.vehicles.first().none { it.licensePlate == plate }) {
-                throw BookingFailure("Choose a registered vehicle and try again.")
-            }
             val quote = api.getBookingSpot(id).confirmed()
             val live = quote.data?.takeIf { quote.success && it.id == id } ?: invalidBooking()
             if (!live.is_available || live.total_capacity <= 0 ||
@@ -132,7 +133,7 @@ internal class BookingSync(
             ) throw BookingFailure("The rate changed. Refresh and review the new price.")
             val start = now()
             BookingAttempt(
-                account, "create", UUID.randomUUID().toString(), id, plate, utcTime(start),
+                account, "create", UUID.randomUUID().toString(), id, registration.encode(), utcTime(start),
                 utcTime(start + hours * 3_600_000L), hours, mode, amount, live.quote_version
             ).also {
                 checkPolicy()
@@ -140,8 +141,10 @@ internal class BookingSync(
             }
         }
         val request = CreateBookingRequest(
-            id, requireNotNull(attempt.startTime), requireNotNull(attempt.endTime), plate, mode, attempt.quoteVersion
+            id, requireNotNull(attempt.startTime), requireNotNull(attempt.endTime), plate, mode,
+            attempt.quoteVersion, vehicle_id = vehicle.id
         )
+        checkPolicy()
         val booked = api.createBooking(attempt.requestKey, request).confirmed(attempt)
         if (!attempt.identifies(booked) || price(booked.total_amount) != price(amount) ||
             booked.booking_status != "reserved" || booked.payment_status != "paid" ||
@@ -185,4 +188,8 @@ internal fun BookingAttempt.identifies(remote: BookingDto): Boolean =
     remote.spot_id == spotId && instant(remote.start_time) == instant(requireNotNull(startTime)) &&
         instant(remote.end_time) == instant(requireNotNull(endTime)) &&
         (remote.idempotency_key == null || remote.idempotency_key == requestKey) &&
-        (remote.vehicle_number == null || remote.vehicle_number == vehicle)
+        registration?.let { expected ->
+            if (expected.id == null) remote.vehicle_number == null || remote.vehicle_number == expected.plate
+            else remote.vehicle_id == expected.id && remote.user_id == expected.userId &&
+                remote.vehicle_number == expected.plate
+        } == true

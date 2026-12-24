@@ -130,7 +130,13 @@ object RetrofitClient {
             sessionCookieJar.csrfTokenFor(url)?.let { csrf ->
                 outgoing.header("X-CSRF-Token", csrf)
             }
-            val method = request.tag(Invocation::class.java)?.method()
+            val invocation = request.tag(Invocation::class.java)
+            val method = invocation?.method()
+            val registration = invocation?.arguments()?.singleOrNull() as? CreateVehicleRequest
+            if (registration != null) {
+                outgoing.header("Idempotency-Key", registration.idempotencyKey)
+                outgoing.tag(Invocation::class.java, null)
+            }
             // A Retrofit invocation tag can stringify form arguments, including credentials.
             if (url.encodedPath.startsWith("/api/v1/auth/")) outgoing.tag(Invocation::class.java, null)
             if (method?.isAnnotationPresent(RequiresSession::class.java) == true) {
