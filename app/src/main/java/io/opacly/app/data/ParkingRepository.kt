@@ -127,6 +127,34 @@ class ParkingRepository internal constructor(
         database.parkingDao().insertAll(listings)
     }
 
+    // Only a complete, validated snapshot can expire a remote item. Preserve local notices
+    // and never let a stale page reset a previously confirmed read.
+    internal suspend fun replaceRemoteNotifications(items: List<NotificationItem>) {
+        val snapshot = items.associateBy { item ->
+            require(item.accountId == accountId && item.id == 0L)
+            requireNotNull(item.serverId).also { require(it.isNotBlank()) }
+        }
+        require(snapshot.size == items.size)
+        database.withTransaction {
+            val dao = database.notificationDao()
+            val existing = dao.remote(accountId).associateBy { checkNotNull(it.serverId) }
+            for ((id, item) in snapshot) {
+                val prior = existing[id]
+                if (prior == null) {
+                    dao.insert(item)
+                } else {
+                    val merged = item.copy(id = prior.id, isRead = prior.isRead || item.isRead)
+                    if (merged != prior) dao.update(merged)
+                }
+            }
+            for (removed in existing.keys - snapshot.keys) dao.remove(accountId, removed)
+        }
+    }
+
+    internal suspend fun confirmNotificationRead(serverId: String) {
+        check(database.notificationDao().confirmRead(accountId, serverId) == 1)
+    }
+
     suspend fun markNotificationRead(id: Long) = withContext(Dispatchers.IO) {
         database.notificationDao().markAsRead(id, accountId)
     }
