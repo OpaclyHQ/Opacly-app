@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
+import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
+import io.opacly.app.data.Vehicle
 import io.opacly.app.data.network.AccountIdentity
 import io.opacly.app.data.network.AdminUserItem
 import io.opacly.app.data.network.AuthMeResponse
@@ -226,11 +228,12 @@ class SecurityInitFailureTest {
     @Test
     fun restoredProfileIsPublishedOnlyAfterItsAccountSnapshotsAreReady() = scenario {
         signIn()
-        model.addVehicle("TEST01", "Car")
+        ParkingRepository(database, driver).replaceVehicles(listOf(Vehicle("TEST01", "Car", driver)))
         model.vehicles.first { it.isNotEmpty() }
         restart()
         assertEquals(driver, model.userProfile.first { it != null }?.email)
         assertEquals("TEST01", model.vehicles.value.single().licensePlate)
+        assertNull(model.vehicleState.value.selected)
     }
 
     @Test
