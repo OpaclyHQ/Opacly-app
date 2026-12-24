@@ -55,6 +55,9 @@ jobs:
               passed = tests - failures - errors - skipped
               print(f"{suite.get('name')}  {passed}/{tests} passed, {failures} failed, {errors} errors, {skipped} skipped")
 
+      - name: Compile debug instrumentation tests
+        run: ./gradlew :app:compileDebugAndroidTestKotlin --stacktrace
+
       - name: Run Android lint
         if: ${{ !cancelled() && steps.wrapper.outcome == 'success' }}
         run: ./gradlew :app:lintDebug --stacktrace

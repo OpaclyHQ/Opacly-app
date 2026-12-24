@@ -26,9 +26,9 @@ import io.opacly.app.ui.auth.WelcomeScreen
 import io.opacly.app.ui.driver.BookingSetupScreen
 import io.opacly.app.ui.driver.DriverPortal
 import io.opacly.app.ui.owner.OwnerPortal
+import io.opacly.app.ui.scanner.GateSubmissionGuard
 import io.opacly.app.ui.scanner.QrScannerScreen
 import io.opacly.app.ui.theme.OpaclyTheme
-import kotlinx.coroutines.launch
 
 private fun BiometricResult.feedback(): String = when (this) {
     BiometricResult.NO_HARDWARE -> "This device has no supported biometric sensor."
@@ -58,56 +58,28 @@ internal fun AnnouncementBanner(policy: FeaturePolicy, item: NotificationItem?) 
     }
 }
 
-private data class GateTarget(val bookingId: Long, val serverId: Long, val entry: Boolean)
+// Reopening even the same booking must create a distinct route and discard late callbacks.
+internal class GateTarget(val bookingId: Long, val serverId: Long, val entry: Boolean) {
+    val submissions = GateSubmissionGuard()
+}
 
 @Composable
-private fun BookingGateScanner(target: GateTarget, viewModel: ParkingViewModel, close: () -> Unit) {
+private fun BookingGateScanner(target: GateTarget, viewModel: ParkingViewModel) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var verifying by remember(target) { mutableStateOf(false) }
-    var error by remember(target) { mutableStateOf<String?>(null) }
-    QrScannerScreen(
-        modeLabel = if (target.entry) "ENTRY VERIFICATION" else "EXIT VERIFICATION",
-        isVerifying = verifying,
-        errorMessage = error,
-        onCodeScanned = { code ->
-            if (verifying) return@QrScannerScreen
-            val expected = if (target.entry) "PENDING" else "ACTIVE"
-            val account = viewModel.userProfile.value?.email
-            val current = viewModel.bookings.value.any {
-                it.id == target.bookingId && it.serverId == target.serverId && it.accountId == account &&
-                    it.status == expected && it.paymentStatus.equals("paid", ignoreCase = true)
-            }
-            if (!current || !viewModel.canAccessPortal("DRIVER")) {
-                error = "This pass is unavailable. Go back and refresh your bookings."
-                return@QrScannerScreen
-            }
-            verifying = true
-            error = null
-            viewModel.clearMutationError()
-            scope.launch {
-                try {
-                    val success = if (target.entry) {
-                        viewModel.checkInVehicle(target.bookingId, code)
-                    } else {
-                        viewModel.checkOutVehicle(target.bookingId, code)
-                    }
-                    if (viewModel.userProfile.value?.email != account || !viewModel.canAccessPortal("DRIVER")) {
-                        return@launch
-                    }
-                    if (success) {
-                        close()
-                        Toast.makeText(context, "Verification successful.", Toast.LENGTH_LONG).show()
-                    } else {
-                        error = viewModel.mutationError.value ?: "Verification failed. Request a fresh code and retry."
-                    }
-                } finally {
-                    verifying = false
+    key(target) {
+        QrScannerScreen(
+            modeLabel = if (target.entry) "ENTRY VERIFICATION" else "EXIT VERIFICATION",
+            guard = target.submissions,
+            verify = { code -> viewModel.verifyGate(target, code) },
+            onVerified = {
+                if (viewModel.gateTarget.value === target && viewModel.canAccessPortal("DRIVER")) {
+                    viewModel.closeGate()
+                    Toast.makeText(context, "Verification successful.", Toast.LENGTH_LONG).show()
                 }
-            }
-        },
-        onBack = { if (!verifying) close() }
-    )
+            },
+            onBack = viewModel::closeGate
+        )
+    }
 }
 
 // Also guard direct composable calls, including when a foreground refresh closes a portal.
@@ -165,7 +137,7 @@ fun AppNavigation(
 
     // Private routes belong only to the current verified principal. Never restore them from a Bundle.
     var selectedListingForBooking by remember(profile?.email, role) { mutableStateOf<ParkingListing?>(null) }
-    var gateTarget by remember(profile?.email, role) { mutableStateOf<GateTarget?>(null) }
+    val gateTarget by viewModel.gateTarget.collectAsStateWithLifecycle()
     var driverTabIndex by remember(profile?.email, role) { mutableIntStateOf(0) }
     var exploreSearchQuery by remember(profile?.email, role) { mutableStateOf("") }
 
@@ -205,7 +177,7 @@ fun AppNavigation(
             when {
                 profile == null -> WelcomeScreen(viewModel)
 
-                target != null -> BookingGateScanner(target, viewModel) { gateTarget = null }
+                target != null -> BookingGateScanner(target, viewModel)
 
                 listingToBook != null -> {
                     BackHandler {
@@ -234,12 +206,8 @@ fun AppNavigation(
                         onSearchQueryChange = { exploreSearchQuery = it },
                         onLogOut = {},
                         onBookListing = { listing -> selectedListingForBooking = listing },
-                        onScanEntry = { booking ->
-                            booking.serverId?.let { gateTarget = GateTarget(booking.id, it, entry = true) }
-                        },
-                        onScanExit = { booking ->
-                            booking.serverId?.let { gateTarget = GateTarget(booking.id, it, entry = false) }
-                        }
+                        onScanEntry = { booking -> viewModel.openGate(booking, entry = true) },
+                        onScanExit = { booking -> viewModel.openGate(booking, entry = false) }
                     )
                 }
 

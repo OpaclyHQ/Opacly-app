@@ -3,6 +3,7 @@ package io.opacly.app
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import io.opacly.app.data.security.GateCodeDecoder
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -82,5 +83,28 @@ class GateCodeDecoderTest {
                 rotationDegrees = 0
             )
         )
+    }
+
+    @Test
+    fun malformedPayloadsCannotBecomeGateProofs() {
+        assertEquals("0007", GateCodeDecoder.normalizeManualOtp("0007"))
+        assertNull(GateCodeDecoder.normalizeManualOtp("１２３４"))
+        for (input in listOf(
+            "unrelated-qr-content", "https://example.test", "OPACLY:GATE::0123",
+            "OPACLY:GATE:LOT-7:99123", "OPACLY:GATE:LOT-7:ABCD", "PKV-123",
+            "OPACLY:GATE:" + "A".repeat(128) + ":0001"
+        )) assertFalse(GateCodeDecoder.isValidScannedGateCode(input))
+    }
+
+    @Test
+    fun sensorRotationMapsEveryPixelInARectangle() {
+        // ZXing also reads sideways symbols. Check the transform independently of QR detection.
+        val pixels = byteArrayOf(1, 2, 3, 4, 5, 6)
+        assertArrayEquals(pixels, GateCodeDecoder.rotateLuminance(pixels, 3, 2, 0))
+        assertArrayEquals(byteArrayOf(4, 1, 5, 2, 6, 3), GateCodeDecoder.rotateLuminance(pixels, 3, 2, 90))
+        assertArrayEquals(byteArrayOf(6, 5, 4, 3, 2, 1), GateCodeDecoder.rotateLuminance(pixels, 3, 2, 180))
+        assertArrayEquals(byteArrayOf(3, 6, 2, 5, 1, 4), GateCodeDecoder.rotateLuminance(pixels, 3, 2, 270))
+        assertNull(GateCodeDecoder.decodeLuminanceFrame(pixels, 3, 2, 45))
+        assertNull(GateCodeDecoder.decodeLuminanceFrame(pixels, Int.MAX_VALUE, 2, 90))
     }
 }

@@ -1052,3 +1052,10 @@
 - `OpaclyApi.kt`, `NotificationSync.kt`, `DeviceConnectivity.kt`, `InboxState.kt` and `ParkingViewModel.kt` separate validated device internet, FastAPI readiness and actual inbox results. Read acknowledgements are individually confirmed. Session and biometric changes cancel requests.
 - `Screens.kt`, `NotificationInbox.kt` and the driver, owner and admin portals share status, unread badges and refresh actions. Added migration, HTTP, callback, session and Compose coverage.
 - FastAPI main at `f071169` supports `GET /ready` and outbound notifications. The backend still needs an authenticated cursor inbox and idempotent per-event read acknowledgement. Until then, the UI identifies unavailable sync and keeps device-only events separate.
+
+## 2026-12-24T09:16:21Z | Gate scanning and manual entry (#15)
+
+- `GateFrameAnalyzer.kt` and `GateCodeDecoder.kt` read cropped, padded luminance planes, handle quarter-turns and reject unrelated payloads. `GateCameraPreview.kt` owns each resumed session's analyzer, preview, display listener and worker.
+- `CameraPermission.kt` requests camera access on a tap and rechecks it on resume. `QrScannerScreen.kt` and `GateSubmissionGuard.kt` keep manual entry available and share a single verification attempt. A rejected QR requires explicit retry before the camera can resubmit it.
+- `Screens.kt` and `ParkingViewModel.kt` retain the booking and direction through same-driver revalidation, reject stale callbacks and keep the existing server check-in and check-out paths. No Room, TLS or dependency changes.
+- Added decoder, frame, lifecycle, Compose and ViewModel tests. `android-pr-tests.yml` also compiles `GateQrInstrumentationTest.kt`. Run it on Android and check actual lens focus, low light, permission prompts, rotation and backgrounding on a device.

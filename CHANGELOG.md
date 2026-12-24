@@ -256,3 +256,8 @@ Implement further security-layer updates including encrypted keystore integratio
 
 - All three portals show account-specific alerts and separate device connectivity from service and inbox status. The app identifies device-only notices while server inbox support is unavailable.
 - Room v7 preserves local notices and stores confirmed server events by account and remote ID. A failed refresh leaves cached events in place.
+
+## Unreleased | Gate scanner (#15)
+
+- QR scanning handles cropped and padded camera frames in all four orientations. Leaving the scanner releases its camera and analysis worker.
+- Drivers can enter a four-digit code without granting camera access. Both methods wait for server verification and guard against repeated submissions.
