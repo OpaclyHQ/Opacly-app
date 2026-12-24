@@ -2,17 +2,8 @@ package io.opacly.app.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -20,7 +11,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -37,7 +27,6 @@ import io.opacly.app.ui.driver.BookingSetupScreen
 import io.opacly.app.ui.driver.DriverPortal
 import io.opacly.app.ui.owner.OwnerPortal
 import io.opacly.app.ui.scanner.QrScannerScreen
-import io.opacly.app.ui.theme.InterFontFamily
 import io.opacly.app.ui.theme.OpaclyTheme
 import kotlinx.coroutines.launch
 
@@ -173,7 +162,6 @@ fun AppNavigation(
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val admin by viewModel.adminState.collectAsStateWithLifecycle()
     val announcement by viewModel.announcement.collectAsStateWithLifecycle()
-    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
 
     // Private routes belong only to the current verified principal. Never restore them from a Bundle.
     var selectedListingForBooking by remember(profile?.email, role) { mutableStateOf<ParkingListing?>(null) }
@@ -205,39 +193,8 @@ fun AppNavigation(
                 }
                 if (profile != null) {
                     AnnouncementBanner(policy, announcement?.takeIf { it.accountId == profile.email })
-                }
-                AnimatedVisibility(
-                    visible = !isOnline,
-                    enter = slideInVertically() + fadeIn(),
-                    exit = slideOutVertically() + fadeOut()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(colors.sysError)
-                            .padding(vertical = 6.dp, horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudOff,
-                                contentDescription = "Network Status",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Offline. Live actions require a connection.",
-                                fontFamily = InterFontFamily,
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
+                    val inbox by viewModel.inboxState.collectAsStateWithLifecycle()
+                    InboxStatusBanner(inbox, viewModel::refreshNotifications)
                 }
             }
         }

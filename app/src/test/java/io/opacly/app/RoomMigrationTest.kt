@@ -2,10 +2,13 @@ package io.opacly.app
 
 import android.app.Application
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
 import io.opacly.app.data.Booking
 import io.opacly.app.data.FacilityRecord
+import io.opacly.app.data.NotificationItem
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.WalletAccount
@@ -20,6 +23,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+
+// Versions 3 through 6 shared the same device-only notification schema.
+internal fun SQLiteDatabase.recreateLegacyNotifications() {
+    execSQL("DROP TABLE notifications")
+    execSQL("""CREATE TABLE notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, title TEXT NOT NULL,
+        message TEXT NOT NULL, timestamp INTEGER NOT NULL, isRead INTEGER NOT NULL,
+        accountId TEXT NOT NULL DEFAULT '')""")
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -39,7 +51,7 @@ class RoomMigrationTest {
         try {
             // Opening via Room runs the production migration and generated schema validation.
             val db = room.openHelper.writableDatabase
-            assertEquals(6, db.version)
+            assertEquals(7, db.version)
             val owner = "owner@example.test"
             val next = "next@example.test"
             val profile = requireNotNull(room.userProfileDao().getProfile(owner))
@@ -90,7 +102,7 @@ class RoomMigrationTest {
             }
         }.exceptionOrNull()
         val missingPath = generateSequence(failure) { it.cause }.any {
-            it.message.orEmpty().contains("migration from 1 to 6", ignoreCase = true)
+            it.message.orEmpty().contains("migration from 1 to 7", ignoreCase = true)
         }
         assertTrue("Expected a missing migration, got $failure", missingPath)
         context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
@@ -133,13 +145,13 @@ class RoomMigrationTest {
             db.bookingDao().insert(booking)
             db.walletDao().saveAccount(balance)
         }
-        // Only the new catalog differs between the v5 and v6 schemas.
         context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+            db.recreateLegacyNotifications()
             db.execSQL("DROP TABLE facility_catalog")
             db.version = 5
         }
         withDatabase { db ->
-            assertEquals(6, db.openHelper.writableDatabase.version)
+            assertEquals(7, db.openHelper.writableDatabase.version)
             val repo = ParkingRepository(db, owner)
             for (role in listOf("DRIVER", "OWNER", "ADMIN")) {
                 assertTrue(repo.facilityCatalog(role).first().isEmpty())
@@ -154,6 +166,91 @@ class RoomMigrationTest {
             assertEquals(listing, db.parkingDao().getById("7", owner))
             assertEquals(booking, db.bookingDao().confirmed(owner, 33))
             assertEquals(balance, db.walletDao().account(owner))
+        }
+    }
+
+    @Test
+    fun v6NoticesKeepLocalIdsAndReadStateWithoutClaimingServerIdentity() = runBlocking(Dispatchers.IO) {
+        val owner = facility.accountId
+        val local = listOf(
+            NotificationItem(8, "Recent", "Confirmed", 200, true, owner),
+            NotificationItem(7, "Earlier", "Cached", 100, false, owner)
+        )
+        withDatabase { it.facilityDao().save(listOf(facility)) }
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+            db.recreateLegacyNotifications()
+            db.execSQL("""INSERT INTO notifications VALUES
+                (7, 'Earlier', 'Cached', 100, 0, ?), (8, 'Recent', 'Confirmed', 200, 1, ?)""",
+                arrayOf(owner, owner))
+            db.version = 6
+        }
+        val remote = NotificationItem(title = "Server", message = "New", timestamp = 300,
+            accountId = owner, serverId = "7")
+        withDatabase { db ->
+            assertEquals(7, db.openHelper.writableDatabase.version)
+            val repo = ParkingRepository(db, owner)
+            assertEquals(listOf(facility), repo.facilityCatalog("OWNER").first())
+            assertEquals(local, repo.notifications.first())
+            repo.replaceRemoteNotifications(listOf(remote))
+            val duplicate = runCatching { db.notificationDao().insert(remote) }.exceptionOrNull()
+            assertTrue(duplicate is SQLiteConstraintException)
+            repo.confirmNotificationRead("7")
+        }
+        withDatabase { db ->
+            val repo = ParkingRepository(db, owner)
+            val restored = repo.notifications.first()
+            assertEquals(remote.copy(isRead = true), restored.first().copy(id = 0))
+            assertEquals(local, restored.drop(1))
+            repo.replaceRemoteNotifications(emptyList())
+            assertEquals(local, repo.notifications.first())
+        }
+    }
+
+    @Test
+    fun remoteSnapshotMaintainsAccountScopedReadsAndStableIdsAcrossRefreshes() = runBlocking(Dispatchers.IO) {
+        withDatabase { db ->
+            val owner = ParkingRepository(db, facility.accountId)
+            val other = ParkingRepository(db, "second@example.test")
+            val row = NotificationItem(title = "Account", message = "A", timestamp = 100,
+                accountId = owner.accountId, serverId = "event-a")
+            val second = row.copy(accountId = other.accountId, message = "B")
+            val next = row.copy(serverId = "event-b", timestamp = 200)
+            owner.replaceRemoteNotifications(listOf(next, row, row.copy(serverId = "expired")))
+            other.replaceRemoteNotifications(listOf(second))
+            val original = owner.notifications.first().single { it.serverId == "event-a" }
+            owner.markNotificationRead(original.id)
+            assertEquals(original, owner.notifications.first().single { it.id == original.id })
+            owner.confirmNotificationRead("event-a")
+            val updated = listOf(row.copy(title = "Revised"), next.copy(isRead = true))
+            repeat(2) { owner.replaceRemoteNotifications(updated) }
+            val current = owner.notifications.first()
+            assertEquals(listOf("event-b", "event-a"), current.map { it.serverId })
+            assertEquals(original.copy(title = "Revised", isRead = true), current.last())
+            assertTrue(current.first().isRead)
+            owner.replaceRemoteNotifications(emptyList())
+            assertTrue(owner.notifications.first().isEmpty())
+            assertEquals(second, other.notifications.first().single().copy(id = 0))
+        }
+    }
+
+    @Test
+    fun invalidAndInterruptedInboxSnapshotsLeaveEveryPriorRowIntact() = runBlocking(Dispatchers.IO) {
+        withDatabase { db ->
+            val repo = ParkingRepository(db, facility.accountId)
+            val row = NotificationItem(title = "Account", message = "Cached", timestamp = 100,
+                accountId = repo.accountId, serverId = "event")
+            repo.replaceRemoteNotifications(listOf(row, row.copy(serverId = "keep")))
+            val before = repo.notifications.first()
+            for (bad in listOf(row, row.copy(serverId = null), row.copy(serverId = " "),
+                row.copy(serverId = "other", accountId = "other@example.test"), row.copy(id = 1, serverId = "x"))) {
+                val error = runCatching { repo.replaceRemoteNotifications(listOf(row, bad)) }.exceptionOrNull()
+                assertTrue(error is IllegalArgumentException)
+            }
+            db.openHelper.writableDatabase.execSQL("""CREATE TRIGGER stop_inbox BEFORE INSERT ON notifications
+                WHEN NEW.serverId = 'broken' BEGIN SELECT RAISE(ABORT, 'interrupted refresh'); END""")
+            val partial = listOf(row.copy(isRead = true), row.copy(serverId = "new"), row.copy(serverId = "broken"))
+            assertTrue(runCatching { repo.replaceRemoteNotifications(partial) }.isFailure)
+            assertEquals(before, repo.notifications.first())
         }
     }
 

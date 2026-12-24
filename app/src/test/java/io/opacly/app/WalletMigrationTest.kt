@@ -69,6 +69,7 @@ class WalletMigrationTest {
         }
         app.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
             db.recreateLegacyWalletTables()
+            db.recreateLegacyNotifications()
             db.execSQL("""INSERT INTO wallet_transactions VALUES
                 (3, 77.75, 'CREDIT', 'Legacy', 21, ?),
                 (-3, 3.50, 'DEBIT', 'Prior confirmation', 20, ?),
@@ -76,7 +77,7 @@ class WalletMigrationTest {
             db.version = 4
         }
         withDatabase { db ->
-            assertEquals(6, db.openHelper.writableDatabase.version)
+            assertEquals(7, db.openHelper.writableDatabase.version)
             assertEquals(profile, db.userProfileDao().getProfile(driver))
             assertEquals(booking, db.bookingDao().attempt(driver, booking.action))
             val dao = db.walletDao()

@@ -49,9 +49,10 @@ class BookingMigrationTest {
                 db.userProfileDao().saveProfile(driver)
                 db.userProfileDao().saveProfile(other)
             }
-            // Recreate the v3 tables modified by the v4 booking and v5 wallet migrations.
+            // Recreate the v3 tables modified by booking, wallet and notification migrations.
             app.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
                 db.recreateLegacyWalletTables()
+                db.recreateLegacyNotifications()
                 db.execSQL("DROP TABLE booking_attempts")
                 db.execSQL("DROP TABLE bookings")
                 db.execSQL(

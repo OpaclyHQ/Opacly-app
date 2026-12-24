@@ -144,14 +144,18 @@ data class WalletTransaction(
     val status: String? = null
 )
 
-@Entity(tableName = "notifications")
+@Entity(
+    tableName = "notifications",
+    indices = [Index(value = ["accountId", "serverId"], unique = true)]
+)
 data class NotificationItem(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val message: String,
     val timestamp: Long = System.currentTimeMillis(),
     val isRead: Boolean = false,
-    @ColumnInfo(defaultValue = "''") val accountId: String = ""
+    @ColumnInfo(defaultValue = "''") val accountId: String = "",
+    val serverId: String? = null
 )
 
 @Entity(tableName = "user_profile")
@@ -300,14 +304,26 @@ interface WalletDao {
 
 @Dao
 interface NotificationDao {
-    @Query("SELECT * FROM notifications WHERE accountId = :accountId ORDER BY id DESC")
+    @Query("SELECT * FROM notifications WHERE accountId = :accountId ORDER BY timestamp DESC, id DESC")
     fun getAll(accountId: String): Flow<List<NotificationItem>>
+
+    @Query("SELECT * FROM notifications WHERE accountId = :accountId AND serverId IS NOT NULL")
+    suspend fun remote(accountId: String): List<NotificationItem>
 
     @Insert
     suspend fun insert(notification: NotificationItem)
 
-    @Query("UPDATE notifications SET isRead = 1 WHERE id = :id AND accountId = :accountId")
+    @Update
+    suspend fun update(notification: NotificationItem)
+
+    @Query("DELETE FROM notifications WHERE accountId = :accountId AND serverId = :serverId")
+    suspend fun remove(accountId: String, serverId: String)
+
+    @Query("UPDATE notifications SET isRead = 1 WHERE id = :id AND accountId = :accountId AND serverId IS NULL")
     suspend fun markAsRead(id: Long, accountId: String)
+
+    @Query("UPDATE notifications SET isRead = 1 WHERE accountId = :accountId AND serverId = :serverId")
+    suspend fun confirmRead(accountId: String, serverId: String): Int
 }
 
 @Dao
@@ -342,7 +358,7 @@ interface UserProfileDao {
         NotificationItem::class,
         UserProfile::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -350,6 +366,7 @@ abstract class AppDatabase : RoomDatabase() {
     internal val bookingSyncLock = Mutex()
     internal val facilitySyncLock = Mutex()
     internal val vehicleSyncLock = Mutex()
+    internal val notificationSyncLock = Mutex()
 
     companion object {
         // V2 had no owner for these rows, even when just one profile remains.
@@ -429,9 +446,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Existing IDs are device-local. NULL keeps them out of remote refresh and PATCH.
+                db.execSQL("ALTER TABLE notifications ADD COLUMN serverId TEXT")
+                db.execSQL("""CREATE UNIQUE INDEX index_notifications_accountId_serverId
+                    ON notifications(accountId, serverId)""")
+            }
+        }
+
         internal fun open(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
 
         @Volatile private var instance: AppDatabase? = null

@@ -3,13 +3,9 @@ package io.opacly.app.ui
 // [SPEC VERIFIED: /.app/app_user_flows.md - Customer Booking, Vendor Check-in, Role-Based Flow Management]
 // [SPEC VERIFIED: /.app/app_feature_flags.md - Feature Flags Resolution and Payout/Portal Gateways]
 // [SPEC VERIFIED: /.app/app_error_handling.md - Network Recovery & User-friendly Mapped Errors]
-// [SPEC VERIFIED: /.app/app_loading_empty_offline.md - Offline Detection, SQLite Cache Sync Queue]
+// [SPEC VERIFIED: /.app/app_loading_empty_offline.md - Cached reads and network recovery]
 import android.app.Application
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,6 +22,9 @@ import io.opacly.app.data.network.AuthMeResponse
 import io.opacly.app.data.network.BookingApi
 import io.opacly.app.data.network.ChangeFacility
 import io.opacly.app.data.network.CreateFacility
+import io.opacly.app.data.network.DeviceConnection
+import io.opacly.app.data.network.NotificationApi
+import io.opacly.app.data.network.deviceConnectivity
 import io.opacly.app.data.network.FacilityApi
 import io.opacly.app.data.network.WalletApi
 import io.opacly.app.data.network.CreateVehicleRequest
@@ -142,6 +141,8 @@ class ParkingViewModel internal constructor(
     private val walletApiFactory: (() -> WalletApi)? = null,
     private val facilityApiFactory: (() -> FacilityApi)? = null,
     private val vehicleApiFactory: (() -> VehicleApi)? = null,
+    private val notificationApiFactory: (() -> NotificationApi)? = null,
+    connectivity: Flow<DeviceConnection> = deviceConnectivity(application),
     private val verifySession: suspend () -> Response<AuthMeResponse>? = {
         platformApiFactory?.let { initializeApi(it) }?.getMe()
     },
@@ -172,6 +173,7 @@ class ParkingViewModel internal constructor(
         walletApiFactory = { RetrofitClient.getWalletApi(application) },
         facilityApiFactory = { RetrofitClient.getFacilityApi(application) },
         vehicleApiFactory = { RetrofitClient.getPlatformApi(application) },
+        notificationApiFactory = { RetrofitClient.getPlatformApi(application) },
         chat = { prompt, instruction, mode ->
             requestPlatformChat(application, prompt, instruction, mode)
         }
@@ -244,10 +246,13 @@ class ParkingViewModel internal constructor(
     private val _mutationError = MutableStateFlow<String?>(null)
     val mutationError = _mutationError.asStateFlow()
 
-    // Network connectivity monitoring state
-    private val _isOnline = MutableStateFlow(true)
-    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    // Device connectivity is a prerequisite for sync, not proof of server readiness.
+    private val connection = connectivity.stateIn(viewModelScope, SharingStarted.Eagerly, DeviceConnection.UNKNOWN)
+    val isOnline: StateFlow<Boolean> = connection.map { it == DeviceConnection.ONLINE }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val _inboxState = MutableStateFlow(InboxState())
+    internal val inboxState = _inboxState.asStateFlow()
+    private var inboxRequest: Job? = null
 
     // Theme state (persisted across restarts; defaults to Light editorial mode)
     private val _isDarkMode = MutableStateFlow(uiPrefs.getBoolean("dark_mode", false))
@@ -278,10 +283,8 @@ class ParkingViewModel internal constructor(
     val adminUsersLoading = admin.directoryLoading
     val adminUsersError = admin.directoryError
 
-    // Unread notification badge count
-    val unreadNotificationCount: StateFlow<Int> = _notifications
-        .map { items -> items.count { !it.isRead } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    private val _unreadNotificationCount = MutableStateFlow(0)
+    val unreadNotificationCount = _unreadNotificationCount.asStateFlow()
 
     // Gemini Chat & AI Pricing state
     private val initialMessages =
@@ -305,7 +308,6 @@ class ParkingViewModel internal constructor(
     private var geocodeJob: Job? = null
 
     init {
-        monitorNetwork()
         checkSavedSession()
     }
 
@@ -494,7 +496,10 @@ class ParkingViewModel internal constructor(
         _vehicleState.value = VehicleState()
         pendingRegistration = null
         _walletTransactions.value = emptyList()
+        inboxRequest = null
+        _inboxState.value = InboxState()
         _notifications.value = emptyList()
+        _unreadNotificationCount.value = 0
         admin.reset()
         _announcement.value = null
         _chatMessages.value = initialMessages
@@ -573,6 +578,7 @@ class ParkingViewModel internal constructor(
             }
         }
         fetchFeatureFlags()
+        observeInbox(profile.role)
         if (vehicleApiFactory != null && profile.role == "DRIVER") {
             refreshVehicles()
             sessionScope.launch {
@@ -634,42 +640,37 @@ class ParkingViewModel internal constructor(
         sessionScope.launch { action(repository) }
     }
 
-    private fun monitorNetwork() {
-        try {
-            val connectivityManager = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-
-            val activeNetwork = connectivityManager.activeNetwork
-            val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
-            _isOnline.value = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-
-            val request = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                .build()
-
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    val caps = connectivityManager.getNetworkCapabilities(network)
-                    _isOnline.value = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
-                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    private fun observeInbox(role: String) {
+        sessionScope.launch {
+            notifications.collect { items ->
+                ensureActive()
+                _unreadNotificationCount.value = items.count { !it.isRead }
+            }
+        }
+        sessionScope.launch {
+            combine(sessionStatus, biometricState, connection) { status, lock, device ->
+                device.takeIf { !lock.locked && status.authorizedRole() == role }
+            }.distinctUntilChanged().collect { device ->
+                ensureActive()
+                inboxRequest?.cancel()
+                _inboxState.value = when (device) {
+                    DeviceConnection.UNKNOWN -> InboxState(InboxStatus.UNKNOWN)
+                    DeviceConnection.OFFLINE -> InboxState(InboxStatus.OFFLINE)
+                    else -> InboxState()
                 }
-
-                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                    _isOnline.value = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                }
-
-                override fun onLost(network: Network) {
-                    val remaining = connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
-                    _isOnline.value = remaining?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
-                        remaining.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (device == DeviceConnection.ONLINE) refreshNotifications()
+            }
+        }
+        // Check again while the verified portal is visible, even if the device
+        // stayed connected throughout a backend outage. Never replay a PATCH.
+        sessionScope.launch {
+            _inboxState.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { visible ->
+                if (!visible) return@collectLatest
+                while (true) {
+                    delay(60_000)
+                    refreshNotifications()
                 }
             }
-            this.networkCallback = callback
-            connectivityManager.registerNetworkCallback(request, callback)
-        } catch (_: Throwable) {
-            _isOnline.value = true
         }
     }
 
@@ -678,14 +679,6 @@ class ParkingViewModel internal constructor(
         upiPollingJob?.cancel()
         geocodeJob?.cancel()
         chatJob?.cancel()
-        networkCallback?.let { callback ->
-            try {
-                val connectivityManager = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-                connectivityManager.unregisterNetworkCallback(callback)
-            } catch (e: Exception) {
-                // Ignore if already unregistered or if connectivity service is unavailable
-            }
-        }
     }
 
     // --- Actions ---
@@ -926,12 +919,48 @@ class ParkingViewModel internal constructor(
         return false
     }
 
-    fun markNotificationRead(id: Long) {
-        withAccount { repository ->
-            repository.markNotificationRead(id)
-            val platform = platformService
-            if (platform != null && _isOnline.value && !isUsingMockBackend.value) {
-                runCatching { platform.markNotificationRead(id.toString()) }
+    internal fun refreshNotifications() = requestInbox()
+
+    fun markNotificationRead(id: Long) = requestInbox(notifications.value.filter { it.id == id })
+
+    internal fun markAllNotificationsRead() = requestInbox(notifications.value)
+
+    // A null selection means refresh. An empty selection never becomes a bulk write.
+    private fun requestInbox(selection: List<NotificationItem>? = null) {
+        val repository = activeRepository ?: return
+        val role = sessionStatus.value.authorizedRole() ?: return
+        val before = inboxState.value
+        if (!canAccessPortal(role) || before.busy) return
+        val rows = selection.orEmpty().filter { it.accountId == repository.accountId && !it.isRead }
+        if (selection != null && rows.isEmpty()) return
+        val remote = selection == null || rows.any { it.serverId != null }
+        if (remote && (notificationApiFactory == null || connection.value != DeviceConnection.ONLINE)) return
+        if (remote && selection != null && before.status !in setOf(InboxStatus.SYNCED, InboxStatus.FAILED)) return
+        val request = before.copy(refreshing = selection == null, pending = rows.map { it.id }.toSet(), error = null)
+        if (!_inboxState.compareAndSet(before, request)) return
+        inboxRequest = sessionScope.launch {
+            fun authorized() = activeRepository === repository && canAccessPortal(role) &&
+                (!remote || connection.value == DeviceConnection.ONLINE)
+            try {
+                if (!remote) {
+                    for (row in rows) {
+                        ensureActive()
+                        if (!authorized()) return@launch
+                        repository.markNotificationRead(row.id)
+                    }
+                } else {
+                    val client = initializeApi(requireNotNull(notificationApiFactory))
+                    val sync = NotificationSync(repository, client, verifySession, role, ::authorized)
+                    withContext(Dispatchers.IO) {
+                        if (selection != null) sync.markRead(request.pending)
+                        // A retry after a sync error needs a full snapshot before showing "synced".
+                        if (selection == null || before.status != InboxStatus.SYNCED) sync.refresh()
+                    }
+                }
+                ensureActive()
+                if (authorized()) _inboxState.value = if (remote) InboxState(InboxStatus.SYNCED) else before
+            } catch (error: Exception) {
+                if (!handleSessionFailure(error) && authorized()) _inboxState.value = request.failed(error)
             }
         }
     }

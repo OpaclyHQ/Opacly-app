@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.network.AdminUserItem
 import io.opacly.app.data.network.FeatureFlag
+import io.opacly.app.ui.NotificationInbox
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.components.OpaclyLogo
@@ -74,12 +75,14 @@ fun AdminPortal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OpaclyLogo(
+                        modifier = Modifier.weight(1f),
                         size = OpaclyLogoSize.XS,
                         framed = true,
                         showWordmark = true,
                         subtitle = "Admin Console"
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        NotificationInbox(viewModel, profile.email)
                         ThemeToggle(isDarkMode = isDarkMode, onToggle = { viewModel.setDarkMode(it) })
                         IconButton(onClick = { viewModel.logOut { onLogOut() } }) {
                             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign Out", tint = colors.sysError)

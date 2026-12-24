@@ -1045,3 +1045,10 @@
 - `VehicleSync.kt`, `OpaclyApi.kt`, `RetrofitClient.kt`, `Database.kt` and `ParkingRepository.kt` validate driver identity, active registrations and registration responses before replacing a single account's Room snapshot. The schema remains v6.
 - `ParkingViewModel.kt`, `DriverProfileScreen.kt`, `DriverBookingsAndSetup.kt` and `BookingVehiclePicker.kt` use server IDs, explicit submission results and a fresh check at checkout. `BookingSync.kt` and `BookingCache.kt` bind retries to the same vehicle and user in the existing pending request payload. Previous plate-only requests can still reconcile.
 - Added HTTP, Room, ViewModel, replay and Compose tests. Backend main at `f071169` has no garage routes or vehicle validation during booking. The server must provide authenticated registration, an active inventory, deletion checks and atomic booking ownership enforcement before new bookings can proceed.
+
+## 2026-12-24T04:11:40Z | Notification inbox and connectivity (#14)
+
+- `Database.kt` and `ParkingRepository.kt` migrate v6 to v7 with a nullable server ID unique within each account. Existing notices stay device-only. Complete snapshots expire missing remote rows and preserve prior confirmed reads.
+- `OpaclyApi.kt`, `NotificationSync.kt`, `DeviceConnectivity.kt`, `InboxState.kt` and `ParkingViewModel.kt` separate validated device internet, FastAPI readiness and actual inbox results. Read acknowledgements are individually confirmed. Session and biometric changes cancel requests.
+- `Screens.kt`, `NotificationInbox.kt` and the driver, owner and admin portals share status, unread badges and refresh actions. Added migration, HTTP, callback, session and Compose coverage.
+- FastAPI main at `f071169` supports `GET /ready` and outbound notifications. The backend still needs an authenticated cursor inbox and idempotent per-event read acknowledgement. Until then, the UI identifies unavailable sync and keeps device-only events separate.

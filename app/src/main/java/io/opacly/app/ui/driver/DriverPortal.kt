@@ -18,8 +18,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -46,17 +44,15 @@ import com.google.android.gms.location.Priority
 import io.opacly.app.MapplsInitializer
 import io.opacly.app.R
 import io.opacly.app.data.Booking
-import io.opacly.app.data.NotificationItem
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.ui.FeaturePolicy
+import io.opacly.app.ui.NotificationInbox
 import io.opacly.app.ui.ParkingViewModel
-import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.components.OpaclyLogo
 import io.opacly.app.ui.components.OpaclyLogoSize
 import io.opacly.app.ui.components.ThemeToggle
 import io.opacly.app.ui.theme.*
 import io.opacly.app.ui.verifiedPortalProfile
-import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.*
 
@@ -87,9 +83,6 @@ fun DriverPortal(
     val profile = viewModel.verifiedPortalProfile("DRIVER") ?: return
     val colors = OpaclyTheme.colors
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
-    val notifications by viewModel.notifications.collectAsStateWithLifecycle()
-    val unreadCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
-    var showNotificationsSheet by remember { mutableStateOf(false) }
 
     MutationFeedback(viewModel)
     Scaffold(
@@ -107,6 +100,7 @@ fun DriverPortal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OpaclyLogo(
+                        modifier = Modifier.weight(1f),
                         size = OpaclyLogoSize.XS,
                         framed = true,
                         showWordmark = true,
@@ -116,26 +110,7 @@ fun DriverPortal(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BadgedBox(
-                            badge = {
-                                if (unreadCount > 0) {
-                                    Badge(containerColor = colors.sysError, contentColor = Color.White) {
-                                        Text("$unreadCount", fontSize = 10.sp)
-                                    }
-                                }
-                            }
-                        ) {
-                            IconButton(
-                                onClick = { showNotificationsSheet = true },
-                                modifier = Modifier.testTag("notifications_inbox_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Notifications,
-                                    contentDescription = "Notifications",
-                                    tint = colors.textPrimary
-                                )
-                            }
-                        }
+                        NotificationInbox(viewModel, profile.email)
                         ThemeToggle(
                             isDarkMode = isDarkMode,
                             onToggle = { viewModel.setDarkMode(it) }
@@ -226,102 +201,6 @@ fun DriverPortal(
             }
         }
     }
-
-    if (showNotificationsSheet) {
-        NotificationsInboxDialog(
-            notifications = notifications,
-            onMarkRead = viewModel::markNotificationRead,
-            onDismiss = { showNotificationsSheet = false }
-        )
-    }
-}
-
-@Composable
-private fun NotificationsInboxDialog(
-    notifications: List<NotificationItem>,
-    onMarkRead: (Long) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val colors = OpaclyTheme.colors
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colors.surfaceDefault,
-        shape = OpaclyShapes.CardShapeLarge,
-        title = {
-            Text(
-                text = "Notifications (${notifications.count { !it.isRead }} unread)",
-                fontFamily = GeistFontFamily,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary
-            )
-        },
-        text = {
-            if (notifications.isEmpty()) {
-                Text(
-                    text = "No notifications yet.",
-                    fontFamily = InterFontFamily,
-                    fontSize = 13.sp,
-                    color = colors.textSecondary
-                )
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.heightIn(max = 360.dp)
-                ) {
-                    items(notifications, key = { it.id }) { item ->
-                        GlassCard(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { if (!item.isRead) onMarkRead(item.id) }
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = item.title,
-                                    fontFamily = GeistFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = if (item.isRead) colors.textSecondary else colors.textPrimary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (!item.isRead) {
-                                    Text(
-                                        text = "NEW",
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.interactiveDefault
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = item.message,
-                                fontFamily = InterFontFamily,
-                                fontSize = 12.sp,
-                                color = colors.textSecondary
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date(item.timestamp)),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.sp,
-                                color = colors.textSecondary
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", fontFamily = InterFontFamily, color = colors.interactiveDefault)
-            }
-        }
-    )
 }
 
 private fun slotDrawableFor(listing: ParkingListing): Int {

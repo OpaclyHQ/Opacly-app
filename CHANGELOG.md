@@ -251,3 +251,8 @@ Implement further security-layer updates including encrypted keystore integratio
 - **Network Callback Cleanup**: Added a persistent `networkCallback` property of type `ConnectivityManager.NetworkCallback?` to `ParkingViewModel.kt`.
 - **ViewModel Lifecycle Security**: Overrode `onCleared()` in `ParkingViewModel` to explicitly unregister the active `networkCallback` via the system connectivity service, resolving a memory leak risk where network callbacks could persist after the UI/ViewModel was destroyed.
 - **Detailed Platform README**: Created the primary `/README.md` detailing the multi-role ecosystem (Drivers, Owners, Admins), local database caching (Room schemas), Gemini model integrations, visual themes, and test environments.
+
+## Unreleased | Notification inbox (#14)
+
+- All three portals show account-specific alerts and separate device connectivity from service and inbox status. The app identifies device-only notices while server inbox support is unavailable.
+- Room v7 preserves local notices and stores confirmed server events by account and remote ID. A failed refresh leaves cached events in place.
