@@ -222,6 +222,9 @@ class ParkingViewModel internal constructor(
     private val _facilities = MutableStateFlow(FacilityState())
     internal val facilities = _facilities.asStateFlow()
     private var facilityRows = emptyMap<String, FacilityRecord>()
+    // Keep only the in-memory scanner target across same-account revalidation.
+    private val _gateTarget = MutableStateFlow<GateTarget?>(null)
+    internal val gateTarget = _gateTarget.asStateFlow()
     private val _bookings = MutableStateFlow<List<Booking>>(emptyList())
     val bookings = _bookings.asStateFlow()
     private val _vehicles = MutableStateFlow<List<Vehicle>>(emptyList())
@@ -450,6 +453,7 @@ class ParkingViewModel internal constructor(
     }
 
     private fun finishSignedOut(message: String? = null, retry: Boolean = false) {
+        closeGate()
         biometrics.bind(null, enabled = false)
         _authError.value = message
         _canRetrySession.value = retry
@@ -471,7 +475,10 @@ class ParkingViewModel internal constructor(
         sessionScope.cancel()
         sessionScope = newSessionScope()
         activeRepository = null
-        if (!preserveGate) biometrics.bind(null, enabled = false)
+        if (!preserveGate) {
+            closeGate()
+            biometrics.bind(null, enabled = false)
+        }
         _sessionFailure.value = null
         _sessionStatus.value = if (preserveGate) SessionStatus.Restoring else SessionStatus.SignedOut
         _allowedRoles.value = emptySet()
@@ -520,6 +527,7 @@ class ParkingViewModel internal constructor(
     }
 
     private suspend fun activate(profile: UserProfile) {
+        if (profile.role != "DRIVER") closeGate()
         val repository = ParkingRepository(database, profile.email)
         // Wait for Room's first account snapshots. An immediate write after login must not
         // race observer registration or leave the UI showing an initial empty list.
@@ -1460,6 +1468,39 @@ class ParkingViewModel internal constructor(
                 onComplete(localId)
             } else if (activeRepository === repository) _mutationError.value?.let(onError)
         }
+    }
+
+    internal fun openGate(booking: Booking, entry: Boolean) {
+        val target = GateTarget(booking.id, booking.serverId ?: return, entry)
+        if (booking.accountId == userProfile.value?.email && canVerify(target)) _gateTarget.value = target
+    }
+
+    internal fun closeGate() {
+        _gateTarget.value = null
+    }
+
+    private fun canVerify(target: GateTarget): Boolean {
+        if (!canAccessPortal("DRIVER")) return false
+        val account = userProfile.value?.email ?: return false
+        val expected = if (target.entry) "PENDING" else "ACTIVE"
+        return bookings.value.any {
+            it.id == target.bookingId && it.serverId == target.serverId && it.accountId == account &&
+                it.status == expected && it.paymentStatus == "paid"
+        }
+    }
+
+    // Manual and camera proofs must both take the existing authenticated booking path.
+    internal suspend fun verifyGate(target: GateTarget, code: String): String? {
+        if (gateTarget.value !== target || !canVerify(target)) {
+            return "This pass is unavailable. Go back and refresh your bookings."
+        }
+        if (mutationPending.value) return "A request is already in progress. Wait and retry."
+        val repository = activeRepository
+        clearMutationError()
+        val accepted = if (target.entry) checkInVehicle(target.bookingId, code)
+            else checkOutVehicle(target.bookingId, code)
+        if (repository !== activeRepository || !canAccessPortal("DRIVER")) return "Sign in and unlock your account."
+        return if (accepted) null else mutationError.value ?: "Verification failed. Request a fresh code and retry."
     }
 
     private suspend fun submitGate(bookingId: Long, action: BookingAction, proof: String): Boolean {
