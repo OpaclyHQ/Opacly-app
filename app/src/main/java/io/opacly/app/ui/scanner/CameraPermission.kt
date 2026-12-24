@@ -55,7 +55,7 @@ internal fun rememberCameraPermission(): CameraPermission {
         if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) check()
     }
     // Re-read grants on every foreground entry, including returns from Settings.
-    LifecycleResumeEffect(owner) {
+    LifecycleResumeEffect(context, lifecycleOwner = owner) {
         check()
         onPauseOrDispose { access = CameraAccess.PAUSED }
     }
