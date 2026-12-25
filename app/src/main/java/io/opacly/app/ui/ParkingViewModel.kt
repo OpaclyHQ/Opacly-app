@@ -228,6 +228,9 @@ class ParkingViewModel internal constructor(
     val geocodeResults: StateFlow<List<GeocodePlace>> = _geocodeResults.asStateFlow()
     private var geocodeJob: Job? = null
 
+    private val _backendHealth = MutableStateFlow<String?>(null)
+    val backendHealth: StateFlow<String?> = _backendHealth.asStateFlow()
+
     init {
         monitorNetwork()
         checkSavedSession()
@@ -877,6 +880,27 @@ class ParkingViewModel internal constructor(
 
     fun fetchAdminUsers() = admin.fetchUsers()
 
+    fun checkBackendHealth() {
+        val platform = platformService ?: return
+        sessionScope.launch {
+            try {
+                val resp = withContext(Dispatchers.IO) { platform.getHealth() }
+                ensureActive()
+                val body = resp.body()
+                _backendHealth.value = if (resp.isSuccessful && body != null) {
+                    body.overall_status.takeIf { it.isNotBlank() && it != "unknown" }
+                        ?: body.status.ifBlank { "ok" }
+                } else {
+                    "degraded (${resp.code()})"
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Exception) {
+                _backendHealth.value = "unreachable"
+            }
+        }
+    }
+
     fun updateFeatureFlag(name: String, value: Boolean, onComplete: (Boolean) -> Unit = {}) {
         admin.updateFlag(name, value, onComplete)
     }
@@ -1085,7 +1109,8 @@ class ParkingViewModel internal constructor(
                     return@launch
                 }
                 val response = client.createUpiOrder(
-                    CreateUpiOrderRequest(
+                    idempotencyKey = UUID.randomUUID().toString(),
+                    request = CreateUpiOrderRequest(
                         amount = amount,
                         customer_name = profile?.name,
                         customer_email = profile?.email,

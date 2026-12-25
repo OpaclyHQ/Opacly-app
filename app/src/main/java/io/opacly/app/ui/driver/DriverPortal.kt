@@ -217,7 +217,12 @@ fun DriverPortal(
                         onSearchQueryChange = onSearchQueryChange,
                         onBookListing = onBookListing
                     )
-                    1 -> DriverBookingsScreen(viewModel, onScanEntry, onScanExit)
+                    1 -> DriverBookingsScreen(
+                        viewModel = viewModel,
+                        onScanEntry = onScanEntry,
+                        onScanExit = onScanExit,
+                        onExploreClick = { onSelectTab(0) }
+                    )
                     2 -> DriverWalletScreen(viewModel)
                     3 -> DriverAiScreen(viewModel)
                     4 -> DriverProfileScreen(viewModel, onLogOut)

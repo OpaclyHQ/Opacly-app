@@ -82,7 +82,8 @@ object TlsSecurityConfig {
         connectTimeoutSeconds: Long = 15L,
         readTimeoutSeconds: Long = 15L,
         writeTimeoutSeconds: Long = 15L,
-        debugBaseUrl: String? = null
+        debugBaseUrl: String? = null,
+        callTimeoutSeconds: Long = connectTimeoutSeconds + readTimeoutSeconds
     ): OkHttpClient.Builder = initializeApi {
         check(installConscryptProvider())
         val provider = Security.getProviders().firstOrNull()?.takeIf { it.name == CONSCRYPT_PROVIDER_NAME }
@@ -101,6 +102,7 @@ object TlsSecurityConfig {
             .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
             .writeTimeout(writeTimeoutSeconds, TimeUnit.SECONDS)
+            .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
             .connectionSpecs(specs)
 
         configureTls(builder, provider, cachedPlatformTrustManager)
@@ -120,12 +122,14 @@ object TlsSecurityConfig {
     fun createSecureOkHttpClient(
         connectTimeoutSeconds: Long = 15L,
         readTimeoutSeconds: Long = 15L,
-        writeTimeoutSeconds: Long = 15L
+        writeTimeoutSeconds: Long = 15L,
+        callTimeoutSeconds: Long = connectTimeoutSeconds + readTimeoutSeconds
     ): OkHttpClient {
         return newSecureOkHttpClientBuilder(
             connectTimeoutSeconds = connectTimeoutSeconds,
             readTimeoutSeconds = readTimeoutSeconds,
-            writeTimeoutSeconds = writeTimeoutSeconds
+            writeTimeoutSeconds = writeTimeoutSeconds,
+            callTimeoutSeconds = callTimeoutSeconds
         ).build()
     }
 

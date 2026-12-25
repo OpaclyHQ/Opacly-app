@@ -16,6 +16,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -184,6 +187,41 @@ fun OwnerPortal(
                     if ("DRIVER" in allowedRoles) {
                         TextButton(onClick = { viewModel.switchRole("DRIVER") }) {
                             Text("Switch to Driver", fontFamily = InterFontFamily, color = colors.interactiveDefault)
+                        }
+                    }
+                }
+            }
+
+            if (listings.isEmpty()) {
+                item {
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "No parking facilities yet",
+                                fontFamily = GeistFontFamily,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Add your first parking lot to start accepting bookings.",
+                                fontFamily = InterFontFamily,
+                                fontSize = 12.sp,
+                                color = colors.textSecondary
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            GlassButton(
+                                text = "Add Parking Facility",
+                                onClick = { showAddDialog = true },
+                                containerColor = colors.brandPurple,
+                                contentColor = colors.brandChartreuse
+                            )
                         }
                     }
                 }
@@ -374,7 +412,13 @@ fun OwnerPortal(
                         singleLine = true
                     )
                     addDialogError?.let { err ->
-                        Text(err, fontFamily = InterFontFamily, fontSize = 12.sp, color = colors.sysError)
+                        Text(
+                            err,
+                            fontFamily = InterFontFamily,
+                            fontSize = 12.sp,
+                            color = colors.sysError,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }
+                        )
                     }
                 }
             },

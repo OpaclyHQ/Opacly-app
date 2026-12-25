@@ -252,46 +252,72 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
         )
         Spacer(modifier = Modifier.height(8.dp))
 
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(transactions, key = { it.id }) { tx ->
-                val formattedAmount = String.format(Locale.US, "%.2f", tx.amount)
-                val (displayAmount, amountColor) = when (tx.type) {
-                    "CREDIT" -> "+₹$formattedAmount" to colors.sysSuccess
-                    "ESCROW_RELEASE" -> "SETTLED ₹$formattedAmount" to colors.textSecondary
-                    else -> "-₹$formattedAmount" to colors.sysError
+        if (transactions.isEmpty()) {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "No wallet transactions yet",
+                        fontFamily = GeistFontFamily,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Use Pay via UPI above to add funds for bookings.",
+                        fontFamily = InterFontFamily,
+                        fontSize = 12.sp,
+                        color = colors.textSecondary
+                    )
                 }
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(transactions, key = { it.id }) { tx ->
+                    val formattedAmount = String.format(Locale.US, "%.2f", tx.amount)
+                    val (displayAmount, amountColor) = when (tx.type) {
+                        "CREDIT" -> "+₹$formattedAmount" to colors.sysSuccess
+                        "ESCROW_RELEASE" -> "SETTLED ₹$formattedAmount" to colors.textSecondary
+                        else -> "-₹$formattedAmount" to colors.sysError
+                    }
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tx.description,
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.sp,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date(tx.timestamp)),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    color = colors.textSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = tx.description,
-                                fontFamily = InterFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 13.sp,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date(tx.timestamp)),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.sp,
-                                color = colors.textSecondary
+                                text = displayAmount,
+                                fontFamily = GeistFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = amountColor
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = displayAmount,
-                            fontFamily = GeistFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = amountColor
-                        )
                     }
                 }
             }

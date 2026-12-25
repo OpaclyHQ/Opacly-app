@@ -239,3 +239,40 @@ fun ThemeToggle(
         }
     }
 }
+
+/**
+ * SkeletonCard: Pulsing placeholder shown during initial async fetches without layout jitter.
+ */
+@Composable
+fun SkeletonCard(
+    modifier: Modifier = Modifier,
+    lines: Int = 2
+) {
+    val colors = OpaclyTheme.colors
+    val infiniteTransition = rememberInfiniteTransition(label = "SkeletonPulse")
+    val alpha by infiniteTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "SkeletonAlpha"
+    )
+    val placeholderColor = colors.borderDefault.copy(alpha = alpha)
+
+    GlassCard(modifier = modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            repeat(lines.coerceAtLeast(1)) { idx ->
+                val widthFraction = if (idx == 0) 0.55f else 0.85f
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(widthFraction)
+                        .height(if (idx == 0) 14.dp else 11.dp)
+                        .clip(OpaclyShapes.BadgeShape)
+                        .background(placeholderColor)
+                )
+            }
+        }
+    }
+}

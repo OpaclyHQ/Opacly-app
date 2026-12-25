@@ -33,3 +33,40 @@
 # OkHttp TLS & Conscrypt platform reflection guards
 -dontwarn okhttp3.internal.platform.**
 -dontwarn org.bouncycastle.**
+
+# Preserve stack trace metadata for crash reporting
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
+# Retrofit & annotations
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,AnnotationDefault
+-keepclassmembers,allowshrinking,allowobfuscation interface * {
+    @retrofit2.http.* <methods>;
+}
+-keep @io.opacly.app.data.network.RequiresSession interface * { *; }
+-dontwarn retrofit2.**
+
+# Moshi codegen & DTO adapters
+-keepclassmembers class * {
+    @com.squareup.moshi.FromJson <methods>;
+    @com.squareup.moshi.ToJson <methods>;
+}
+-keep @com.squareup.moshi.JsonClass class * { *; }
+-keep class **JsonAdapter { *; }
+
+# Room database & entities
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+
+# ZXing barcode decoding
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**
+
+# Mappls SDK
+-keep class com.mappls.** { *; }
+-dontwarn com.mappls.**
+
+# Firebase
+-keep class com.google.firebase.** { *; }
+-dontwarn com.google.firebase.**

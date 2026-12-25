@@ -399,7 +399,8 @@ internal fun ReservationPaymentControls(
 fun DriverBookingsScreen(
     viewModel: ParkingViewModel,
     onScanEntry: (Booking) -> Unit,
-    onScanExit: (Booking) -> Unit
+    onScanExit: (Booking) -> Unit,
+    onExploreClick: (() -> Unit)? = null
 ) {
     val colors = OpaclyTheme.colors
     val bookings by viewModel.bookings.collectAsStateWithLifecycle()
@@ -455,6 +456,15 @@ fun DriverBookingsScreen(
                         fontSize = 13.sp,
                         color = colors.textSecondary
                     )
+                    if (onExploreClick != null) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        GlassButton(
+                            text = "Browse Parking Map",
+                            onClick = onExploreClick,
+                            containerColor = colors.brandPurple,
+                            contentColor = colors.brandChartreuse
+                        )
+                    }
                 }
             }
         } else {

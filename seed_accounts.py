@@ -11,16 +11,12 @@ Usage:
   python3 seed_accounts.py
 """
 
+import base64
+import getpass
+import hashlib
+import hmac
 import os
 import sys
-import getpass
-
-try:
-    import bcrypt
-except ImportError:
-    print("Error: The 'bcrypt' package is required for secure server-side password hashing.")
-    print("Please install it on the backend server: pip install bcrypt")
-    sys.exit(1)
 
 # Four Required Accounts definitions
 ACCOUNTS_TO_SEED = [
@@ -58,11 +54,44 @@ ACCOUNTS_TO_SEED = [
     }
 ]
 
+SCRYPT_N = 16384
+SCRYPT_R = 8
+SCRYPT_P = 1
+SCRYPT_DKLEN = 32
+
+
 def hash_password(password: str) -> str:
-    """Hashes the password using standard server-side bcrypt."""
-    salt = bcrypt.gensalt(rounds=12)
-    hashed_bytes = bcrypt.hashpw(password.encode('utf-8'), salt)
-    return hashed_bytes.decode('utf-8')
+    """Hashes the password using memory-hard scrypt with a 16-byte random salt."""
+    salt = os.urandom(16)
+    derived = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=SCRYPT_N,
+        r=SCRYPT_R,
+        p=SCRYPT_P,
+        dklen=SCRYPT_DKLEN,
+    )
+    salt_b64 = base64.b64encode(salt).decode("ascii")
+    hash_b64 = base64.b64encode(derived).decode("ascii")
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt_b64}${hash_b64}"
+
+
+def verify_password(password: str, encoded_hash: str) -> bool:
+    """Constant-time verification for scrypt password hashes."""
+    algo, n_s, r_s, p_s, salt_b64, hash_b64 = encoded_hash.split("$")
+    if algo != "scrypt":
+        return False
+    salt = base64.b64decode(salt_b64.encode("ascii"))
+    expected = base64.b64decode(hash_b64.encode("ascii"))
+    actual = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=int(n_s),
+        r=int(r_s),
+        p=int(p_s),
+        dklen=len(expected),
+    )
+    return hmac.compare_digest(actual, expected)
 
 def main():
     print("=====================================================================")

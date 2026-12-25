@@ -47,16 +47,32 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      
+
       val keystorePath = System.getenv("KEYSTORE_FILE") ?: System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       val keystoreFile = file(keystorePath)
-      if (keystoreFile.exists() && !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank()) {
+      val hasReleaseKeystore = keystoreFile.exists() && !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank()
+      val allowDebugSigning = System.getenv("ALLOW_DEBUG_SIGNING_FOR_RELEASE") == "true"
+      if (hasReleaseKeystore) {
         signingConfig = signingConfigs.getByName("release")
-      } else {
+      } else if (allowDebugSigning) {
         signingConfig = signingConfigs.getByName("debugConfig")
       }
+    }
+    create("staging") {
+      initWith(getByName("release"))
+      matchingFallbacks += listOf("release", "debug")
+      applicationIdSuffix = ".staging"
+      versionNameSuffix = "-staging"
+      isDebuggable = true
+      isMinifyEnabled = false
+      isShrinkResources = false
+      resValue("string", "app_name", "OPACLY Staging")
+      val stagingUrl = System.getenv("STAGING_BACKEND_BASE_URL") ?: "https://staging.opacly.vercel.app/"
+      buildConfigField("String", "BACKEND_BASE_URL", "\"$stagingUrl\"")
+      signingConfig = signingConfigs.getByName("debugConfig")
     }
     debug {
       signingConfig = signingConfigs.getByName("debugConfig")

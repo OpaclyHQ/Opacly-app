@@ -32,30 +32,28 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Recreate or Generate Debug Keystore
+      - name: Restore Release Keystore (if configured)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          if [ -f "debug.keystore" ]; then
-            echo "debug.keystore already exists in workspace."
-          elif [ -f "debug.keystore.base64" ] && [ -s "debug.keystore.base64" ]; then
-            echo "Restoring debug.keystore from debug.keystore.base64."
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${KEYSTORE_PASSWORD}" ]; then
+            echo "${KEYSTORE_BASE64}" | base64 -d > my-upload-key.jks
+            echo "Restored release upload keystore."
           else
-            echo "Generating fresh debug.keystore."
-            keytool -genkey -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            echo "No release keystore secrets configured; failing release signing instead of shipping a debug-signed APK." >&2
+            exit 1
           fi
 
       - name: Grant Execute Permission
         run: chmod +x gradlew
 
       - name: Build Release APK
+        env:
+          KEYSTORE_FILE: my-upload-key.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease
 
       - name: Upload APK Artifact

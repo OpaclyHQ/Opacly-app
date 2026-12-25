@@ -1,9 +1,10 @@
 package io.opacly.app.data
 
 // [SPEC VERIFIED: /.app/app_overview.md & /.app/app_product_requirements.md - AI Copilot via Backend Proxy / Gemini]
-import android.util.Log
 import io.opacly.app.BuildConfig
 import io.opacly.app.data.network.AiChatRequest
+import io.opacly.app.data.network.CircuitBreaker
+import io.opacly.app.data.network.NetworkTelemetry
 import io.opacly.app.data.network.OpaclyPlatformApi
 import io.opacly.app.data.network.TlsSecurityConfig
 import kotlinx.coroutines.CancellationException
@@ -30,18 +31,20 @@ data class PricingSuggestion(
 )
 
 object GeminiService {
-    private const val TAG = "GeminiService"
     private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+    private val geminiBreaker = CircuitBreaker(failureThreshold = 4, openDurationMs = 30_000L)
 
     internal val client: OkHttpClient by lazy {
         TlsSecurityConfig.createSecureOkHttpClient(
             connectTimeoutSeconds = 60L,
             readTimeoutSeconds = 60L,
-            writeTimeoutSeconds = 60L
+            writeTimeoutSeconds = 60L,
+            callTimeoutSeconds = 75L
         )
     }
 
     fun isDirectKeyConfigured(): Boolean {
+        if (!BuildConfig.DEBUG) return false
         val key = try {
             BuildConfig.GEMINI_API_KEY
         } catch (_: Throwable) {
@@ -61,7 +64,14 @@ object GeminiService {
         platformApi: OpaclyPlatformApi? = null
     ): AiChatResult {
         if (platformApi != null) {
-            try {
+            if (!geminiBreaker.allowRequest()) {
+            return@withContext AiChatResult(
+                success = false,
+                message = "Copilot is temporarily cooling down after repeated errors. Please try again shortly."
+            )
+        }
+
+        try {
                 val proxyResp = platformApi.aiChat(AiChatRequest(mode = mode, message = prompt))
                 if (proxyResp.isSuccessful) {
                     val body = proxyResp.body()
@@ -115,7 +125,14 @@ object GeminiService {
         platformApi: OpaclyPlatformApi? = null
     ): PricingSuggestion {
         if (platformApi != null) {
-            try {
+            if (!geminiBreaker.allowRequest()) {
+            return@withContext AiChatResult(
+                success = false,
+                message = "Copilot is temporarily cooling down after repeated errors. Please try again shortly."
+            )
+        }
+
+        try {
                 val resp = platformApi.getPricingRecommendation(listingId)
                 if (resp.isSuccessful) {
                     val body = resp.body()
@@ -189,6 +206,13 @@ object GeminiService {
             )
         }
 
+        if (!geminiBreaker.allowRequest()) {
+            return@withContext AiChatResult(
+                success = false,
+                message = "Copilot is temporarily cooling down after repeated errors. Please try again shortly."
+            )
+        }
+
         try {
             val requestJson = JSONObject()
             val contentsArray = JSONArray().apply {
@@ -226,12 +250,20 @@ object GeminiService {
             client.newCall(request).execute().use { response ->
                 val bodyString = response.body?.string() ?: ""
                 if (!response.isSuccessful) {
-                    Log.w(TAG, "AI request rejected with HTTP ${response.code}")
+                    if (response.code == 429 || response.code >= 500) {
+                        geminiBreaker.recordFailure()
+                    }
+                    NetworkTelemetry.logJson(
+                        level = "WARN",
+                        event = "gemini_request_rejected",
+                        fields = mapOf("status" to response.code, "model" to model)
+                    )
                     return@withContext AiChatResult(
                         success = false,
                         message = "Copilot request failed (HTTP ${response.code})."
                     )
                 }
+                geminiBreaker.recordSuccess()
 
                 val responseJson = JSONObject(bodyString)
                 val text = responseJson.optJSONArray("candidates")
@@ -251,7 +283,12 @@ object GeminiService {
         } catch (c: CancellationException) {
             throw c
         } catch (_: Exception) {
-            Log.w(TAG, "Unable to reach AI service")
+            geminiBreaker.recordFailure()
+            NetworkTelemetry.logJson(
+                level = "WARN",
+                event = "gemini_request_unreachable",
+                fields = mapOf("model" to model)
+            )
             AiChatResult(success = false, message = "Unable to connect to Copilot right now.")
         }
     }

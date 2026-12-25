@@ -18,6 +18,7 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import java.io.IOException
 import java.net.URI
 import java.net.UnknownServiceException
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 internal class ApiInitializationException : IOException("Secure API setup failed.")
@@ -73,9 +74,13 @@ object RetrofitClient {
         }
 
         fun csrfTokenFor(url: HttpUrl): String? {
+            val now = System.currentTimeMillis()
             val stored = cookieStore[url.host] ?: return null
             return synchronized(stored) {
-                stored.firstOrNull { it.name == "csrf_token" || it.name == "opacly_csrf_token" }?.value
+                stored.removeAll { it.expiresAt <= now }
+                stored.firstOrNull {
+                    it.matches(url) && (it.name == "csrf_token" || it.name == "opacly_csrf_token")
+                }?.value
             }
         }
     }
@@ -122,8 +127,17 @@ object RetrofitClient {
                 throw IOException("Request outside the configured API origin.")
             }
             val outgoing = request.newBuilder().removeHeader("Authorization")
-            sessionCookieJar.csrfTokenFor(url)?.let { csrf ->
-                outgoing.header("X-CSRF-Token", csrf)
+            if (request.method.uppercase() in setOf("POST", "PUT", "PATCH", "DELETE")) {
+                sessionCookieJar.csrfTokenFor(url)?.let { csrf ->
+                    outgoing.header("X-CSRF-Token", csrf)
+                }
+            }
+            val requestId = request.header("X-Request-ID")?.takeIf { it.isNotBlank() }
+                ?: UUID.randomUUID().toString()
+            val trace = NetworkTelemetry.newTraceContext()
+            outgoing.header("X-Request-ID", requestId)
+            if (request.header("traceparent").isNullOrBlank()) {
+                outgoing.header("traceparent", trace.traceparent)
             }
             val method = request.tag(Invocation::class.java)?.method()
             if (method?.isAnnotationPresent(RequiresSession::class.java) == true) {
@@ -133,7 +147,44 @@ object RetrofitClient {
                 }
                 outgoing.header("Authorization", "Bearer $token")
             }
-            chain.proceed(outgoing.build())
+            val startedNs = System.nanoTime()
+            try {
+                val response = chain.proceed(outgoing.build())
+                val durationMs = (System.nanoTime() - startedNs) / 1_000_000L
+                NetworkTelemetry.recordLatency(durationMs)
+                NetworkTelemetry.logJson(
+                    level = if (response.code >= 500) "ERROR" else if (response.code >= 400) "WARN" else "INFO",
+                    event = "http_request",
+                    fields = mapOf(
+                        "request_id" to requestId,
+                        "trace_id" to trace.traceId,
+                        "span_id" to trace.spanId,
+                        "start_epoch_ns" to trace.startEpochNs,
+                        "method" to request.method,
+                        "path" to url.encodedPath,
+                        "status" to response.code,
+                        "duration_ms" to durationMs
+                    )
+                )
+                response
+            } catch (error: IOException) {
+                val durationMs = (System.nanoTime() - startedNs) / 1_000_000L
+                NetworkTelemetry.recordLatency(durationMs)
+                NetworkTelemetry.logJson(
+                    level = "ERROR",
+                    event = "http_request_error",
+                    fields = mapOf(
+                        "request_id" to requestId,
+                        "trace_id" to trace.traceId,
+                        "span_id" to trace.spanId,
+                        "start_epoch_ns" to trace.startEpochNs,
+                        "method" to request.method,
+                        "path" to url.encodedPath,
+                        "duration_ms" to durationMs
+                    )
+                )
+                throw error
+            }
         }
 
     @Volatile

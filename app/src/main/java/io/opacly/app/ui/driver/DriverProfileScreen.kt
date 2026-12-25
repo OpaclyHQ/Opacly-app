@@ -22,6 +22,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,6 +37,7 @@ import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.components.LegalDocumentDialog
 import io.opacly.app.ui.components.OPACLY_LEGAL_DOCS
 import io.opacly.app.ui.theme.*
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun BiometricLockSwitch(checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
@@ -83,6 +87,8 @@ fun DriverProfileScreen(
 ) {
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
     val vehicles by viewModel.vehicles.collectAsStateWithLifecycle()
     val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
@@ -117,6 +123,17 @@ fun DriverProfileScreen(
                         viewModel.deleteVehicle(target) { ok, err ->
                             if (!ok) {
                                 Toast.makeText(context, err ?: "Cannot delete vehicle.", Toast.LENGTH_LONG).show()
+                            } else {
+                                coroutineScope.launch {
+                                    val result = snackbarHostState.showSnackbar(
+                                        message = "Removed ${target.licensePlate}",
+                                        actionLabel = "Undo",
+                                        duration = SnackbarDuration.Long
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        viewModel.addVehicle(target.licensePlate, target.type)
+                                    }
+                                }
                             }
                         }
                         pendingVehicleDelete = null
@@ -257,7 +274,8 @@ fun DriverProfileScreen(
                     text = err,
                     fontFamily = InterFontFamily,
                     fontSize = 12.sp,
-                    color = colors.sysError
+                    color = colors.sysError,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }
                 )
             }
 
@@ -375,5 +393,7 @@ fun DriverProfileScreen(
             Spacer(modifier = Modifier.width(8.dp))
             Text("Sign Out", fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold)
         }
+
+        SnackbarHost(hostState = snackbarHostState)
     }
 }

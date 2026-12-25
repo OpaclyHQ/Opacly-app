@@ -28,6 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -314,7 +317,9 @@ fun QrScannerScreen(
                         fontFamily = InterFontFamily,
                         fontSize = 12.sp,
                         color = colors.sysError,
-                        modifier = Modifier.padding(10.dp)
+                        modifier = Modifier
+                            .padding(10.dp)
+                            .semantics { liveRegion = LiveRegionMode.Assertive }
                     )
                 }
             }
@@ -351,7 +356,8 @@ fun QrScannerScreen(
                         text = manualError!!,
                         fontFamily = InterFontFamily,
                         fontSize = 11.sp,
-                        color = colors.sysError
+                        color = colors.sysError,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))

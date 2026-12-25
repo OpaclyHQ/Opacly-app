@@ -1,12 +1,18 @@
 package io.opacly.app.ui
 
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -228,109 +234,142 @@ fun AppNavigation(
         }
     ) { innerPadding ->
         Box(modifier = modifier.padding(innerPadding)) {
-            when {
-                profile == null || currentScreen == "welcome" -> {
-                    WelcomeScreen(
-                        viewModel = viewModel,
-                        onLoginSuccess = { _, role ->
-                            currentScreen = when (role) {
-                                "DRIVER" -> "driver_main"
-                                "OWNER" -> "owner_main"
-                                "ADMIN" -> "admin_main"
-                                else -> "welcome"
-                            }
-                        }
-                    )
+            val reducedMotion = remember(context) {
+                try {
+                    Settings.Global.getFloat(
+                        context.contentResolver,
+                        Settings.Global.ANIMATOR_DURATION_SCALE,
+                        1f
+                    ) == 0f
+                } catch (_: Throwable) {
+                    false
                 }
+            }
+            val activeRoute = when {
+                profile == null || currentScreen == "welcome" -> "welcome"
+                isQrScannerOpen -> "qr_scanner"
+                selectedListingForBooking != null -> "booking_setup"
+                else -> currentScreen
+            }
 
-                isQrScannerOpen -> {
-                    QrScannerScreen(
-                        modeLabel = if (qrScannerMode == "entry") "ENTRY VERIFICATION" else "EXIT VERIFICATION",
-                        isVerifying = isQrVerifying,
-                        errorMessage = qrErrorMessage,
-                        onCodeScanned = { code ->
-                            if (isQrVerifying) return@QrScannerScreen
-                            val bId = activeQrBookingId ?: return@QrScannerScreen
-                            isQrVerifying = true
-                            qrErrorMessage = null
-                            viewModel.clearMutationError()
-                            coroutineScope.launch {
-                                val success = if (qrScannerMode == "entry") {
-                                    viewModel.checkInVehicle(bId, code)
-                                } else {
-                                    viewModel.checkOutVehicle(bId, code)
+            AnimatedContent(
+                targetState = activeRoute,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+                    }
+                },
+                label = "AppRouteTransition"
+            ) { route ->
+                when (route) {
+                    "welcome" -> {
+                        WelcomeScreen(
+                            viewModel = viewModel,
+                            onLoginSuccess = { _, role ->
+                                currentScreen = when (role) {
+                                    "DRIVER" -> "driver_main"
+                                    "OWNER" -> "owner_main"
+                                    "ADMIN" -> "admin_main"
+                                    else -> "welcome"
                                 }
-                                isQrVerifying = false
-                                if (success) {
+                            }
+                        )
+                    }
+
+                    "qr_scanner" -> {
+                        QrScannerScreen(
+                            modeLabel = if (qrScannerMode == "entry") "ENTRY VERIFICATION" else "EXIT VERIFICATION",
+                            isVerifying = isQrVerifying,
+                            errorMessage = qrErrorMessage,
+                            onCodeScanned = { code ->
+                                if (isQrVerifying) return@QrScannerScreen
+                                val bId = activeQrBookingId ?: return@QrScannerScreen
+                                isQrVerifying = true
+                                qrErrorMessage = null
+                                viewModel.clearMutationError()
+                                coroutineScope.launch {
+                                    val success = if (qrScannerMode == "entry") {
+                                        viewModel.checkInVehicle(bId, code)
+                                    } else {
+                                        viewModel.checkOutVehicle(bId, code)
+                                    }
+                                    isQrVerifying = false
+                                    if (success) {
+                                        isQrScannerOpen = false
+                                        qrErrorMessage = null
+                                        Toast.makeText(context, "Verification successful.", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        qrErrorMessage = viewModel.mutationError.value
+                                            ?: "Invalid gate code or OTP. Please try again."
+                                    }
+                                }
+                            },
+                            onBack = {
+                                if (!isQrVerifying) {
                                     isQrScannerOpen = false
                                     qrErrorMessage = null
-                                    Toast.makeText(context, "Verification successful.", Toast.LENGTH_LONG).show()
-                                } else {
-                                    qrErrorMessage = viewModel.mutationError.value
-                                        ?: "Invalid gate code or OTP. Please try again."
                                 }
                             }
-                        },
-                        onBack = {
-                            if (!isQrVerifying) {
-                                isQrScannerOpen = false
-                                qrErrorMessage = null
-                            }
-                        }
-                    )
-                }
-
-                selectedListingForBooking != null -> {
-                    BackHandler {
-                        selectedListingForBooking = null
+                        )
                     }
-                    BookingSetupScreen(
-                        listing = selectedListingForBooking!!,
-                        viewModel = viewModel,
-                        onBack = { selectedListingForBooking = null },
-                        onBookingConfirmed = { bookingId ->
-                            selectedListingForBooking = null
-                            Toast.makeText(context, "Booking #$bookingId confirmed.", Toast.LENGTH_LONG).show()
+
+                    "booking_setup" -> {
+                        val listing = selectedListingForBooking
+                        if (listing != null) {
+                            BackHandler {
+                                selectedListingForBooking = null
+                            }
+                            BookingSetupScreen(
+                                listing = listing,
+                                viewModel = viewModel,
+                                onBack = { selectedListingForBooking = null },
+                                onBookingConfirmed = { bookingId ->
+                                    selectedListingForBooking = null
+                                    Toast.makeText(context, "Booking #$bookingId confirmed.", Toast.LENGTH_LONG).show()
+                                }
+                            )
                         }
-                    )
-                }
+                    }
 
-                currentScreen == "driver_main" -> {
-                    DriverPortal(
-                        viewModel = viewModel,
-                        selectedTab = driverTabIndex,
-                        onSelectTab = { driverTabIndex = it },
-                        searchQuery = exploreSearchQuery,
-                        onSearchQueryChange = { exploreSearchQuery = it },
-                        onLogOut = { currentScreen = "welcome" },
-                        onBookListing = { listing -> selectedListingForBooking = listing },
-                        onScanEntry = { booking ->
-                            activeQrBookingId = booking.id
-                            qrScannerMode = "entry"
-                            qrErrorMessage = null
-                            isQrScannerOpen = true
-                        },
-                        onScanExit = { booking ->
-                            activeQrBookingId = booking.id
-                            qrScannerMode = "exit"
-                            qrErrorMessage = null
-                            isQrScannerOpen = true
-                        }
-                    )
-                }
+                    "driver_main" -> {
+                        DriverPortal(
+                            viewModel = viewModel,
+                            selectedTab = driverTabIndex,
+                            onSelectTab = { driverTabIndex = it },
+                            searchQuery = exploreSearchQuery,
+                            onSearchQueryChange = { exploreSearchQuery = it },
+                            onLogOut = { currentScreen = "welcome" },
+                            onBookListing = { listing -> selectedListingForBooking = listing },
+                            onScanEntry = { booking ->
+                                activeQrBookingId = booking.id
+                                qrScannerMode = "entry"
+                                qrErrorMessage = null
+                                isQrScannerOpen = true
+                            },
+                            onScanExit = { booking ->
+                                activeQrBookingId = booking.id
+                                qrScannerMode = "exit"
+                                qrErrorMessage = null
+                                isQrScannerOpen = true
+                            }
+                        )
+                    }
 
-                currentScreen == "owner_main" -> {
-                    OwnerPortal(
-                        viewModel = viewModel,
-                        onLogOut = { currentScreen = "welcome" }
-                    )
-                }
+                    "owner_main" -> {
+                        OwnerPortal(
+                            viewModel = viewModel,
+                            onLogOut = { currentScreen = "welcome" }
+                        )
+                    }
 
-                currentScreen == "admin_main" -> {
-                    AdminPortal(
-                        viewModel = viewModel,
-                        onLogOut = { currentScreen = "welcome" }
-                    )
+                    "admin_main" -> {
+                        AdminPortal(
+                            viewModel = viewModel,
+                            onLogOut = { currentScreen = "welcome" }
+                        )
+                    }
                 }
             }
         }

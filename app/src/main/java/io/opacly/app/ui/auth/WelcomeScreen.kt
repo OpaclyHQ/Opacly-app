@@ -32,6 +32,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -120,6 +123,7 @@ internal fun WelcomeContent(
     var regRole by remember { mutableStateOf("DRIVER") }
     var regVendorType by remember { mutableStateOf("Independent") }
     var regAcceptedTerms by remember { mutableStateOf(false) }
+    var regError by remember { mutableStateOf<String?>(null) }
 
     var showLegalDialog by remember { mutableStateOf<String?>(null) }
     var isAuthenticating by remember { mutableStateOf(false) }
@@ -249,7 +253,13 @@ internal fun WelcomeContent(
                             "Your session could not be saved securely. Please sign in again."
                     }
                 }
-                Text(message, color = colors.sysError, modifier = Modifier.testTag("session_failure"))
+                Text(
+                    message,
+                    color = colors.sysError,
+                    modifier = Modifier
+                        .semantics { liveRegion = LiveRegionMode.Assertive }
+                        .testTag("session_failure")
+                )
                 TextButton(onClick = onRetry, enabled = !isAuthenticating) { Text("Retry session setup") }
             }
             // Mode Switcher
@@ -269,7 +279,10 @@ internal fun WelcomeContent(
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (active) colors.brandPurple else Color.Transparent)
                             .clickable(enabled = !isAuthenticating) {
-                                if (isRegisterMode != registerTab) regPassword = ""
+                                if (isRegisterMode != registerTab) {
+                                    regPassword = ""
+                                    regError = null
+                                }
                                 isRegisterMode = registerTab
                             }
                             .padding(vertical = 10.dp),
@@ -343,7 +356,10 @@ internal fun WelcomeContent(
                         fontFamily = InterFontFamily,
                         color = colors.sysError,
                         fontSize = 12.sp,
-                        modifier = Modifier.fillMaxWidth().testTag("auth_error_text")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Assertive }
+                            .testTag("auth_error_text")
                     )
                 }
 
@@ -653,6 +669,20 @@ internal fun WelcomeContent(
                     }
                 }
 
+                if (!regError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = regError!!,
+                        fontFamily = InterFontFamily,
+                        color = colors.sysError,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Assertive }
+                            .testTag("register_error_text")
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
 
                 if (isAuthenticating) {
@@ -663,6 +693,7 @@ internal fun WelcomeContent(
                     Button(
                         onClick = {
                             if (isAuthenticating) return@Button
+                            regError = null
                             val request = RegisterRequest(
                                 email = regEmail,
                                 password = regPassword,
@@ -677,10 +708,13 @@ internal fun WelcomeContent(
                                 isAuthenticating = false
                                 Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
                                 if (result == RegistrationResult.CREATED) {
+                                    regError = null
                                     email = request.email.trim()
                                     password = ""
                                     regAcceptedTerms = false
                                     isRegisterMode = false
+                                } else {
+                                    regError = result.message
                                 }
                             }
                         },

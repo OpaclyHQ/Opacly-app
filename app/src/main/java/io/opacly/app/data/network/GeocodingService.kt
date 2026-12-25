@@ -22,6 +22,8 @@ data class GeocodePlace(
  * Uses a dedicated unauthenticated HTTPS client (no OPACLY cookies or auth headers).
  */
 object GeocodingService {
+    private val breaker = CircuitBreaker(failureThreshold = 4, openDurationMs = 30_000L)
+
     private val publicClient: OkHttpClient by lazy {
         val compatSpec = ConnectionSpec.Builder(ConnectionSpec.RESTRICTED_TLS)
             .tlsVersions(TlsVersion.TLS_1_3, TlsVersion.TLS_1_2)
@@ -30,13 +32,14 @@ object GeocodingService {
         OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
             .connectionSpecs(listOf(compatSpec))
             .build()
     }
 
     suspend fun searchPlaces(query: String, limit: Int = 5): List<GeocodePlace> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
-        if (trimmed.length < 3) return@withContext emptyList()
+        if (trimmed.length < 3 || !breaker.allowRequest()) return@withContext emptyList()
 
         return@withContext try {
             val encoded = URLEncoder.encode(trimmed, "UTF-8")
@@ -46,7 +49,11 @@ object GeocodingService {
                 .build()
 
             publicClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext emptyList()
+                if (!response.isSuccessful) {
+                    if (response.code == 429 || response.code >= 500) breaker.recordFailure()
+                    return@withContext emptyList()
+                }
+                breaker.recordSuccess()
                 val body = response.body?.string() ?: return@withContext emptyList()
                 val features = JSONObject(body).optJSONArray("features") ?: return@withContext emptyList()
 
@@ -86,6 +93,7 @@ object GeocodingService {
                 }
             }
         } catch (_: Throwable) {
+            breaker.recordFailure()
             emptyList()
         }
     }

@@ -21,10 +21,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.network.AdminUserItem
 import io.opacly.app.data.network.FeatureFlag
+import io.opacly.app.data.network.NetworkTelemetry
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.components.OpaclyLogo
 import io.opacly.app.ui.components.OpaclyLogoSize
+import io.opacly.app.ui.components.SkeletonCard
 import io.opacly.app.ui.components.ThemeToggle
 import io.opacly.app.ui.theme.*
 
@@ -55,7 +57,12 @@ fun AdminPortal(
     val bookings by viewModel.bookings.collectAsStateWithLifecycle()
     val featureFlags by viewModel.featureFlags.collectAsStateWithLifecycle()
     val adminUsers by viewModel.adminUsersList.collectAsStateWithLifecycle()
+    val backendHealth by viewModel.backendHealth.collectAsStateWithLifecycle()
     var pendingListingId by remember(profile?.email) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(profile?.email) {
+        viewModel.checkBackendHealth()
+    }
 
     Scaffold(
         containerColor = colors.canvasEditorial,
@@ -113,6 +120,33 @@ fun AdminPortal(
             }
 
             item {
+                val latency = remember(backendHealth, featureFlags.size, adminUsers.size) {
+                    NetworkTelemetry.latencySnapshot()
+                }
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("SYSTEM HEALTH & LATENCY", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = colors.textSecondary, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "API: ${backendHealth ?: "checking..."} • p50 ${latency.p50Ms}ms / p95 ${latency.p95Ms}ms (${latency.sampleCount} req)",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                color = colors.textPrimary
+                            )
+                        }
+                        TextButton(onClick = viewModel::checkBackendHealth) {
+                            Text("Refresh", fontFamily = InterFontFamily, color = colors.interactiveDefault)
+                        }
+                    }
+                }
+            }
+
+            item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -131,6 +165,12 @@ fun AdminPortal(
                     retryEnabled = admin.pendingFlags.isEmpty(),
                     retry = viewModel::fetchFeatureFlags
                 )
+            }
+
+            if (admin.loadingFlags && featureFlags.isEmpty()) {
+                items(2, key = { "flag-skeleton:$it" }) {
+                    SkeletonCard(lines = 2)
+                }
             }
 
             items(featureFlags, key = { "flag:${it.name}" }) { flag ->
@@ -174,6 +214,12 @@ fun AdminPortal(
                     retryEnabled = admin.pendingUsers.isEmpty(),
                     retry = viewModel::fetchAdminUsers
                 )
+            }
+
+            if (admin.loadingUsers && adminUsers.isEmpty()) {
+                items(2, key = { "user-skeleton:$it" }) {
+                    SkeletonCard(lines = 2)
+                }
             }
 
             items(adminUsers, key = { "user:${it.email}" }) { user ->

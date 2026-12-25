@@ -100,15 +100,15 @@ class AuthAndPolicySecurityTest {
             Response.success(PasswordResetResponse(true))
         override suspend fun getWalletBalance(): Response<WalletBalanceResponse> =
             Response.success(WalletBalanceResponse(true))
-        override suspend fun createUpiOrder(request: CreateUpiOrderRequest): Response<UpiOrderResponse> =
+        override suspend fun createUpiOrder(idempotencyKey: String, request: CreateUpiOrderRequest): Response<UpiOrderResponse> =
             Response.error(404, "{}".toResponseBody())
         override suspend fun getUpiOrderStatus(orderNo: String): Response<UpiOrderResponse> =
             Response.error(404, "{}".toResponseBody())
-        override suspend fun getSpots(): Response<SpotsResponse> =
+        override suspend fun getSpots(page: Int?, limit: Int?): Response<SpotsResponse> =
             Response.success(SpotsResponse(true))
-        override suspend fun getListings(query: String?): Response<SpotsResponse> =
+        override suspend fun getListings(query: String?, page: Int?, limit: Int?): Response<SpotsResponse> =
             Response.success(SpotsResponse(true))
-        override suspend fun getOwnerListings(): Response<SpotsResponse> =
+        override suspend fun getOwnerListings(page: Int?, limit: Int?): Response<SpotsResponse> =
             Response.success(SpotsResponse(true))
         override suspend fun createListing(request: CreateListingRequest): Response<ListingActionResponse> =
             Response.error(404, "{}".toResponseBody())
@@ -116,7 +116,7 @@ class AuthAndPolicySecurityTest {
             Response.error(404, "{}".toResponseBody())
         override suspend fun deleteListing(id: String): Response<SimpleSuccessResponse> =
             Response.error(404, "{}".toResponseBody())
-        override suspend fun getBookings(): Response<BookingsResponse> =
+        override suspend fun getBookings(page: Int?, limit: Int?): Response<BookingsResponse> =
             Response.success(BookingsResponse(true))
         override suspend fun createBooking(idempotencyKey: String, request: CreateBookingRequest): Response<BookingActionResponse> =
             Response.error(404, "{}".toResponseBody())
@@ -132,7 +132,7 @@ class AuthAndPolicySecurityTest {
             Response.error(404, "{}".toResponseBody())
         override suspend fun deleteVehicle(id: String): Response<Unit> =
             Response.error(404, "{}".toResponseBody())
-        override suspend fun getNotifications(): Response<NotificationsResponse> =
+        override suspend fun getNotifications(page: Int?, limit: Int?): Response<NotificationsResponse> =
             Response.success(NotificationsResponse(true))
         override suspend fun markNotificationRead(id: String, request: MarkNotificationReadRequest): Response<SimpleSuccessResponse> =
             Response.success(SimpleSuccessResponse(true))

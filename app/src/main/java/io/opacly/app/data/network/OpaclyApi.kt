@@ -84,6 +84,7 @@ interface OpaclyPlatformApi {
     @RequiresSession
     @POST("api/v1/payments/upi/create-order")
     suspend fun createUpiOrder(
+        @Header("Idempotency-Key") idempotencyKey: String,
         @Body request: CreateUpiOrderRequest
     ): Response<UpiOrderResponse>
 
@@ -94,14 +95,24 @@ interface OpaclyPlatformApi {
     ): Response<UpiOrderResponse>
 
     @GET("api/v1/spots")
-    suspend fun getSpots(): Response<SpotsResponse>
+    suspend fun getSpots(
+        @Query("page") page: Int? = null,
+        @Query("limit") limit: Int? = null
+    ): Response<SpotsResponse>
 
     @GET("api/v1/listings")
-    suspend fun getListings(@Query("q") query: String? = null): Response<SpotsResponse>
+    suspend fun getListings(
+        @Query("q") query: String? = null,
+        @Query("page") page: Int? = null,
+        @Query("limit") limit: Int? = null
+    ): Response<SpotsResponse>
 
     @RequiresSession
     @GET("api/v1/owner/listings")
-    suspend fun getOwnerListings(): Response<SpotsResponse>
+    suspend fun getOwnerListings(
+        @Query("page") page: Int? = null,
+        @Query("limit") limit: Int? = null
+    ): Response<SpotsResponse>
 
     @RequiresSession
     @POST("api/v1/listings")
@@ -124,7 +135,10 @@ interface OpaclyPlatformApi {
 
     @RequiresSession
     @GET("api/v1/bookings")
-    suspend fun getBookings(): Response<BookingsResponse>
+    suspend fun getBookings(
+        @Query("page") page: Int? = null,
+        @Query("limit") limit: Int? = null
+    ): Response<BookingsResponse>
 
     @RequiresSession
     @POST("api/v1/bookings")
@@ -171,7 +185,10 @@ interface OpaclyPlatformApi {
 
     @RequiresSession
     @GET("api/v1/notifications")
-    suspend fun getNotifications(): Response<NotificationsResponse>
+    suspend fun getNotifications(
+        @Query("page") page: Int? = null,
+        @Query("limit") limit: Int? = null
+    ): Response<NotificationsResponse>
 
     @RequiresSession
     @PATCH("api/v1/notifications/{id}")
@@ -442,7 +459,11 @@ data class SpotDto(
 data class SpotsResponse(
     val success: Boolean = false,
     val spots: List<SpotDto> = emptyList(),
-    val listings: List<SpotDto> = emptyList()
+    val listings: List<SpotDto> = emptyList(),
+    val page: Int? = null,
+    val limit: Int? = null,
+    val total: Int? = null,
+    val has_more: Boolean? = null
 ) {
     fun allSpots(): List<SpotDto> = spots.ifEmpty { listings }
 }
@@ -487,7 +508,11 @@ data class BookingDto(
 @JsonClass(generateAdapter = true)
 data class BookingsResponse(
     val success: Boolean = false,
-    val bookings: List<BookingDto> = emptyList()
+    val bookings: List<BookingDto> = emptyList(),
+    val page: Int? = null,
+    val limit: Int? = null,
+    val total: Int? = null,
+    val has_more: Boolean? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -543,7 +568,11 @@ data class NotificationDto(
 @JsonClass(generateAdapter = true)
 data class NotificationsResponse(
     val success: Boolean = false,
-    val items: List<NotificationDto> = emptyList()
+    val items: List<NotificationDto> = emptyList(),
+    val page: Int? = null,
+    val limit: Int? = null,
+    val total: Int? = null,
+    val has_more: Boolean? = null
 )
 
 @JsonClass(generateAdapter = true)

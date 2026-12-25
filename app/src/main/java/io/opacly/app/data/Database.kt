@@ -10,7 +10,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-@Entity(tableName = "parking_listings")
+@Entity(
+    tableName = "parking_listings",
+    indices = [
+        Index(value = ["accountId"]),
+        Index(value = ["isPublic"])
+    ]
+)
 data class ParkingListing(
     @PrimaryKey val id: String,
     val name: String,
@@ -26,7 +32,13 @@ data class ParkingListing(
     @ColumnInfo(defaultValue = "0") val isPublic: Boolean = false
 )
 
-@Entity(tableName = "bookings")
+@Entity(
+    tableName = "bookings",
+    indices = [
+        Index(value = ["accountId", "status"]),
+        Index(value = ["parkingId"])
+    ]
+)
 data class Booking(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val parkingId: String,
@@ -52,7 +64,12 @@ data class Vehicle(
     val accountId: String = ""
 )
 
-@Entity(tableName = "wallet_transactions")
+@Entity(
+    tableName = "wallet_transactions",
+    indices = [
+        Index(value = ["accountId", "timestamp"])
+    ]
+)
 data class WalletTransaction(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val amount: Double,
@@ -62,7 +79,12 @@ data class WalletTransaction(
     @ColumnInfo(defaultValue = "''") val accountId: String = ""
 )
 
-@Entity(tableName = "notifications")
+@Entity(
+    tableName = "notifications",
+    indices = [
+        Index(value = ["accountId", "isRead"])
+    ]
+)
 data class NotificationItem(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
@@ -193,7 +215,7 @@ interface UserProfileDao {
         NotificationItem::class,
         UserProfile::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -217,9 +239,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_parking_listings_accountId` ON `parking_listings` (`accountId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_parking_listings_isPublic` ON `parking_listings` (`isPublic`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookings_accountId_status` ON `bookings` (`accountId`, `status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookings_parkingId` ON `bookings` (`parkingId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_wallet_transactions_accountId_timestamp` ON `wallet_transactions` (`accountId`, `timestamp`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notifications_accountId_isRead` ON `notifications` (`accountId`, `isRead`)")
+            }
+        }
+
         internal fun open(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_2_3)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                 .build()
 
         @Volatile private var instance: AppDatabase? = null
