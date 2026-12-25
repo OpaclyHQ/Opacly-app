@@ -38,55 +38,50 @@ object GeocodingService {
         val trimmed = query.trim()
         if (trimmed.length < 3) return@withContext emptyList()
 
-        return@withContext try {
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val request = Request.Builder()
-                .url("https://photon.komoot.io/api/?q=$encoded&limit=$limit")
-                .header("Accept", "application/json")
-                .build()
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        val request = Request.Builder()
+            .url("https://photon.komoot.io/api/?q=$encoded&limit=$limit")
+            .header("Accept", "application/json")
+            .build()
 
-            publicClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext emptyList()
-                val body = response.body?.string() ?: return@withContext emptyList()
-                val features = JSONObject(body).optJSONArray("features") ?: return@withContext emptyList()
+        publicClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw java.io.IOException("Place search unavailable")
+            val features = JSONObject(requireNotNull(response.body).string()).getJSONArray("features")
 
-                buildList {
-                    for (i in 0 until features.length()) {
-                        val feature = features.optJSONObject(i) ?: continue
-                        val coords = feature.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
-                        if (coords.length() < 2) continue
+            buildList {
+                for (i in 0 until features.length()) {
+                    val feature = features.optJSONObject(i) ?: continue
+                    val coords = feature.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+                    if (coords.length() < 2) continue
 
-                        val lng = coords.optDouble(0, Double.NaN)
-                        val lat = coords.optDouble(1, Double.NaN)
-                        if (lat.isNaN() || lng.isNaN()) continue
+                    val lng = coords.optDouble(0, Double.NaN)
+                    val lat = coords.optDouble(1, Double.NaN)
+                    if (lat !in -90.0..90.0 || lng !in -180.0..180.0) continue
 
-                        val props = feature.optJSONObject("properties") ?: JSONObject()
-                        val parts = listOfNotNull(
-                            props.optString("name").takeIf { it.isNotBlank() },
-                            props.optString("street").takeIf { it.isNotBlank() },
-                            props.optString("district").takeIf { it.isNotBlank() }
-                                ?: props.optString("suburb").takeIf { it.isNotBlank() },
-                            props.optString("city").takeIf { it.isNotBlank() },
-                            props.optString("state").takeIf { it.isNotBlank() },
-                            props.optString("country").takeIf { it.isNotBlank() }
+                    val props = feature.optJSONObject("properties") ?: JSONObject()
+                    val parts = listOfNotNull(
+                        props.optString("name").takeIf { it.isNotBlank() },
+                        props.optString("street").takeIf { it.isNotBlank() },
+                        props.optString("district").takeIf { it.isNotBlank() }
+                            ?: props.optString("suburb").takeIf { it.isNotBlank() },
+                        props.optString("city").takeIf { it.isNotBlank() },
+                        props.optString("state").takeIf { it.isNotBlank() },
+                        props.optString("country").takeIf { it.isNotBlank() }
+                    )
+                    val displayName = props.optString("name").takeIf { it.isNotBlank() }
+                        ?: parts.firstOrNull()
+                        ?: trimmed
+
+                    add(
+                        GeocodePlace(
+                            name = displayName,
+                            formattedAddress = parts.joinToString(", "),
+                            latitude = lat,
+                            longitude = lng
                         )
-                        val displayName = props.optString("name").takeIf { it.isNotBlank() }
-                            ?: parts.firstOrNull()
-                            ?: trimmed
-
-                        add(
-                            GeocodePlace(
-                                name = displayName,
-                                formattedAddress = parts.joinToString(", "),
-                                latitude = lat,
-                                longitude = lng
-                            )
-                        )
-                    }
+                    )
                 }
             }
-        } catch (_: Throwable) {
-            emptyList()
         }
     }
 }

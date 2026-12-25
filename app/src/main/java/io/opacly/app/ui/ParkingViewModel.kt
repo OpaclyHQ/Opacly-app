@@ -308,6 +308,8 @@ class ParkingViewModel internal constructor(
 
     private val _geocodeResults = MutableStateFlow<List<GeocodePlace>>(emptyList())
     val geocodeResults: StateFlow<List<GeocodePlace>> = _geocodeResults.asStateFlow()
+    private val _geocodeFailed = MutableStateFlow(false)
+    val geocodeFailed = _geocodeFailed.asStateFlow()
     private var geocodeJob: Job? = null
 
     init {
@@ -491,6 +493,7 @@ class ParkingViewModel internal constructor(
         _walletError.value = null
         _walletRefreshing.value = false
         _geocodeResults.value = emptyList()
+        _geocodeFailed.value = false
         _userProfile.value = null
         _parkingListings.value = emptyList()
         facilityRows = emptyMap()
@@ -1327,13 +1330,21 @@ class ParkingViewModel internal constructor(
     fun searchLocations(query: String) {
         geocodeJob?.cancel()
         _geocodeResults.value = emptyList()
+        _geocodeFailed.value = false
         val trimmed = query.trim()
         if (trimmed.length < 3) return
         geocodeJob = sessionScope.launch {
             delay(450L)
-            val places = GeocodingService.searchPlaces(trimmed)
-            ensureActive()
-            _geocodeResults.value = places
+            try {
+                val places = GeocodingService.searchPlaces(trimmed)
+                ensureActive()
+                _geocodeResults.value = places
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ensureActive()
+                _geocodeFailed.value = true
+            }
         }
     }
 
