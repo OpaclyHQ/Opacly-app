@@ -122,6 +122,16 @@ class FacilityContractTest {
     }
 
     @Test
+    fun pricingApprovalBindsIdempotencyKeyAndServerVersionToTheReviewedOperation() = runBlocking {
+        payload = """{"success":true,"data":$spot}"""
+        val change = ChangeFacility(dynamic_multiplier = 1.25, recommendation_id = "rec-42")
+        api.update(73, version, change)
+        assertEquals("rec-42", requests.single().header("Idempotency-Key"))
+        assertRequest("PUT", "spots/73", authenticated = true,
+            body = """{"dynamic_multiplier":1.25,"recommendation_id":"rec-42"}""", ifMatch = version)
+    }
+
+    @Test
     fun authenticatedConditionalPutSendsOnlyChangedFieldsAndParsesEnvelope() = runBlocking {
         payload = """{"success":true,"data":$spot}"""
         val rates = ChangeFacility(base_price = 32.5, dynamic_multiplier = 1.25)

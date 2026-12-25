@@ -160,6 +160,8 @@ internal class FacilitySync(
     }
 
     suspend fun create(request: CreateFacility, address: String) = db.facilitySyncLock.withLock {
+        // A new facility has no server ID or version against which to issue an approval.
+        if (request.dynamic_multiplier != 1.0) throw FacilityFailure(INVALID_PRICE)
         val operator = operatorId()
         val spot = api.create(request).confirmed()
         if (spot.name != request.name || spot.latitude != request.latitude || spot.longitude != request.longitude ||
@@ -172,11 +174,13 @@ internal class FacilitySync(
         repository.saveFacility(row)
     }
 
-    private suspend fun current(expected: FacilityRecord, operator: Long): FacilityRecord {
+    private suspend fun current(
+        expected: FacilityRecord, operator: Long, requireOwner: Boolean = false
+    ): FacilityRecord {
         checkAccess()
         val response = api.detail(expected.serverId)
         val spot = response.spot(expected.serverId)
-        if (role == "OWNER" && spot.owner_id != null && spot.owner_id != operator) {
+        if (role == "OWNER" && (requireOwner || spot.owner_id != null) && spot.owner_id != operator) {
             throw FacilityFailure("Facility ownership changed. Refresh your facilities.")
         }
         return spot.record(response.version(), expected, expected.ownerId)
@@ -188,25 +192,52 @@ internal class FacilitySync(
         throw FacilityFailure("This facility changed on the server. Review the refreshed details before saving.")
     }
 
-    suspend fun update(expected: FacilityRecord, change: ChangeFacility) = db.facilitySyncLock.withLock {
-        val operator = operatorId()
+    private suspend fun checkedDetail(expected: FacilityRecord, operator: Long, pricing: Boolean): FacilityRecord {
         if (expected.accountId != account || expected.role != role ||
             (role == "OWNER" && expected.ownerId != operator)
         ) throw FacilityFailure("You cannot edit this facility.")
-        val latest = current(expected, operator)
+        val latest = current(expected, operator, requireOwner = pricing)
         val version = latest.version
             ?: throw FacilityFailure("Server version checks are unavailable. No changes were sent.")
         if (expected.copy(version = expected.version ?: version, availableSlots = latest.availableSlots) != latest) {
             conflict(latest)
         }
         checkAccess()
+        return latest
+    }
+
+    // Snapshot the authoritative owner and strong version before contacting the proxy.
+    suspend fun pricingTarget(expected: FacilityRecord): FacilityRecord = db.facilitySyncLock.withLock {
+        checkedDetail(expected, operatorId(), pricing = true)
+    }
+
+    suspend fun update(
+        expected: FacilityRecord,
+        change: ChangeFacility,
+        approval: PricingSuggestion? = null,
+        now: () -> Long = System::currentTimeMillis
+    ) = db.facilitySyncLock.withLock {
+        // Manual edits can reset dynamic pricing, but cannot supply a new multiplier.
+        val setsDynamicRate = change.dynamic_multiplier != null && change.dynamic_multiplier != 1.0
+        if (approval == null && (setsDynamicRate || change.recommendation_id != null)) {
+            throw FacilityFailure(INVALID_PRICE)
+        }
+        val operator = operatorId()
+        val latest = checkedDetail(expected, operator, pricing = approval != null)
+        val version = requireNotNull(latest.version)
+        // The lock, identity and detail reads can all outlive a short-lived recommendation.
+        if (approval != null && (!approval.validFor(latest, now()) || change != approval.change(latest))) {
+            throw FacilityFailure(INVALID_PRICE)
+        }
         val response = api.update(expected.serverId, version, change)
         if (response.code() == 409 || response.code() == 412) {
             conflict(current(expected, operator))
         }
         val spot = response.spot(expected.serverId)
         val next = response.version() ?: invalid()
-        if (next == version || (change.base_price != null && spot.base_price != change.base_price) ||
+        if (next == version || (approval != null && spot.base_price != latest.basePrice) ||
+            (approval != null && role == "OWNER" && spot.owner_id != operator) ||
+            (change.base_price != null && spot.base_price != change.base_price) ||
             (change.dynamic_multiplier != null && spot.dynamic_multiplier != change.dynamic_multiplier) ||
             (change.is_available != null && spot.is_available != change.is_available) ||
             (role == "OWNER" && spot.owner_id != null && spot.owner_id != operator)

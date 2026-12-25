@@ -40,6 +40,7 @@ internal class FixtureFacilityApi : FacilityApi {
     )
     var stats = AdminStats(8, 6, 75.0, 25.0)
     var beforeUpdate: suspend () -> Unit = {}
+    var beforeDetail: suspend () -> Unit = {}
     var beforeCreate: suspend () -> Unit = {}
     var beforeCatalog: suspend () -> Unit = {}
     var beforeStats: suspend () -> Unit = {}
@@ -49,6 +50,7 @@ internal class FixtureFacilityApi : FacilityApi {
     var updateStatus = 200
     var version: String? = "\"v1\""
     var lastMatch: String? = null
+    var lastKey: String? = null
     var exposeOwner = true
     var reply: (BookingSpot) -> BookingSpot = { it }
 
@@ -65,9 +67,11 @@ internal class FixtureFacilityApi : FacilityApi {
         return Response.success(BookingSpotResponse(true, spot.wire()), headers.build())
     }
 
-    override suspend fun detail(id: Long): Response<BookingSpotResponse> =
-        spots.singleOrNull { it.id == id }?.let { envelope(it) }
+    override suspend fun detail(id: Long): Response<BookingSpotResponse> {
+        beforeDetail()
+        return spots.singleOrNull { it.id == id }?.let { envelope(it) }
             ?: Response.error(404, "{}".toResponseBody())
+    }
 
     override suspend fun create(request: CreateFacility): Response<BookingSpot> {
         createCalls++
@@ -82,8 +86,11 @@ internal class FixtureFacilityApi : FacilityApi {
         return Response.success(reply(spot.wire()))
     }
 
-    override suspend fun update(id: Long, etag: String, request: ChangeFacility): Response<BookingSpotResponse> {
+    override suspend fun update(
+        id: Long, etag: String, request: ChangeFacility, key: String?
+    ): Response<BookingSpotResponse> {
         updateCalls++
+        lastKey = key
         lastMatch = etag
         beforeUpdate()
         if (updateStatus != 200) return Response.error(updateStatus, "{}".toResponseBody())
@@ -139,6 +146,22 @@ class FacilitySyncTest {
     private suspend fun rejected(action: suspend () -> Unit) {
         val failure = runCatching { action() }.exceptionOrNull()
         assertTrue("Expected a facility rejection, got $failure", failure is FacilityFailure || failure is IOException)
+    }
+
+    @Test fun rawMultipliersAndForgedApprovalIdsCannotBypassPricingReview() = scenario {
+        val service = sync()
+        service.refresh()
+        val original = rows().single()
+        rejected { service.create(create.copy(dynamic_multiplier = 1.5), "West Road") }
+        rejected { service.update(original, ChangeFacility(dynamic_multiplier = 1.5)) }
+        val forged = ChangeFacility(dynamic_multiplier = 1.5, recommendation_id = "rec-1")
+        rejected { service.update(original, forged) }
+        rejected { service.update(original, forged, fixturePrice()) { AI_NOW } }
+        api.exposeOwner = false
+        rejected { service.pricingTarget(original) }
+        assertEquals(0, api.createCalls)
+        assertEquals(0, api.updateCalls)
+        assertEquals(original, rows().single())
     }
 
     @Test fun discoveryHoldsTheBookingLockFromRequestThroughSnapshotPublication() = scenario {

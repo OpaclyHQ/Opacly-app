@@ -46,6 +46,7 @@ import io.opacly.app.data.network.portalRole
 import io.opacly.app.data.network.verifiedIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +59,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -130,6 +132,14 @@ internal data class FacilityState(
     val totals: FacilityTotals = FacilityTotals()
 )
 
+internal class PricingReview(
+    val original: FacilityRecord,
+    val snapshot: FacilityRecord,
+    val suggestion: PricingSuggestion
+) {
+    val listing = original.asListing()
+}
+
 class ParkingViewModel internal constructor(
     application: Application,
     private val database: AppDatabase,
@@ -146,14 +156,13 @@ class ParkingViewModel internal constructor(
     private val verifySession: suspend () -> Response<AuthMeResponse>? = {
         platformApiFactory?.let { initializeApi(it) }?.getMe()
     },
+    private val nowMillis: () -> Long = System::currentTimeMillis,
     private val requestPricing: suspend (ParkingListing, OpaclyPlatformApi?) -> PricingSuggestion = { listing, platform ->
-        GeminiService.requestPricingSuggestion(
-            listingId = listing.id, listingName = listing.name, address = listing.address,
-            currentRateInr = listing.ratePerHour, availableSlots = listing.availableSlots,
-            totalSlots = listing.totalSlots, platformApi = platform
-        )
+        GeminiService.requestPricingSuggestion(listing.id, platform)
     },
-    private val chat: suspend (String, String, String) -> String
+    private val chat: suspend (String, String, String) -> String = { prompt, _, mode ->
+        GeminiService.chat(mode, prompt, platformApiFactory?.let { initializeApi(it) })
+    }
 ) : AndroidViewModel(application) {
     internal constructor(
         application: Application, database: AppDatabase, api: OpaclyApi, tokens: SessionTokens,
@@ -173,10 +182,7 @@ class ParkingViewModel internal constructor(
         walletApiFactory = { RetrofitClient.getWalletApi(application) },
         facilityApiFactory = { RetrofitClient.getFacilityApi(application) },
         vehicleApiFactory = { RetrofitClient.getPlatformApi(application) },
-        notificationApiFactory = { RetrofitClient.getPlatformApi(application) },
-        chat = { prompt, instruction, mode ->
-            requestPlatformChat(application, prompt, instruction, mode)
-        }
+        notificationApiFactory = { RetrofitClient.getPlatformApi(application) }
     )
 
     // Kotlin lazy retries a failed initializer without caching the exception.
@@ -289,9 +295,9 @@ class ParkingViewModel internal constructor(
     private val _unreadNotificationCount = MutableStateFlow(0)
     val unreadNotificationCount = _unreadNotificationCount.asStateFlow()
 
-    // Gemini Chat & AI Pricing state
-    private val initialMessages =
-        listOf(ChatMessage("Hi there! I am your OPACLY AI Assistant. How can I help you discover, book, or manage parking slots today?", false))
+    private val initialMessages = listOf(ChatMessage("How can I help with parking?", false))
+    private val _chatError = MutableStateFlow<String?>(null)
+    val chatError = _chatError.asStateFlow()
     private val _chatMessages = MutableStateFlow(initialMessages)
     val chatMessages: StateFlow<List<ChatMessage>> = _chatMessages.asStateFlow()
 
@@ -301,6 +307,10 @@ class ParkingViewModel internal constructor(
 
     private val _pricingLoadingIds = MutableStateFlow<Set<String>>(emptySet())
     val pricingLoadingIds: StateFlow<Set<String>> = _pricingLoadingIds.asStateFlow()
+    private val pricingJobs = mutableMapOf<String, Job>()
+    private val submittedPrices = mutableSetOf<String>()
+    private val _pricingReviews = MutableStateFlow<Map<String, PricingReview>>(emptyMap())
+    internal val pricingReviews = _pricingReviews.asStateFlow()
 
     private val _upiCheckout = MutableStateFlow<UpiCheckoutState?>(null)
     val upiCheckout: StateFlow<UpiCheckoutState?> = _upiCheckout.asStateFlow()
@@ -472,7 +482,9 @@ class ParkingViewModel internal constructor(
     private fun resetSession(preserveGate: Boolean = false) {
         upiPollingJob?.cancel()
         geocodeJob?.cancel()
-        chatJob?.cancel()
+        clearChat()
+        discardReviews()
+        submittedPrices.clear()
         RetrofitClient.clearSessionCookies()
         sessionScope.cancel()
         sessionScope = newSessionScope()
@@ -512,9 +524,6 @@ class ParkingViewModel internal constructor(
         _unreadNotificationCount.value = 0
         admin.reset()
         _announcement.value = null
-        _chatMessages.value = initialMessages
-        _isChatLoading.value = false
-        _pricingLoadingIds.value = emptySet()
     }
 
     private fun <T> observe(source: Flow<T>, state: MutableStateFlow<T>): Deferred<Unit> {
@@ -540,6 +549,9 @@ class ParkingViewModel internal constructor(
                 else repository.facilityCatalog(profile.role).map { rows ->
                     currentCoroutineContext().ensureActive()
                     facilityRows = rows.associateBy { it.serverId.toString() }
+                    _pricingReviews.update { reviews ->
+                        reviews.filter { (id, review) -> facilityRows[id] == review.original }
+                    }
                     _facilities.update { state ->
                         state.copy(available = facilityRows.filterValues { it.available }.keys)
                     }
@@ -587,6 +599,14 @@ class ParkingViewModel internal constructor(
             }.collect { status ->
                 if (activeRepository === repository) _sessionStatus.value = status
             }
+        }
+        sessionScope.launch {
+            combine(featurePolicy, biometricState) { policy, lock -> policy to lock.locked }
+                .distinctUntilChanged().collect { (policy, locked) ->
+                    ensureActive()
+                    if (locked || !policy.pricing) discardReviews()
+                    if (locked || !policy.copilot) clearChat()
+                }
         }
         fetchFeatureFlags()
         observeInbox(profile.role)
@@ -1026,9 +1046,10 @@ class ParkingViewModel internal constructor(
         id: String?,
         onResult: (Boolean, String?) -> Unit,
         pricing: Boolean = false,
+        role: String = "OWNER",
         action: suspend FacilitySync.() -> Unit
     ) {
-        if (!requirePortal("OWNER", onResult)) return
+        if (!requirePortal(role, onResult)) return
         val repository = activeRepository ?: return
         val state = facilities.value
         if (state.loading || (if (id == null) state.creating else id in state.pending)) {
@@ -1039,7 +1060,7 @@ class ParkingViewModel internal constructor(
             else state.copy(pending = state.pending + id)
         sessionScope.launch {
             val failure = try {
-                facilitySync(repository, "OWNER", pricing).action()
+                facilitySync(repository, role, pricing).action()
                 ensureActive()
                 null
             } catch (error: Exception) {
@@ -1052,7 +1073,7 @@ class ParkingViewModel internal constructor(
             if (activeRepository !== repository) return@launch
             _mutationError.value = failure
             _facilities.update { it.copy(error = failure) }
-            if (canAccessPortal("OWNER")) onResult(failure == null, failure)
+            if (canAccessPortal(role)) onResult(failure == null, failure)
         }
     }
 
@@ -1613,68 +1634,120 @@ class ParkingViewModel internal constructor(
         onResult(false, message)
     }
 
-    fun getAiPricingRecommendation(
-        listingId: String,
-        onResult: (PricingSuggestion) -> Unit
-    ) {
-        if (!canAccessPortal("OWNER")) {
-            onResult(PricingSuggestion(success = false, rationale = "", error = "An operator session is required."))
-            return
-        }
-        if (!featurePolicy.value.pricing) {
-            onResult(PricingSuggestion(success = false, rationale = "", error = "AI pricing is currently disabled by administrator policy."))
-            return
-        }
-        val listing = parkingListings.value.find { it.id == listingId } ?: run {
-            onResult(PricingSuggestion(success = false, rationale = "", error = "Refresh facilities and retry."))
-            return
-        }
-        if (listingId in _pricingLoadingIds.value) return
-        val account = activeRepository ?: return
-        _pricingLoadingIds.value = _pricingLoadingIds.value + listingId
-        sessionScope.launch {
-            try {
-                if (!featurePolicy.value.pricing || !canAccessPortal("OWNER")) return@launch
-                val suggestion = requestPricing(listing, platformService)
-                ensureActive()
-                if (featurePolicy.value.pricing && canAccessPortal("OWNER")) onResult(suggestion)
-            } finally {
-                if (activeRepository === account) _pricingLoadingIds.value = _pricingLoadingIds.value - listingId
-            }
+    private fun discardReviews() {
+        pricingJobs.values.toList().forEach { it.cancel() }
+        pricingJobs.clear()
+        _pricingLoadingIds.value = emptySet()
+        _pricingReviews.value = emptyMap()
+    }
+
+    private fun pricingRole(): String? = sessionStatus.value.authorizedRole()?.takeIf {
+        (it == "OWNER" || it == "ADMIN") && canAccessPortal(it) && !isUsingMockBackend.value
+    }
+
+    private suspend fun aiError(error: Exception): String {
+        currentCoroutineContext().ensureActive()
+        if (error is FacilityFailure || error is FacilitySessionChanged) return facilityError(error)
+        if (handleSessionFailure(error)) throw CancellationException("Session reset")
+        return when (error) {
+            is AiFailure -> error.message.orEmpty()
+            is IOException -> "Cannot reach the AI service. Check your connection and retry."
+            else -> "AI service unavailable. Please try again."
         }
     }
 
-    fun saveDynamicPricing(
+    fun getAiPricingRecommendation(listingId: String, onResult: (PricingSuggestion) -> Unit) {
+        val role = pricingRole()
+        val account = activeRepository
+        val expected = facilityRows[listingId]
+        val state = facilities.value
+        val reason = when {
+            role == null || account == null -> "An unlocked operator session is required."
+            !featurePolicy.value.pricing -> "AI pricing is disabled."
+            expected == null -> "Refresh facilities and retry."
+            expected.multiplier != 1.0 -> "Disable the current AI rate first."
+            listingId in state.pending || listingId in pricingJobs -> "A facility request is already in progress."
+            listingId in pricingReviews.value -> "Review or dismiss the existing recommendation first."
+            else -> null
+        }
+        if (reason != null || role == null || account == null || expected == null) {
+            onResult(PricingSuggestion.rejected(reason ?: "Refresh facilities and retry."))
+            return
+        }
+
+        val job = sessionScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val result = try {
+                    val snapshot = facilitySync(account, role, pricing = true).pricingTarget(expected)
+                    val suggestion = requestPricing(snapshot.asListing(), platformService)
+                    ensureActive()
+                    if (pricingRole() != role || !featurePolicy.value.pricing || activeRepository !== account) return@launch
+                    if (facilityRows[listingId] != expected || listingId in facilities.value.pending ||
+                        !suggestion.validFor(snapshot, nowMillis()) || suggestion.recommendationId in submittedPrices
+                    ) throw AiFailure(INVALID_PRICE)
+                    val review = PricingReview(expected, snapshot, suggestion)
+                    _pricingReviews.update { it + (listingId to review) }
+                    suggestion
+                } catch (error: Exception) {
+                    PricingSuggestion.rejected(aiError(error))
+                }
+                if (activeRepository === account && pricingRole() == role && featurePolicy.value.pricing) {
+                    onResult(result)
+                }
+            } finally {
+                if (pricingJobs[listingId] === coroutineContext.job) {
+                    pricingJobs.remove(listingId)
+                    _pricingLoadingIds.update { it - listingId }
+                }
+            }
+        }
+        pricingJobs[listingId] = job
+        _pricingLoadingIds.update { it + listingId }
+        job.start()
+    }
+
+    internal fun dismissPricing(listingId: String, recommendationId: String) {
+        if (pricingReviews.value[listingId]?.suggestion?.recommendationId == recommendationId) {
+            _pricingReviews.update { it - listingId }
+        }
+    }
+
+    internal fun saveDynamicPricing(
         listingId: String,
-        newRate: Double,
+        recommendationId: String,
         onResult: (Boolean, String?) -> Unit = { _, _ -> }
     ) {
-        if (!requirePortal("OWNER", onResult)) return
-        if (!featurePolicy.value.pricing) {
-            val msg = "AI pricing is currently disabled by administrator policy."
-            _mutationError.value = msg
-            onResult(false, msg)
+        val role = pricingRole()
+        val review = pricingReviews.value[listingId]
+        if (role == null || !featurePolicy.value.pricing || review == null ||
+            review.suggestion.recommendationId != recommendationId
+        ) {
+            onResult(false, "No authorized recommendation. Request a new rate.")
             return
         }
-        if (!newRate.isFinite() || newRate <= 0.0 || newRate > 10000.0) {
-            val msg = "Recommended rate must be greater than ₹0 and at most ₹10,000/hr."
-            _mutationError.value = msg
-            onResult(false, msg)
+        val state = facilities.value
+        if (state.loading || listingId in state.pending) {
+            onResult(false, "A facility request is already in progress.")
             return
         }
-        editFacility(listingId, onResult, pricing = true) { row ->
-            val multiplier = newRate / row.basePrice
-            if (!multiplier.isFinite() || multiplier <= 1.0) {
-                throw FacilityFailure("Dynamic pricing must exceed the base rate. Use Edit Rate for a lower price.")
-            }
-            ChangeFacility(dynamic_multiplier = multiplier)
+        // Consume exactly the reviewed ID before launching. An uncertain PUT must
+        // be reconciled with the server before another recommendation is generated.
+        dismissPricing(listingId, recommendationId)
+        val suggestion = review.suggestion
+        if (facilityRows[listingId] != review.original || !suggestion.validFor(review.snapshot, nowMillis()) ||
+            !submittedPrices.add(recommendationId)
+        ) {
+            onResult(false, INVALID_PRICE)
+            return
+        }
+        facilityMutation(listingId, onResult, pricing = true, role = role) {
+            update(review.snapshot, suggestion.change(review.snapshot), suggestion, nowMillis)
         }
     }
 
     private fun editFacility(
         id: String,
         onResult: (Boolean, String?) -> Unit,
-        pricing: Boolean = false,
         change: (FacilityRecord) -> ChangeFacility
     ) {
         if (!requirePortal("OWNER", onResult)) return
@@ -1683,7 +1756,7 @@ class ParkingViewModel internal constructor(
             onResult(false, "This facility is unavailable. Refresh and try again.")
             return
         }
-        facilityMutation(id, onResult, pricing) { update(row, change(row)) }
+        facilityMutation(id, onResult) { update(row, change(row)) }
     }
 
     fun setHourlyRate(listingId: String, rate: Double, onResult: (Boolean, String?) -> Unit) {
@@ -1703,64 +1776,55 @@ class ParkingViewModel internal constructor(
         editFacility(listingId, onResult) { ChangeFacility(dynamic_multiplier = 1.0) }
     }
 
-    // --- Gemini Chat Actions ---
     fun clearChat() {
         chatJob?.cancel()
+        chatJob = null
         _isChatLoading.value = false
-        val name = userProfile.value?.name?.takeIf { it.isNotBlank() } ?: "there"
-        _chatMessages.value = listOf(
-            ChatMessage("Hi $name! I am your OPACLY AI Assistant. How can I help you discover, book, or manage parking slots today?", false)
-        )
+        _chatError.value = null
+        _chatMessages.value = initialMessages
     }
 
-    fun askGemini(prompt: String, mode: String = "low_latency") {
-        if (activeRepository == null || prompt.isBlank() || _isChatLoading.value) return
-
-        val trimmedPrompt = prompt.trim()
-        val userMsg = ChatMessage(trimmedPrompt, true)
-        _chatMessages.value = _chatMessages.value + userMsg
+    fun askGemini(prompt: String, mode: String = "low_latency"): Boolean {
+        if (_isChatLoading.value) return false
+        val account = activeRepository
+        val role = sessionStatus.value.authorizedRole()
+        if (account == null || role == null || !canAccessPortal(role) || isUsingMockBackend.value) {
+            _chatError.value = "Sign in and unlock your account to use Copilot."
+            return false
+        }
+        val error = if (!featurePolicy.value.copilot) "Copilot is unavailable."
+            else GeminiService.promptError(mode, prompt)
+        _chatError.value = error
+        if (error != null) return false
+        val question = prompt.trim()
+        _chatMessages.update { it + ChatMessage(question, true) }
         _isChatLoading.value = true
-        val name = userProfile.value?.name?.takeIf { it.isNotBlank() } ?: "Driver"
 
-        chatJob?.cancel()
-        chatJob = sessionScope.launch {
+        fun authorized() = activeRepository === account && canAccessPortal(role) && featurePolicy.value.copilot
+        val job = sessionScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val systemInstruction = """
-                    You are the OPACLY assistant for smart parking in India.
-                    Help drivers, parking operators, and administrators with booking discovery, OTP-verified entry and exit, escrow-protected payments, and wallet balances.
-                    Keep replies clear, direct, and helpful.
-                    Address $name directly.
-                """.trimIndent()
-
-                val reply = chat(trimmedPrompt, systemInstruction, mode)
+                if (!authorized()) return@launch
+                val reply = chat(question, "", mode)
                 ensureActive()
-
-                val assistantMsg = ChatMessage(reply, false)
-                _chatMessages.value = _chatMessages.value + assistantMsg
+                if (authorized()) {
+                    if (reply.isBlank()) throw AiFailure("Copilot returned an empty reply. Try again.")
+                    _chatMessages.update { it + ChatMessage(reply, false) }
+                }
+            } catch (error: Exception) {
+                val message = aiError(error)
+                if (authorized()) _chatError.value = message
             } finally {
-                _isChatLoading.value = false
+                // Clear can cancel a request and start a new one before this finally runs.
+                if (chatJob === coroutineContext.job) {
+                    chatJob = null
+                    _isChatLoading.value = false
+                }
             }
         }
+        chatJob = job
+        job.start()
+        return true
     }
-}
-
-private suspend fun requestPlatformChat(
-    application: Application,
-    prompt: String,
-    instruction: String,
-    mode: String
-): String {
-    val platformApi = try {
-        RetrofitClient.getPlatformApi(application)
-    } catch (_: Exception) {
-        null
-    }
-    return GeminiService.chat(
-        mode = mode,
-        prompt = prompt,
-        systemInstruction = instruction,
-        platformApi = platformApi
-    ).message
 }
 
 internal enum class RegistrationResult(val message: String) {

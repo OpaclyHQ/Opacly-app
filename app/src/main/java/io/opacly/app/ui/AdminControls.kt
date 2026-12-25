@@ -36,7 +36,8 @@ internal data class FeaturePolicy(
     val pricing: Boolean = false,
     val biometricEnrollment: Boolean = false,
     val announcements: Boolean = false,
-    val quickFill: Boolean = false
+    val quickFill: Boolean = false,
+    val copilot: Boolean = false
 ) {
     val canReserve get() = !maintenance
 
@@ -48,6 +49,7 @@ internal data class FeaturePolicy(
                 maintenance = maintenance,
                 escrow = "escrow_system_enabled" in enabled,
                 pricing = !maintenance && "ai_pricing_enabled" in enabled,
+                copilot = !maintenance && "copilot_enabled" in enabled,
                 biometricEnrollment = "biometrics_enabled" in enabled,
                 announcements = "announcements_enabled" in enabled,
                 quickFill = "seed_accounts_quickfill_enabled" in enabled
