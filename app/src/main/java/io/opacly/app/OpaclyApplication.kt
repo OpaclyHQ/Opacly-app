@@ -15,6 +15,7 @@ object MapplsInitializer {
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
     fun initialize(application: Application): Boolean {
+        if (!BuildConfig.MAPPLS_CONFIGURED) return false
         if (_isReady.value) return true
         return try {
             Mappls.getInstance(application.applicationContext)
