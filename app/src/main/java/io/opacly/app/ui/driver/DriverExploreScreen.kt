@@ -72,9 +72,9 @@ internal fun ExploreContent(
     val colors = OpaclyTheme.colors
     val keyboard = LocalFocusManager.current
     val scroll = rememberLazyListState()
-    var selectedId by remember { mutableStateOf<String?>(null) }
-    var origin by remember { mutableStateOf<MapFocus?>(null) }
-    var placeName by remember { mutableStateOf<String?>(null) }
+    val navigation = driverNavigation()
+    val selectedId = navigation.selectedId
+    val origin = navigation.origin
     var locationRequest by remember { mutableIntStateOf(0) }
 
     val filteredListings = remember(listings, facilities.available, searchQuery, origin) {
@@ -89,26 +89,26 @@ internal fun ExploreContent(
     fun select(id: String?) {
         keyboard.clearFocus()
         locationRequest++
-        selectedId = id
+        navigation.selectedId = id
     }
 
     fun search(text: String) {
         locationRequest++
-        selectedId = null
+        navigation.selectedId = null
         onQuery(text)
     }
 
     fun center(point: MapPoint, label: String?) {
         keyboard.clearFocus()
-        selectedId = null
-        placeName = label
-        origin = MapFocus(point)
+        navigation.selectedId = null
+        navigation.placeName = label
+        navigation.origin = MapFocus(point)
         onQuery("")
     }
 
     BackHandler(enabled = selectedId != null) { select(null) }
     LaunchedEffect(selectedId, selectedListing?.id) {
-        if (selectedListing == null) selectedId = null
+        if (selectedListing == null) navigation.selectedId = null
         else scroll.scrollToItem(1) // Show the map and the selected facility together.
     }
 
@@ -187,7 +187,7 @@ internal fun ExploreContent(
                         }
                     }
                     facilities.error?.let { Text(it, color = colors.sysError, fontSize = 12.sp) }
-                    placeName?.let { name ->
+                    navigation.placeName?.let { name ->
                         Text("By distance from $name", color = colors.textSecondary, fontFamily = InterFontFamily, fontSize = 12.sp)
                     }
                     key(locationRequest) {

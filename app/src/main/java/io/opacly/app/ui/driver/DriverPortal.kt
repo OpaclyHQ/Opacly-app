@@ -1,6 +1,7 @@
 package io.opacly.app.ui.driver
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -50,6 +51,7 @@ fun DriverPortal(
 ) {
     val profile = viewModel.verifiedPortalProfile("DRIVER") ?: return
     val colors = OpaclyTheme.colors
+    BackHandler(enabled = selectedTab != 0) { onSelectTab(0) }
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
 
     MutationFeedback(viewModel)

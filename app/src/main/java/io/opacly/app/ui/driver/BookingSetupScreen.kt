@@ -29,10 +29,19 @@ import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.theme.*
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookingSetupScreen(
     listing: ParkingListing,
+    viewModel: ParkingViewModel,
+    onBack: () -> Unit,
+    onBookingConfirmed: (Long) -> Unit
+) = BookingSetupScreen(listing.id, listing.ratePerHour, viewModel, onBack, onBookingConfirmed)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun BookingSetupScreen(
+    listingId: String,
+    initialRate: Double?,
     viewModel: ParkingViewModel,
     onBack: () -> Unit,
     onBookingConfirmed: (Long) -> Unit
@@ -47,7 +56,7 @@ fun BookingSetupScreen(
     val checkingWallet by viewModel.walletRefreshing.collectAsStateWithLifecycle()
     val walletError by viewModel.walletError.collectAsStateWithLifecycle()
 
-    val liveListing = listings.find { it.id == listing.id }
+    val liveListing = listings.find { it.id == listingId }
     val bookingAccount = remember { profile?.email }
     if (bookingAccount == null || bookingAccount != profile?.email) {
         LaunchedEffect(Unit) { onBack() }
@@ -70,8 +79,9 @@ fun BookingSetupScreen(
     val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
 
     val selectedVehicle = garage.selected
-    var selectedHours by remember { mutableIntStateOf(2) }
-    var reviewedRate by remember { mutableDoubleStateOf(listing.ratePerHour) }
+    val navigation = driverNavigation()
+    val selectedHours = navigation.hours
+    var reviewedRate by remember(listingId) { mutableStateOf(initialRate) }
 
     LaunchedEffect(bookingAccount) { viewModel.refreshVehicles() }
 
@@ -196,12 +206,12 @@ fun BookingSetupScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(1, 2, 4, 8, 12).forEach { hrs ->
+                reservationHours.forEach { hrs ->
                     val isSelected = selectedHours == hrs
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(enabled = !pending) { selectedHours = hrs },
+                            .clickable(enabled = !pending) { navigation.hours = hrs },
                         shape = OpaclyShapes.ButtonShapeSmall,
                         color = if (isSelected) colors.interactiveDefault else colors.surfaceDefault,
                         border = BorderStroke(1.dp, if (isSelected) colors.interactiveDefault else colors.borderDefault)
@@ -223,7 +233,9 @@ fun BookingSetupScreen(
             }
 
             if (reviewedRate != liveListing.ratePerHour) {
-                Text("The hourly rate changed. Review the new total before continuing.", color = colors.sysWarning)
+                val message = if (reviewedRate == null) "Review the current total before continuing."
+                    else "The hourly rate changed. Review the new total before continuing."
+                Text(message, color = colors.sysWarning)
                 TextButton(enabled = !pending, onClick = { reviewedRate = liveListing.ratePerHour }) {
                     Text("Review total of ₹${String.format(Locale.US, "%.2f", totalAmount)}")
                 }

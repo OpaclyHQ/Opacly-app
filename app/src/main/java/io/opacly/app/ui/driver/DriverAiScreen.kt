@@ -49,7 +49,8 @@ internal fun CopilotContent(
 ) {
     val colors = OpaclyTheme.colors
     var textInput by remember(enabled) { mutableStateOf("") }
-    var selectedAiMode by remember { mutableStateOf("low_latency") }
+    val navigation = driverNavigation()
+    val selectedAiMode = navigation.mode
     val listState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
     val canEdit = enabled && !isLoading
@@ -113,7 +114,7 @@ internal fun CopilotContent(
             ).forEach { (mode, label) ->
                 val active = selectedAiMode == mode
                 Surface(
-                    modifier = Modifier.clickable(enabled = canEdit) { selectedAiMode = mode },
+                    modifier = Modifier.clickable(enabled = canEdit) { navigation.mode = mode },
                     shape = OpaclyShapes.BadgeShape,
                     color = if (active) colors.brandPurple else colors.surfaceDefault,
                     border = BorderStroke(1.dp, if (active) colors.brandPurple else colors.borderDefault)
