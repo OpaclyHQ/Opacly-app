@@ -72,11 +72,11 @@ class ExploreLocationTest {
         val locator = locator(this)
         locator.click()
         locator.click()
-        assertEquals(LocateState.LOADING, locator.state)
+        assertEquals(LocateState.LOADING, locator.state.value)
         runCurrent()
         assertEquals(0, prompts)
         assertEquals(1, source.calls)
-        assertEquals(LocateState.PRECISE, locator.state)
+        assertEquals(LocateState.PRECISE, locator.state.value)
         assertEquals(listOf(MapPoint(22.57, 88.36)), targets)
     }
 
@@ -93,7 +93,7 @@ class ExploreLocationTest {
         assertEquals(0, source.calls)
         locator.resume()
         runCurrent()
-        assertEquals(LocateState.APPROXIMATE, locator.state)
+        assertEquals(LocateState.APPROXIMATE, locator.state.value)
         assertEquals(listOf(MapPoint(22.57, 88.36)), targets)
     }
 
@@ -102,10 +102,10 @@ class ExploreLocationTest {
         val locator = locator(this)
         locator.click()
         locator.permissionResult(showRationale = true)
-        assertEquals(LocateState.DENIED, locator.state)
+        assertEquals(LocateState.DENIED, locator.state.value)
         locator.click()
         locator.permissionResult(showRationale = false)
-        assertEquals(LocateState.BLOCKED, locator.state)
+        assertEquals(LocateState.BLOCKED, locator.state.value)
         locator.click()
         assertEquals(2, prompts)
         assertEquals(listOf(true), settings)
@@ -118,7 +118,7 @@ class ExploreLocationTest {
         val locator = locator(this)
         locator.click()
         runCurrent()
-        assertEquals(LocateState.DISABLED, locator.state)
+        assertEquals(LocateState.DISABLED, locator.state.value)
         locator.click()
         assertEquals(listOf(false), settings)
         assertEquals(0, source.calls)
@@ -143,7 +143,7 @@ class ExploreLocationTest {
             source.locateFix = { invalid }
             locator.click()
             runCurrent()
-            assertEquals(LocateState.UNAVAILABLE, locator.state)
+            assertEquals(LocateState.UNAVAILABLE, locator.state.value)
         }
         assertTrue(targets.isEmpty())
     }
@@ -153,7 +153,7 @@ class ExploreLocationTest {
         val locator = locator(this)
         locator.click()
         runCurrent()
-        assertEquals(LocateState.DENIED, locator.state)
+        assertEquals(LocateState.DENIED, locator.state.value)
         assertTrue(targets.isEmpty())
     }
 
@@ -162,11 +162,11 @@ class ExploreLocationTest {
         source.locateFix = { throw SecurityException() }
         locator.click()
         runCurrent()
-        assertEquals(LocateState.DENIED, locator.state)
+        assertEquals(LocateState.DENIED, locator.state.value)
         source.locateFix = { throw IllegalStateException() }
         locator.click()
         runCurrent()
-        assertEquals(LocateState.UNAVAILABLE, locator.state)
+        assertEquals(LocateState.UNAVAILABLE, locator.state.value)
         assertTrue(targets.isEmpty())
     }
 
@@ -177,7 +177,7 @@ class ExploreLocationTest {
         locator.click()
         advanceTimeBy(13_000)
         assertTrue(cancelled)
-        assertEquals(LocateState.TIMEOUT, locator.state)
+        assertEquals(LocateState.TIMEOUT, locator.state.value)
         assertTrue(targets.isEmpty())
         source.locateFix = { fix() }
         locator.click()
@@ -195,7 +195,7 @@ class ExploreLocationTest {
         locator.resume()
         runCurrent()
         assertTrue(cancelled)
-        assertEquals(LocateState.IDLE, locator.state)
+        assertEquals(LocateState.IDLE, locator.state.value)
         assertEquals(1, source.calls)
         assertTrue(targets.isEmpty())
     }

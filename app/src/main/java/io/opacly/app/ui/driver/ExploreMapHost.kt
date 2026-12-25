@@ -214,6 +214,7 @@ private class MapSession(
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) = Unit
+    @Deprecated("Android 14 and later use onTrimMemory instead")
     override fun onLowMemory() = releaseMemory()
     override fun onTrimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) releaseMemory()

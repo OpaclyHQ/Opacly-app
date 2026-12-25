@@ -21,11 +21,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -35,6 +33,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -47,6 +46,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
@@ -122,8 +123,8 @@ internal class ExploreLocator(
     private val onLocated: (MapPoint) -> Unit,
     private val nowNanos: () -> Long = SystemClock::elapsedRealtimeNanos
 ) {
-    var state by mutableStateOf(LocateState.IDLE)
-        private set
+    private val _state = MutableStateFlow(LocateState.IDLE)
+    val state = _state.asStateFlow()
     private var job: Job? = null
     private var resumed = false
     private var awaitingResume = false
@@ -133,13 +134,13 @@ internal class ExploreLocator(
         if (awaitingResume) {
             awaitingResume = false
             resolve()
-        } else if (state == LocateState.DISABLED || state == LocateState.BLOCKED) {
+        } else if (_state.value == LocateState.DISABLED || _state.value == LocateState.BLOCKED) {
             try {
                 if (source.grant() != LocationGrant.NONE) {
-                    state = if (source.enabled()) LocateState.IDLE else LocateState.DISABLED
+                    _state.value = if (source.enabled()) LocateState.IDLE else LocateState.DISABLED
                 }
             } catch (_: RuntimeException) {
-                state = LocateState.UNAVAILABLE
+                _state.value = LocateState.UNAVAILABLE
             }
         }
     }
@@ -147,53 +148,53 @@ internal class ExploreLocator(
     fun pause() {
         resumed = false
         job?.cancel()
-        if (state == LocateState.LOADING) state = LocateState.IDLE
+        if (_state.value == LocateState.LOADING) _state.value = LocateState.IDLE
     }
 
     fun request(askPermission: () -> Unit, openSettings: (Boolean) -> Unit) {
-        if (!resumed || state == LocateState.REQUESTING || state == LocateState.LOADING) return
+        if (!resumed || _state.value == LocateState.REQUESTING || _state.value == LocateState.LOADING) return
         try {
             when {
                 source.grant() == LocationGrant.NONE -> {
-                    if (state == LocateState.BLOCKED) return openSettings(true)
-                    state = LocateState.REQUESTING
+                    if (_state.value == LocateState.BLOCKED) return openSettings(true)
+                    _state.value = LocateState.REQUESTING
                     askPermission()
                 }
-                !source.enabled() && state == LocateState.DISABLED -> openSettings(false)
+                !source.enabled() && _state.value == LocateState.DISABLED -> openSettings(false)
                 else -> resolve()
             }
         } catch (_: RuntimeException) {
-            state = LocateState.UNAVAILABLE
+            _state.value = LocateState.UNAVAILABLE
         }
     }
 
     fun permissionResult(showRationale: Boolean) {
-        if (state != LocateState.REQUESTING) return
+        if (_state.value != LocateState.REQUESTING) return
         when {
             source.grant() == LocationGrant.NONE ->
-                state = if (showRationale) LocateState.DENIED else LocateState.BLOCKED
+                _state.value = if (showRationale) LocateState.DENIED else LocateState.BLOCKED
             resumed -> resolve()
             else -> awaitingResume = true
         }
     }
 
     private fun resolve() {
-        state = LocateState.LOADING
+        _state.value = LocateState.LOADING
         job = scope.launch {
             val point = try {
                 val grant = source.grant()
                 if (grant == LocationGrant.NONE) {
-                    state = LocateState.DENIED
+                    _state.value = LocateState.DENIED
                     return@launch
                 }
                 if (!source.enabled()) {
-                    state = LocateState.DISABLED
+                    _state.value = LocateState.DISABLED
                     return@launch
                 }
                 val fix = withTimeout(TIMEOUT_MS) { source.locate() }
                 ensureActive()
                 val target = fix?.let { MapPoint(it.latitude, it.longitude) }
-                state = when {
+                _state.value = when {
                     grant != source.grant() -> LocateState.DENIED
                     !source.enabled() -> LocateState.DISABLED
                     fix == null || target == null || !target.valid || fix.elapsedRealtimeNanos <= 0L ||
@@ -204,18 +205,18 @@ internal class ExploreLocator(
                 }
                 target
             } catch (_: TimeoutCancellationException) {
-                state = LocateState.TIMEOUT
+                _state.value = LocateState.TIMEOUT
                 return@launch
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SecurityException) {
-                state = LocateState.DENIED
+                _state.value = LocateState.DENIED
                 return@launch
             } catch (_: RuntimeException) {
-                state = LocateState.UNAVAILABLE
+                _state.value = LocateState.UNAVAILABLE
                 return@launch
             }
-            if (point != null && (state == LocateState.PRECISE || state == LocateState.APPROXIMATE)) {
+            if (point != null && (_state.value == LocateState.PRECISE || _state.value == LocateState.APPROXIMATE)) {
                 onLocated(point)
             }
         }
@@ -269,7 +270,7 @@ internal fun ExploreLocationRow(
     openSettings: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val state = locator.state
+    val state by locator.state.collectAsStateWithLifecycle()
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             state.message, modifier = Modifier.weight(1f), fontFamily = InterFontFamily,
