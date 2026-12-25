@@ -148,6 +148,22 @@ class FacilitySyncTest {
         assertTrue("Expected a facility rejection, got $failure", failure is FacilityFailure || failure is IOException)
     }
 
+    @Test fun rawMultipliersAndForgedApprovalIdsCannotBypassPricingReview() = scenario {
+        val service = sync()
+        service.refresh()
+        val original = rows().single()
+        rejected { service.create(create.copy(dynamic_multiplier = 1.5), "West Road") }
+        rejected { service.update(original, ChangeFacility(dynamic_multiplier = 1.5)) }
+        val forged = ChangeFacility(dynamic_multiplier = 1.5, recommendation_id = "rec-1")
+        rejected { service.update(original, forged) }
+        rejected { service.update(original, forged, fixturePrice()) { AI_NOW } }
+        api.exposeOwner = false
+        rejected { service.pricingTarget(original) }
+        assertEquals(0, api.createCalls)
+        assertEquals(0, api.updateCalls)
+        assertEquals(original, rows().single())
+    }
+
     @Test fun discoveryHoldsTheBookingLockFromRequestThroughSnapshotPublication() = scenario {
         api.beforeCatalog = {
             assertTrue(db.bookingSyncLock.isLocked)

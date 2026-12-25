@@ -160,6 +160,8 @@ internal class FacilitySync(
     }
 
     suspend fun create(request: CreateFacility, address: String) = db.facilitySyncLock.withLock {
+        // A new facility has no server ID or version against which to issue an approval.
+        if (request.dynamic_multiplier != 1.0) throw FacilityFailure(INVALID_PRICE)
         val operator = operatorId()
         val spot = api.create(request).confirmed()
         if (spot.name != request.name || spot.latitude != request.latitude || spot.longitude != request.longitude ||
@@ -215,14 +217,17 @@ internal class FacilitySync(
         approval: PricingSuggestion? = null,
         now: () -> Long = System::currentTimeMillis
     ) = db.facilitySyncLock.withLock {
+        // Manual edits can reset dynamic pricing, but cannot supply a new multiplier.
+        val setsDynamicRate = change.dynamic_multiplier != null && change.dynamic_multiplier != 1.0
+        if (approval == null && (setsDynamicRate || change.recommendation_id != null)) {
+            throw FacilityFailure(INVALID_PRICE)
+        }
         val operator = operatorId()
         val latest = checkedDetail(expected, operator, pricing = approval != null)
         val version = requireNotNull(latest.version)
         // The lock, identity and detail reads can all outlive a short-lived recommendation.
-        if (approval != null || change.recommendation_id != null) {
-            if (approval == null || !approval.validFor(latest, now()) ||
-                change != approval.change(latest)
-            ) throw FacilityFailure(INVALID_PRICE)
+        if (approval != null && (!approval.validFor(latest, now()) || change != approval.change(latest))) {
+            throw FacilityFailure(INVALID_PRICE)
         }
         val response = api.update(expected.serverId, version, change)
         if (response.code() == 409 || response.code() == 412) {
