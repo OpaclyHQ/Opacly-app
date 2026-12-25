@@ -85,11 +85,20 @@ android {
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
+// Only public client configuration belongs in BuildConfig and manifest placeholders.
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
+  ignoreList.add("^(?!BACKEND_BASE_URL$).*")
+}
+
+// Exercise the actual release fields in JVM CI without building or signing an APK.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+  val releaseConfig = tasks.named("generateReleaseBuildConfig")
+  inputs.files(releaseConfig, rootProject.file(".env.example"))
+  systemProperty("opacly.releaseConfig", releaseConfig.get().outputs.files.asPath)
+  systemProperty("opacly.excludedKeys", secrets.ignoreList.joinToString("|") { "(?:$it)" })
+  systemProperty("opacly.moduleDir", projectDir)
 }
 
 googleServices {

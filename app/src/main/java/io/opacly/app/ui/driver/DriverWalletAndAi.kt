@@ -29,9 +29,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.opacly.app.data.GeminiService
 import io.opacly.app.data.WalletTransaction
 import io.opacly.app.data.formatInr
 import io.opacly.app.data.parseTopUpMinor
+import io.opacly.app.ui.ChatMessage
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.theme.*
@@ -348,13 +350,30 @@ private fun WalletEntry(tx: WalletTransaction) {
 
 @Composable
 fun DriverAiScreen(viewModel: ParkingViewModel) {
-    val colors = OpaclyTheme.colors
     val messages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val isLoading by viewModel.isChatLoading.collectAsStateWithLifecycle()
-    var textInput by remember { mutableStateOf("") }
+    val error by viewModel.chatError.collectAsStateWithLifecycle()
+    val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
+    CopilotContent(messages, isLoading, policy.copilot, error, viewModel::askGemini, viewModel::clearChat)
+}
+
+@Composable
+internal fun CopilotContent(
+    messages: List<ChatMessage>,
+    isLoading: Boolean,
+    enabled: Boolean,
+    error: String?,
+    onSend: (String, String) -> Boolean,
+    onClear: () -> Unit
+) {
+    val colors = OpaclyTheme.colors
+    var textInput by remember(enabled) { mutableStateOf("") }
     var selectedAiMode by remember { mutableStateOf("low_latency") }
     val listState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
+    val canEdit = enabled && !isLoading
+    val tooLong = textInput.length > GeminiService.MAX_PROMPT_LENGTH
+    val canSend = canEdit && !tooLong && textInput.isNotBlank()
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -362,10 +381,8 @@ fun DriverAiScreen(viewModel: ParkingViewModel) {
         }
     }
 
-    val sendPrompt = {
-        val candidate = textInput.trim()
-        if (!isLoading && candidate.isNotBlank()) {
-            viewModel.askGemini(candidate, selectedAiMode)
+    fun sendPrompt() {
+        if (canSend && onSend(textInput.trim(), selectedAiMode)) {
             textInput = ""
             keyboardController?.hide()
         }
@@ -383,7 +400,7 @@ fun DriverAiScreen(viewModel: ParkingViewModel) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "OPACLY Copilot",
                     fontFamily = GeistFontFamily,
@@ -392,13 +409,16 @@ fun DriverAiScreen(viewModel: ParkingViewModel) {
                     color = colors.textPrimary
                 )
                 Text(
-                    text = "Ask about nearby parking, rates, or bookings.",
+                    text = "Ask about parking, rates, or bookings.",
                     fontFamily = InterFontFamily,
                     fontSize = 12.sp,
                     color = colors.textSecondary
                 )
             }
-            TextButton(onClick = { viewModel.clearChat() }) {
+            TextButton(onClick = {
+                textInput = ""
+                onClear()
+            }) {
                 Text("Clear", fontFamily = InterFontFamily, color = colors.interactiveDefault)
             }
         }
@@ -408,12 +428,11 @@ fun DriverAiScreen(viewModel: ParkingViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
                 "low_latency" to "Fast",
-                "high_thinking" to "Deep",
-                "maps" to "Places"
+                "high_thinking" to "Deep"
             ).forEach { (mode, label) ->
                 val active = selectedAiMode == mode
                 Surface(
-                    modifier = Modifier.clickable(enabled = !isLoading) { selectedAiMode = mode },
+                    modifier = Modifier.clickable(enabled = canEdit) { selectedAiMode = mode },
                     shape = OpaclyShapes.BadgeShape,
                     color = if (active) colors.brandPurple else colors.surfaceDefault,
                     border = BorderStroke(1.dp, if (active) colors.brandPurple else colors.borderDefault)
@@ -439,10 +458,7 @@ fun DriverAiScreen(viewModel: ParkingViewModel) {
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            items(
-                items = messages,
-                key = { "${it.timestamp}_${it.isUser}_${it.text.hashCode()}" }
-            ) { msg ->
+            items(messages) { msg ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start
@@ -474,6 +490,20 @@ fun DriverAiScreen(viewModel: ParkingViewModel) {
             }
         }
 
+        val feedback = when {
+            !enabled -> "Copilot is currently unavailable."
+            tooLong -> "Use ${GeminiService.MAX_PROMPT_LENGTH} characters or fewer."
+            else -> error
+        }
+        feedback?.let {
+            Text(
+                text = it,
+                color = colors.sysError,
+                fontFamily = InterFontFamily,
+                fontSize = 13.sp,
+                modifier = Modifier.testTag("ai_chat_feedback")
+            )
+        }
         Spacer(modifier = Modifier.height(10.dp))
 
         Row(
@@ -484,7 +514,8 @@ fun DriverAiScreen(viewModel: ParkingViewModel) {
             OutlinedTextField(
                 value = textInput,
                 onValueChange = { textInput = it },
-                enabled = !isLoading,
+                enabled = canEdit,
+                isError = tooLong,
                 placeholder = { Text("Ask OPACLY Copilot...", fontFamily = InterFontFamily) },
                 shape = OpaclyShapes.InputShape,
                 singleLine = true,
@@ -496,13 +527,13 @@ fun DriverAiScreen(viewModel: ParkingViewModel) {
             )
 
             IconButton(
-                onClick = sendPrompt,
-                enabled = !isLoading && textInput.isNotBlank(),
+                onClick = ::sendPrompt,
+                enabled = canSend,
                 modifier = Modifier
                     .size(48.dp)
                     .clip(OpaclyShapes.ButtonShape)
                     .background(
-                        if (!isLoading && textInput.isNotBlank()) colors.interactiveDefault
+                        if (canSend) colors.interactiveDefault
                         else colors.borderDefault
                     )
                     .testTag("ai_chat_send_btn")

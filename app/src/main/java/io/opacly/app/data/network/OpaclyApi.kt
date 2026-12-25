@@ -496,7 +496,9 @@ data class MarkNotificationReadRequest(
 data class AiChatRequest(
     val mode: String,
     val message: String
-)
+) {
+    override fun toString() = "AiChatRequest(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class AiChatResponse(
@@ -510,10 +512,13 @@ data class AiChatResponse(
 @JsonClass(generateAdapter = true)
 data class PricingRecommendationResponse(
     val success: Boolean = false,
+    val recommendation_id: String? = null,
+    val facility_id: Long? = null,
     val rate_minor: Long? = null,
-    val currency: String = "INR",
+    val currency: String? = null,
+    val unit: String? = null,
     val rationale: String? = null,
     val expires_at: String? = null,
-    val version: Int = 1,
+    val version: String? = null,
     val detail: String? = null
 )

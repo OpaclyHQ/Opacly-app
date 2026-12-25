@@ -76,7 +76,7 @@ class LogoutIsolationTest {
         }
 
         override suspend fun getFeatureFlags() =
-            Response.success(listOf(FeatureFlag("flag-${tokens.get()}", true)))
+            Response.success(listOf(FeatureFlag("flag-${tokens.get()}", true), FeatureFlag("copilot_enabled", true)))
 
         override suspend fun getUsers() =
             Response.success(listOf(AdminUserItem(accountA, "Private directory", "ADMIN")))

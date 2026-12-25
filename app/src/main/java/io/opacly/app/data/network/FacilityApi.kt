@@ -26,7 +26,8 @@ internal interface FacilityApi {
     suspend fun update(
         @Path("id") id: Long,
         @Header("If-Match") etag: String,
-        @Body request: ChangeFacility
+        @Body request: ChangeFacility,
+        @Header("Idempotency-Key") key: String? = request.recommendation_id
     ): Response<BookingSpotResponse>
 
     @RequiresSession
@@ -52,7 +53,8 @@ internal data class CreateFacility(
 internal data class ChangeFacility(
     val base_price: Double? = null,
     val dynamic_multiplier: Double? = null,
-    val is_available: Boolean? = null
+    val is_available: Boolean? = null,
+    val recommendation_id: String? = null
 )
 
 @JsonClass(generateAdapter = true)
