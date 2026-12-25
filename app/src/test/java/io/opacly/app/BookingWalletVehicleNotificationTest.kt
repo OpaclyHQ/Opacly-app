@@ -87,7 +87,7 @@ class BookingWalletVehicleNotificationTest {
                 Response.success(TokenResponse("tok-$email", "bearer", email, "Driver", "DRIVER", wallet_balance = 1000.0))
             override suspend fun register(request: RegisterRequest) = error("unused")
             override suspend fun getFeatureFlags() = Response.success(
-                listOf(FeatureFlag("maintenance_mode", maintenanceMode))
+                listOf(FeatureFlag("maintenance_mode", maintenanceMode), FeatureFlag("copilot_enabled", true))
             )
             override suspend fun updateFeatureFlag(name: String, request: FeatureFlagUpdateRequest) = error("unused")
             override suspend fun getUsers() = Response.success(emptyList<AdminUserItem>())

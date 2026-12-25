@@ -266,3 +266,8 @@ Implement further security-layer updates including encrypted keystore integratio
 
 - Explore shows synced parking facilities on Mappls. Search, availability and booking remain accessible in a list when the map cannot load.
 - My location uses a recent approximate or precise fix to center the map and sort parking by distance. Drivers can also search by place without granting permission.
+
+## Unreleased | Copilot and pricing (#17)
+
+- Copilot uses the authenticated backend. If the service is unavailable, the app explains why it cannot answer.
+- Operators can review a suggested hourly rate before applying it. Expired, changed or repeated approvals cannot overwrite a newer price.

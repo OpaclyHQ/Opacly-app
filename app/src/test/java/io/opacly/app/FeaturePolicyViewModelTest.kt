@@ -99,10 +99,11 @@ class FeaturePolicyViewModelTest {
                             val id = if (role == "DRIVER") 17L else 10L
                             Response.success(AuthMeResponse(true, AccountIdentity(id, email, role, true)))
                         },
+                        nowMillis = { AI_NOW },
                         requestPricing = { listing, _ ->
                             pricingRequests.add(listing.id)
                             started.complete(Unit)
-                            PricingSuggestion(success = true, recommendedRateInr = reply.await(), rationale = "Test")
+                            fixturePrice(minor = (reply.await() * 100).toLong())
                         }
                     ) { _, _, _ -> error("Unexpected chat request") }
                     try {
@@ -227,7 +228,7 @@ class FeaturePolicyViewModelTest {
         model.getAiPricingRecommendation("lot") { denied.complete(it) }
         assertFalse(denied.await().success)
         val saved = CompletableDeferred<Boolean>()
-        model.saveDynamicPricing("lot", 99.0) { ok, _ -> saved.complete(ok) }
+        model.saveDynamicPricing("lot", "rec-1") { ok, _ -> saved.complete(ok) }
         assertFalse(saved.await())
         assertTrue(pricingRequests.isEmpty())
         assertEquals(20.0, account.parkingListings.first().single().ratePerHour, 0.0)
@@ -242,7 +243,7 @@ class FeaturePolicyViewModelTest {
         model.getAiPricingRecommendation("1") { denied.complete(it) }
         assertFalse(denied.await().success)
         val savedWhileDisabled = CompletableDeferred<Boolean>()
-        model.saveDynamicPricing("1", 99.0) { success, _ -> savedWhileDisabled.complete(success) }
+        model.saveDynamicPricing("1", "rec-1") { success, _ -> savedWhileDisabled.complete(success) }
         assertFalse(savedWhileDisabled.await())
         yield()
         assertTrue(pricingRequests.isEmpty())
@@ -253,7 +254,7 @@ class FeaturePolicyViewModelTest {
         model.getAiPricingRecommendation("1") { rate.complete(requireNotNull(it.recommendedRateInr)) }
         assertEquals(31.0, rate.await(), 0.0)
         assertEquals(listOf("1"), pricingRequests)
-        model.saveDynamicPricing("1", rate.await())
+        model.saveDynamicPricing("1", "rec-1")
         val saved = model.parkingListings.first { it.single().isAiPricingEnabled }.single()
         assertEquals(31.0, saved.ratePerHour, 0.0)
     }

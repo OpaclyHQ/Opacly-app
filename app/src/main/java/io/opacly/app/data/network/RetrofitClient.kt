@@ -138,7 +138,10 @@ object RetrofitClient {
                 outgoing.tag(Invocation::class.java, null)
             }
             // A Retrofit invocation tag can stringify form arguments, including credentials.
-            if (url.encodedPath.startsWith("/api/v1/auth/")) outgoing.tag(Invocation::class.java, null)
+            if (url.encodedPath.startsWith("/api/v1/auth/") ||
+                invocation?.arguments()?.singleOrNull() is AiChatRequest ||
+                url.encodedPath.endsWith("/pricing-recommendation")
+            ) outgoing.tag(Invocation::class.java, null)
             if (method?.isAnnotationPresent(RequiresSession::class.java) == true) {
                 val token = if (method.declaringClass == FastApiSignIn::class.java) {
                     request.tag(PendingBearer::class.java)?.value

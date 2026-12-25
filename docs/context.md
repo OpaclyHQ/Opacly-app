@@ -1066,3 +1066,10 @@
 - `DriverPortal.kt`, `ExploreMapModels.kt`, `ExploreMapHost.kt` and `MapplsSurface.kt` share the confirmed inventory between a searchable list and a lifecycle-bound map. Marker IDs resolve current availability and pricing at selection. The list works without a map or location permission.
 - `ExploreLocation.kt` requests a fresh foreground fix on demand. Coordinates stay on the device. `GeocodingService.kt` and `ParkingViewModel.kt` report place-search errors separately from empty facility results and clear search state at session reset.
 - Added `ExploreMapAndLocationTest.kt`, `ExploreMapHostTest.kt` and `ExploreLocationTest.kt`. Follow up on a licensed device for tile loading, GL teardown, actual system permission dialogs and GPS behavior.
+
+## 2026-12-25T14:00:14+05:30 | Copilot and pricing approval (#17)
+
+- Removed provider requests and credentials from `GeminiService.kt`, `.env.example` and the Android build. `OpaclyApi.kt` and `RetrofitClient.kt` use authenticated platform requests with redacted failures. JVM tests inspect generated release configuration.
+- `AdminControls.kt`, `ParkingViewModel.kt`, `DriverWalletAndAi.kt` and `OwnerPortal.kt` gate AI features, separate chat and per-facility jobs and invalidate outstanding work on session changes. Only an explicit review can submit an unexpired recommendation.
+- `FacilityApi.kt` and `FacilitySync.kt` recheck the operator, owner, facility version and rate before the conditional update. Added contract, session, approval and Compose tests. No Room or TLS changes.
+- FastAPI follow-up at `f071169` needs proxy and flag routes, server quotas, owner IDs, strong ETags and atomic replay and expiry checks. See `ARCHITECTURE.md` and the PR contract.

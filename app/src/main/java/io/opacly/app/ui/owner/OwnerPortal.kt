@@ -34,6 +34,7 @@ import io.opacly.app.ui.components.OpaclyLogoSize
 import io.opacly.app.ui.components.ThemeToggle
 import io.opacly.app.ui.theme.*
 import io.opacly.app.ui.verifiedPortalProfile
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 private fun parseHourlyRate(value: String): Double? {
@@ -120,6 +121,79 @@ internal fun PricingAction(
 }
 
 @Composable
+internal fun PricingApprovalDialog(
+    listing: ParkingListing,
+    suggestion: PricingSuggestion,
+    changed: Boolean,
+    busy: Boolean,
+    onApprove: (String, String) -> Unit,
+    onDismiss: (String, String) -> Unit,
+    nowMillis: () -> Long = System::currentTimeMillis
+) {
+    val proposedRate = suggestion.recommendedRateInr ?: return
+    val colors = OpaclyTheme.colors
+    var expired by remember(suggestion) { mutableStateOf(suggestion.expiresAt <= nowMillis()) }
+    var answered by remember(suggestion) { mutableStateOf(false) }
+    LaunchedEffect(suggestion) {
+        delay((suggestion.expiresAt - nowMillis()).coerceAtLeast(0L))
+        expired = true
+    }
+
+    fun dismiss() {
+        if (answered) return
+        answered = true
+        onDismiss(listing.id, suggestion.recommendationId)
+    }
+
+    AlertDialog(
+        onDismissRequest = ::dismiss,
+        containerColor = colors.surfaceDefault,
+        shape = OpaclyShapes.CardShapeLarge,
+        title = {
+            Text("Review AI Pricing Recommendation", fontFamily = GeistFontFamily,
+                fontWeight = FontWeight.Bold, color = colors.textPrimary)
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(listing.name, fontFamily = GeistFontFamily, fontWeight = FontWeight.SemiBold)
+                Text(
+                    String.format(Locale.US, "₹%.2f/hr → ₹%.2f/hr", listing.ratePerHour, proposedRate),
+                    fontFamily = GeistFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.interactiveDefault
+                )
+                Text(suggestion.rationale, fontFamily = InterFontFamily, fontSize = 13.sp, color = colors.textSecondary)
+                when {
+                    changed -> Text("This facility changed. Request a new recommendation.", color = colors.sysError)
+                    expired -> Text("This recommendation expired. Request a new rate.", color = colors.sysError)
+                    else -> Unit
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !answered && !busy && !changed && !expired,
+                onClick = {
+                    if (nowMillis() >= suggestion.expiresAt) expired = true
+                    if (!answered && !busy && !changed && !expired) {
+                        answered = true
+                        onApprove(listing.id, suggestion.recommendationId)
+                    }
+                }
+            ) { Text("Apply Rate", fontFamily = InterFontFamily) }
+        },
+        dismissButton = {
+            TextButton(enabled = !answered, onClick = ::dismiss) {
+                Text("Dismiss", fontFamily = InterFontFamily, color = colors.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
 fun OwnerPortal(
     viewModel: ParkingViewModel,
     onLogOut: () -> Unit
@@ -133,6 +207,7 @@ fun OwnerPortal(
     val totals = facilities.totals
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val pricingLoadingIds by viewModel.pricingLoadingIds.collectAsStateWithLifecycle()
+    val pricingReviews by viewModel.pricingReviews.collectAsStateWithLifecycle()
     val geocodeResults by viewModel.geocodeResults.collectAsStateWithLifecycle()
 
     var showAddDialog by remember(profile.email) { mutableStateOf(false) }
@@ -143,8 +218,6 @@ fun OwnerPortal(
     var selectedPlace by remember(profile.email) { mutableStateOf<GeocodePlace?>(null) }
     var addDialogError by remember(profile.email) { mutableStateOf<String?>(null) }
     var editing by remember(profile.email) { mutableStateOf<ParkingListing?>(null) }
-    // Discard a pending review if pricing is paused, even if the feature is later re-enabled.
-    var pendingPricingReview by remember(profile.email, policy.pricing) { mutableStateOf<Pair<ParkingListing, PricingSuggestion>?>(null) }
 
     val showResult: (Boolean, String?) -> Unit = { ok, message ->
         Toast.makeText(context, if (ok) "Facility updated." else message ?: "Update failed. Please retry.", Toast.LENGTH_LONG).show()
@@ -306,9 +379,7 @@ fun OwnerPortal(
                             onDisable = { viewModel.disableDynamicPricing(listing.id, onResult = showResult) }
                         ) {
                             viewModel.getAiPricingRecommendation(listing.id) { suggestion ->
-                                if (suggestion.success && suggestion.recommendedRateInr != null) {
-                                    pendingPricingReview = listing to suggestion
-                                } else {
+                                if (!suggestion.success) {
                                     Toast.makeText(
                                         context,
                                         suggestion.error ?: "Unable to fetch AI pricing recommendation.",
@@ -341,55 +412,24 @@ fun OwnerPortal(
         )
     }
 
-    pendingPricingReview?.takeIf { policy.pricing }?.let { (listing, suggestion) ->
-        val pending = listing.id in facilities.pending
-        val changed = listing !in listings
-        val proposedRate = suggestion.recommendedRateInr ?: listing.ratePerHour
-        AlertDialog(
-            onDismissRequest = { if (!pending) pendingPricingReview = null },
-            containerColor = colors.surfaceDefault,
-            shape = OpaclyShapes.CardShapeLarge,
-            title = {
-                Text("Review AI Pricing Recommendation", fontFamily = GeistFontFamily, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "${listing.name}: ₹${String.format(Locale.US, "%.2f", listing.ratePerHour)}/hr -> ₹${String.format(Locale.US, "%.2f", proposedRate)}/hr",
-                        fontFamily = GeistFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.interactiveDefault
-                    )
-                    Text(
-                        suggestion.rationale,
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        color = colors.textSecondary
-                    )
-                    if (changed) Text("This facility changed. Request a new recommendation.", color = colors.sysError)
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !pending && !changed && !facilities.loading,
-                    onClick = {
-                        viewModel.saveDynamicPricing(listing.id, proposedRate) { ok, err ->
-                            if (ok) {
-                                pendingPricingReview = null
-                                Toast.makeText(context, "Dynamic pricing applied.", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, err ?: "Failed to update rate.", Toast.LENGTH_LONG).show()
-                            }
-                        }
+    if (policy.pricing && !showAddDialog && editing == null) {
+        pricingReviews.values.firstOrNull()?.let { review ->
+            PricingApprovalDialog(
+                listing = review.listing,
+                suggestion = review.suggestion,
+                changed = review.listing !in listings,
+                busy = facilities.loading || review.listing.id in facilities.pending,
+                onApprove = { listingId, recommendationId ->
+                    viewModel.saveDynamicPricing(listingId, recommendationId) { ok, err ->
+                        // A refresh may have started between the last frame and this tap.
+                        if (!ok) viewModel.dismissPricing(listingId, recommendationId)
+                        val message = if (ok) "Dynamic pricing applied." else err ?: "Could not confirm the new rate."
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                     }
-                ) { Text(if (pending) "Saving…" else "Apply Rate") }
-            },
-            dismissButton = {
-                TextButton(enabled = !pending, onClick = { pendingPricingReview = null }) {
-                    Text("Dismiss", fontFamily = InterFontFamily, color = colors.textSecondary)
-                }
-            }
-        )
+                },
+                onDismiss = viewModel::dismissPricing
+            )
+        }
     }
 
     if (showAddDialog) {

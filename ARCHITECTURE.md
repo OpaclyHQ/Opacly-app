@@ -43,7 +43,7 @@ The source code is organized into clean package modules reflecting their technic
   * **`data/`**
     * `Database.kt`: Contains definitions for the Room SQL Database, schema entities, and Data Access Objects (DAOs).
     * `ParkingRepository.kt`: Orchestrates the flow of data between the local DB cache and the network client, handling pre-populations of mock data on first boot.
-    * `GeminiService.kt`: OkHttp client executing raw REST API calls directly to Google Generative AI beta endpoints securely.
+    * `GeminiService.kt` validates structured Copilot and pricing responses from the authenticated platform API.
     * **`security/`**
       * `SecureStorage.kt`: Encapsulates sensitive preferences (biometric configurations, tokens, offline logs) safely on device.
   * **`ui/`**
@@ -67,15 +67,10 @@ The local SQLite cache acts as the single source of truth for offline operationa
 
 ---
 
-## 🤖 Gemini AI Integration Flow
+## Copilot and pricing
 
-The application interfaces directly with Google Generative AI REST endpoints to query specialized LLMs without high-latency SDK footprints:
+Android calls the configured FastAPI origin through authenticated Retrofit. Provider credentials, quotas and prompts for the model belong on the server. The app sends only the user's message and mode for chat. Grounded Places remains unavailable.
 
-1. **Routing Strategy**:
-   - **Low-Latency Mode**: Routes conversational user prompts to the highly efficient `gemini-3.5-flash` model.
-   - **High-Thinking Mode**: Queries the `gemini-3.1-pro-preview` model, requesting deep logical reasoning or complex structural calculations.
-   - **Search Grounding Mode**: Enables Google Search & Maps Grounding capabilities on the model, returning location-aware references.
-2. **REST Execution**:
-   - Requests are configured inside `GeminiService` using raw `JSONObject` construction.
-   - Sent via an `OkHttp` client with strict `60s` read and write timeouts to prevent connection drops during long-running reasoning phases.
-   - Parses the returned response JSON on `Dispatchers.IO` to extract the final generated text before passing it to the Presentation Flow.
+The client expects `POST /api/v1/ai/chat` and `POST /api/v1/listings/{id}/pricing-recommendation`. Backend revision `f071169` lacks both proxy routes and the feature flag endpoint. Until those are deployed, the features stay unavailable.
+
+Pricing requires operator review of an INR hourly rate and rationale. The app checks a server recommendation ID, facility identity, strong version, ₹1 to ₹10,000 bounds and an expiry within 15 minutes. Approval rechecks identity and facility detail before a conditional `PUT /api/v1/spots/{id}` with `If-Match` and `Idempotency-Key`. FastAPI must enforce the same checks atomically. Only a confirmed response with a new strong ETag updates Room.
