@@ -202,6 +202,8 @@ class ParkingViewModel internal constructor(
     val bookingEscrowSupported = _bookingEscrowSupported.asStateFlow()
     private val session by lazy { application.getSharedPreferences("opacly_session", Context.MODE_PRIVATE) }
     private val uiPrefs by lazy { application.getSharedPreferences("opacly_ui_prefs", Context.MODE_PRIVATE) }
+    internal var driverNavigationScope = ""
+        private set
     private val credentialLock = Mutex()
     private val _sessionFailure = MutableStateFlow<SessionFailure?>(null)
     internal val sessionFailure = _sessionFailure.asStateFlow()
@@ -490,6 +492,7 @@ class ParkingViewModel internal constructor(
         sessionScope = newSessionScope()
         activeRepository = null
         if (!preserveGate) {
+            driverNavigationScope = ""
             closeGate()
             biometrics.bind(null, enabled = false)
         }
@@ -568,6 +571,13 @@ class ParkingViewModel internal constructor(
         )
         currentCoroutineContext().ensureActive()
         recoveryAccount = null
+        // A fresh login replaces the entire session preference file. Only a reverified
+        // session may reuse its random UI namespace, including after process death.
+        driverNavigationScope = if (profile.role == "DRIVER") {
+            session.getString("driver_navigation", null) ?: UUID.randomUUID().toString().also {
+                session.edit().putString("driver_navigation", it).apply()
+            }
+        } else ""
         val effectiveRoles = setOf(profile.role)
         _allowedRoles.value = effectiveRoles
         if (!biometricState.value.enabled) biometrics.bind(profile.email, profile.isBiometricEnabled)

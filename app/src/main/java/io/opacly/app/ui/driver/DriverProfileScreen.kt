@@ -90,7 +90,8 @@ fun DriverProfileScreen(
     val ready = !garage.busy && !pending
     val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
     var vehicleInput by remember(profile?.email) { mutableStateOf("") }
-    var selectedVehicleType by remember(profile?.email) { mutableStateOf("Car") }
+    val navigation = driverNavigation()
+    val selectedVehicleType = navigation.vehicleType
     var vehicleError by remember(profile?.email) { mutableStateOf<String?>(null) }
     var pendingVehicleDelete by remember(profile?.email) { mutableStateOf<RegisteredVehicle?>(null) }
     var activeLegalDoc by remember { mutableStateOf<String?>(null) }
@@ -214,7 +215,7 @@ fun DriverProfileScreen(
                 vehicleTypes.forEach { vType ->
                     val active = selectedVehicleType == vType
                     Surface(
-                        modifier = Modifier.clickable(enabled = ready) { selectedVehicleType = vType },
+                        modifier = Modifier.clickable(enabled = ready) { navigation.vehicleType = vType },
                         shape = OpaclyShapes.BadgeShape,
                         color = if (active) colors.brandPurple else colors.surfaceElevated,
                         border = BorderStroke(1.dp, if (active) colors.brandPurple else colors.borderDefault)
