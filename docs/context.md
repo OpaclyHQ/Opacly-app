@@ -1073,3 +1073,9 @@
 - `AdminControls.kt`, `ParkingViewModel.kt`, `DriverWalletAndAi.kt` and `OwnerPortal.kt` gate AI features, separate chat and per-facility jobs and invalidate outstanding work on session changes. Only an explicit review can submit an unexpired recommendation.
 - `FacilityApi.kt` and `FacilitySync.kt` recheck the operator, owner, facility version and rate before the conditional update. Added contract, session, approval and Compose tests. No Room or TLS changes.
 - FastAPI follow-up at `f071169` needs proxy and flag routes, server quotas, owner IDs, strong ETags and atomic replay and expiry checks. See `ARCHITECTURE.md` and the PR contract.
+
+## 2026-12-25T22:04:40+05:30 | Driver navigation (#18)
+
+- Split Explore, facility details, reservation setup, bookings, wallet and Copilot into separate files under `ui/driver`. The extraction passed the existing 367 tests, Android test compilation, lint and security checks.
+- `Screens.kt`, `ParkingViewModel.kt` and `DriverNavigation.kt` associate safe UI choices with a random login-specific identifier. Restoration waits for the verified driver. Location, payment consent, prices, gate data and account credentials stay out of saved navigation.
+- `BookingSetupScreen.kt` resolves current rows by ID. System Back returns to the parent screen or Explore. `DriverNavigationRestorationTest.kt` covers Back, recreation, account changes and lock boundaries. Verify predictive Back animations on a device.

@@ -18,13 +18,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.NotificationItem
-import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.security.BiometricResult
 import io.opacly.app.ui.admin.AdminPortal
 import io.opacly.app.ui.auth.WelcomeScreen
 import io.opacly.app.ui.driver.BookingSetupScreen
 import io.opacly.app.ui.driver.DriverPortal
+import io.opacly.app.ui.driver.DriverNavigation
+import io.opacly.app.ui.driver.LocalDriverNavigation
+import io.opacly.app.ui.driver.rememberDriverNavigation
 import io.opacly.app.ui.owner.OwnerPortal
 import io.opacly.app.ui.scanner.GateSubmissionGuard
 import io.opacly.app.ui.scanner.QrScannerScreen
@@ -67,6 +69,7 @@ internal class GateTarget(val bookingId: Long, val serverId: Long, val entry: Bo
 private fun BookingGateScanner(target: GateTarget, viewModel: ParkingViewModel) {
     val context = LocalContext.current
     key(target) {
+        BackHandler { viewModel.closeGate() }
         QrScannerScreen(
             modeLabel = if (target.entry) "ENTRY VERIFICATION" else "EXIT VERIFICATION",
             guard = target.submissions,
@@ -100,6 +103,8 @@ fun AppNavigation(
     val colors = OpaclyTheme.colors
 
     // Keep collecting while paused so the portal, booking and scanner all leave composition.
+    val session by viewModel.sessionStatus.collectAsState()
+    val navigation = rememberDriverNavigation(session, viewModel.driverNavigationScope)
     val lock by viewModel.biometricState.collectAsState()
     if (lock.locked) {
         Column(
@@ -122,7 +127,6 @@ fun AppNavigation(
     }
 
     // Only a verified, unlocked session can expose a portal, including during restoration.
-    val session by viewModel.sessionStatus.collectAsState()
     if (session == SessionStatus.Restoring || session == SessionStatus.Locked) {
         LinearProgressIndicator(modifier.fillMaxWidth())
         return
@@ -135,11 +139,8 @@ fun AppNavigation(
     val admin by viewModel.adminState.collectAsStateWithLifecycle()
     val announcement by viewModel.announcement.collectAsStateWithLifecycle()
 
-    // Private routes belong only to the current verified principal. Never restore them from a Bundle.
-    var selectedListingForBooking by remember(profile?.email, role) { mutableStateOf<ParkingListing?>(null) }
+    // Gate targets are in memory only and never part of the saved navigation state.
     val gateTarget by viewModel.gateTarget.collectAsStateWithLifecycle()
-    var driverTabIndex by remember(profile?.email, role) { mutableIntStateOf(0) }
-    var exploreSearchQuery by remember(profile?.email, role) { mutableStateOf("") }
 
     Scaffold(
         containerColor = colors.canvasEditorial,
@@ -172,48 +173,65 @@ fun AppNavigation(
         }
     ) { innerPadding ->
         Box(modifier = modifier.padding(innerPadding)) {
-            val target = gateTarget.takeIf { role == "DRIVER" }
-            val listingToBook = selectedListingForBooking.takeIf { role == "DRIVER" }
             when {
                 profile == null -> WelcomeScreen(viewModel)
+                role == "DRIVER" -> DriverRoute(viewModel, navigation, gateTarget)
+                role == "OWNER" -> OwnerPortal(viewModel, onLogOut = {})
+                role == "ADMIN" -> AdminPortal(viewModel, onLogOut = {})
+                else -> WelcomeScreen(viewModel)
+            }
+        }
+    }
+}
 
-                target != null -> BookingGateScanner(target, viewModel)
+@Composable
+internal fun DriverRoute(
+    viewModel: ParkingViewModel,
+    navigation: DriverNavigation,
+    gateTarget: GateTarget?
+) {
+    if (viewModel.verifiedPortalProfile("DRIVER") == null ||
+        navigation.scope != viewModel.driverNavigationScope
+    ) return
 
-                listingToBook != null -> {
-                    BackHandler {
-                        if (!viewModel.mutationPending.value) selectedListingForBooking = null
+    val context = LocalContext.current
+    key(navigation.scope) {
+        CompositionLocalProvider(LocalDriverNavigation provides navigation) {
+            val setupId = navigation.setupId
+            when {
+                gateTarget != null -> BookingGateScanner(gateTarget, viewModel)
+                setupId != null -> {
+                    val back = {
+                        if (!viewModel.mutationPending.value) navigation.dismissSetup()
                     }
+                    BackHandler(onBack = back)
                     BookingSetupScreen(
-                        listing = listingToBook,
+                        listingId = setupId,
+                        initialRate = navigation.initialRate,
                         viewModel = viewModel,
-                        onBack = { selectedListingForBooking = null },
+                        onBack = back,
                         onBookingConfirmed = { bookingId ->
-                            if (bookingId > 0L && selectedListingForBooking?.id == listingToBook.id) {
-                                selectedListingForBooking = null
-                                driverTabIndex = 1
+                            if (bookingId > 0L && navigation.setupId == setupId &&
+                                navigation.scope == viewModel.driverNavigationScope
+                            ) {
+                                navigation.dismissSetup()
+                                navigation.tab = 1
                                 Toast.makeText(context, "Booking confirmed.", Toast.LENGTH_LONG).show()
                             }
                         }
                     )
                 }
-
-                role == "DRIVER" -> {
-                    DriverPortal(
-                        viewModel = viewModel,
-                        selectedTab = driverTabIndex,
-                        onSelectTab = { driverTabIndex = it },
-                        searchQuery = exploreSearchQuery,
-                        onSearchQueryChange = { exploreSearchQuery = it },
-                        onLogOut = {},
-                        onBookListing = { listing -> selectedListingForBooking = listing },
-                        onScanEntry = { booking -> viewModel.openGate(booking, entry = true) },
-                        onScanExit = { booking -> viewModel.openGate(booking, entry = false) }
-                    )
-                }
-
-                role == "OWNER" -> OwnerPortal(viewModel, onLogOut = {})
-                role == "ADMIN" -> AdminPortal(viewModel, onLogOut = {})
-                else -> WelcomeScreen(viewModel)
+                else -> DriverPortal(
+                    viewModel = viewModel,
+                    selectedTab = navigation.tab,
+                    onSelectTab = { navigation.tab = it },
+                    searchQuery = navigation.search,
+                    onSearchQueryChange = { navigation.search = it },
+                    onLogOut = {},
+                    onBookListing = { navigation.startSetup(it.id, it.ratePerHour) },
+                    onScanEntry = { viewModel.openGate(it, entry = true) },
+                    onScanExit = { viewModel.openGate(it, entry = false) }
+                )
             }
         }
     }

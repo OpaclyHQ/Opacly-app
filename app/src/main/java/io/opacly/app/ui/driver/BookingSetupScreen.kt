@@ -4,13 +4,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,21 +20,28 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.opacly.app.data.Booking
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.formatInr
 import io.opacly.app.data.inrMinor
 import io.opacly.app.ui.FeaturePolicy
 import io.opacly.app.ui.ParkingViewModel
-import io.opacly.app.ui.components.GlassButton
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.theme.*
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookingSetupScreen(
     listing: ParkingListing,
+    viewModel: ParkingViewModel,
+    onBack: () -> Unit,
+    onBookingConfirmed: (Long) -> Unit
+) = BookingSetupScreen(listing.id, listing.ratePerHour, viewModel, onBack, onBookingConfirmed)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun BookingSetupScreen(
+    listingId: String,
+    initialRate: Double?,
     viewModel: ParkingViewModel,
     onBack: () -> Unit,
     onBookingConfirmed: (Long) -> Unit
@@ -52,7 +56,7 @@ fun BookingSetupScreen(
     val checkingWallet by viewModel.walletRefreshing.collectAsStateWithLifecycle()
     val walletError by viewModel.walletError.collectAsStateWithLifecycle()
 
-    val liveListing = listings.find { it.id == listing.id }
+    val liveListing = listings.find { it.id == listingId }
     val bookingAccount = remember { profile?.email }
     if (bookingAccount == null || bookingAccount != profile?.email) {
         LaunchedEffect(Unit) { onBack() }
@@ -75,8 +79,9 @@ fun BookingSetupScreen(
     val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
 
     val selectedVehicle = garage.selected
-    var selectedHours by remember { mutableIntStateOf(2) }
-    var reviewedRate by remember { mutableDoubleStateOf(listing.ratePerHour) }
+    val navigation = driverNavigation()
+    val selectedHours = navigation.hours
+    var reviewedRate by remember(listingId) { mutableStateOf(initialRate) }
 
     LaunchedEffect(bookingAccount) { viewModel.refreshVehicles() }
 
@@ -201,12 +206,12 @@ fun BookingSetupScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(1, 2, 4, 8, 12).forEach { hrs ->
+                reservationHours.forEach { hrs ->
                     val isSelected = selectedHours == hrs
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(enabled = !pending) { selectedHours = hrs },
+                            .clickable(enabled = !pending) { navigation.hours = hrs },
                         shape = OpaclyShapes.ButtonShapeSmall,
                         color = if (isSelected) colors.interactiveDefault else colors.surfaceDefault,
                         border = BorderStroke(1.dp, if (isSelected) colors.interactiveDefault else colors.borderDefault)
@@ -228,7 +233,9 @@ fun BookingSetupScreen(
             }
 
             if (reviewedRate != liveListing.ratePerHour) {
-                Text("The hourly rate changed. Review the new total before continuing.", color = colors.sysWarning)
+                val message = if (reviewedRate == null) "Review the current total before continuing."
+                    else "The hourly rate changed. Review the new total before continuing."
+                Text(message, color = colors.sysWarning)
                 TextButton(enabled = !pending, onClick = { reviewedRate = liveListing.ratePerHour }) {
                     Text("Review total of ₹${String.format(Locale.US, "%.2f", totalAmount)}")
                 }
@@ -366,275 +373,5 @@ internal fun ReservationPaymentControls(
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold
         )
-    }
-}
-
-@Composable
-fun DriverBookingsScreen(
-    viewModel: ParkingViewModel,
-    onScanEntry: (Booking) -> Unit,
-    onScanExit: (Booking) -> Unit
-) {
-    val colors = OpaclyTheme.colors
-    val bookings by viewModel.bookings.collectAsStateWithLifecycle()
-    val listings by viewModel.parkingListings.collectAsStateWithLifecycle()
-    val refreshing by viewModel.bookingsRefreshing.collectAsStateWithLifecycle()
-    val syncError by viewModel.bookingSyncError.collectAsStateWithLifecycle()
-    val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
-
-    LaunchedEffect(viewModel) { viewModel.refreshBookings() }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.canvasEditorial)
-            .imePadding()
-            .padding(16.dp)
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "My Bookings",
-                fontFamily = GeistFontFamily,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(
-                onClick = viewModel::refreshBookings,
-                enabled = !refreshing && !pending,
-                modifier = Modifier.testTag("refresh_bookings")
-            ) {
-                Text(if (syncError == null) "Refresh" else "Retry")
-            }
-        }
-        if (refreshing) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-        } else if (syncError != null) {
-            Text(syncError.orEmpty(), color = colors.sysError, fontFamily = InterFontFamily)
-            if (bookings.isNotEmpty()) Text("Showing saved bookings.", color = colors.textSecondary)
-        } else {
-            Text(
-                text = "Scan a code at the gate to verify entry or exit.",
-                fontFamily = InterFontFamily,
-                fontSize = 13.sp,
-                color = colors.textSecondary
-            )
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (bookings.isEmpty() && !refreshing && syncError == null) {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ConfirmationNumber,
-                        contentDescription = null,
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(40.dp)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "No bookings yet",
-                        fontFamily = GeistFontFamily,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "Reserve a parking slot from the Explore tab.",
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        color = colors.textSecondary
-                    )
-                }
-            }
-        } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(bookings, key = { it.id }) { booking ->
-                    val listingName = listings.find { it.id == booking.parkingId }?.name
-                        ?: booking.parkingName.ifBlank { booking.parkingId }
-                    BookingCard(
-                        booking = booking,
-                        listingName = listingName,
-                        viewModel = viewModel,
-                        onScanEntry = { onScanEntry(booking) },
-                        onScanExit = { onScanExit(booking) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun BookingCard(
-    booking: Booking,
-    listingName: String,
-    viewModel: ParkingViewModel,
-    onScanEntry: () -> Unit,
-    onScanExit: () -> Unit
-) {
-    val colors = OpaclyTheme.colors
-    val serverId = booking.serverId?.takeIf { it > 0L }
-    val paid = booking.paymentStatus.equals("paid", ignoreCase = true)
-    val statusColor = when (booking.status) {
-        "PENDING" -> colors.sysWarning
-        "ACTIVE" -> colors.sysSuccess
-        "COMPLETED" -> colors.interactiveDefault
-        else -> colors.sysError
-    }
-
-    val entries by viewModel.walletTransactions.collectAsStateWithLifecycle()
-    val escrowLabel = remember(booking, entries) {
-        val amount = inrMinor(booking.amount)
-        fun confirmed(type: String, direction: String) = entries.any {
-            it.serverId != null && it.status == "SUCCESS" && it.accountId == booking.accountId &&
-                it.bookingId == serverId && it.type == type && it.direction == direction &&
-                it.currency == "INR" && amount != null && it.amountMinor == amount
-        }
-        when {
-            !booking.isEscrow || serverId == null -> null
-            confirmed("REFUND", "CREDIT") -> "ESCROW REFUNDED"
-            confirmed("ESCROW_RELEASE", "DEBIT") -> "ESCROW SETTLED"
-            booking.status == "CANCELLED" -> "REFUND UNCONFIRMED"
-            booking.status == "COMPLETED" -> "SETTLEMENT UNCONFIRMED"
-            confirmed("ESCROW_HOLD", "DEBIT") -> "ESCROW LOCKED"
-            else -> "HOLD UNCONFIRMED"
-        }
-    }
-
-    GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        testTag = "booking_card_${booking.id}"
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = listingName,
-                    fontFamily = GeistFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = listOfNotNull(
-                        serverId?.let { "Booking #$it" } ?: "Archived booking",
-                        booking.vehicleNo.takeIf { it.isNotBlank() }
-                    ).joinToString(" • "),
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
-                    color = colors.textSecondary,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-                Text(
-                    text = "${booking.fromTime} to ${booking.toTime}",
-                    fontFamily = InterFontFamily,
-                    fontSize = 12.sp,
-                    color = colors.textSecondary
-                )
-            }
-
-            Surface(
-                shape = OpaclyShapes.BadgeShape,
-                color = statusColor.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.3f))
-            ) {
-                Text(
-                    text = booking.status,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    color = statusColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = inrMinor(booking.amount)?.let(::formatInr) ?: "Amount unavailable",
-                fontFamily = GeistFontFamily,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary
-            )
-            if (escrowLabel != null) {
-                Surface(
-                    shape = OpaclyShapes.BadgeShape,
-                    color = statusColor.copy(alpha = 0.1f)
-                ) {
-                    Text(
-                        text = escrowLabel,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = statusColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-        }
-
-        if (booking.status == "PENDING" || booking.status == "ACTIVE") {
-            val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
-            val refreshing by viewModel.bookingsRefreshing.collectAsStateWithLifecycle()
-            Spacer(modifier = Modifier.height(12.dp))
-            if (serverId == null) {
-                Text("No server confirmation. Refresh your bookings.", color = colors.sysWarning)
-                return@GlassCard
-            }
-            if (!paid) {
-                Text("Gate access requires confirmed payment. Refresh your bookings.", color = colors.sysWarning)
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (pending || refreshing) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                } else if (booking.status == "PENDING") {
-                    if (paid) {
-                        GlassButton(
-                            text = "Scan Entry QR",
-                            onClick = onScanEntry,
-                            containerColor = colors.interactiveDefault,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    GlassButton(
-                        text = "Cancel",
-                        onClick = { viewModel.cancelBooking(booking.id) },
-                        isOutlined = true,
-                        modifier = Modifier.weight(0.7f)
-                    )
-                } else if (paid) {
-                    GlassButton(
-                        text = "Scan Exit QR",
-                        onClick = onScanExit,
-                        containerColor = colors.brandPurple,
-                        contentColor = colors.brandChartreuse,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
     }
 }

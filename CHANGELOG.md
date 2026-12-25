@@ -271,3 +271,8 @@ Implement further security-layer updates including encrypted keystore integratio
 
 - Copilot uses the authenticated backend. If the service is unavailable, the app explains why it cannot answer.
 - Operators can review a suggested hourly rate before applying it. Expired, changed or repeated approvals cannot overwrite a newer price.
+
+## Unreleased | Driver navigation (#18)
+
+- Drivers can return to their tab, search and selected facility after rotation. Back closes the current detail or setup screen before leaving Explore.
+- Restored reservations show the current listing and require a fresh price review. Signing out clears the navigation choices for that session.
