@@ -10,6 +10,7 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -323,7 +324,7 @@ class DriverNavigationRestorationTest {
         assertFalse(vm.canAccessPortal("DRIVER"))
         signIn()
         tab("explore").assertIsSelected()
-        search().assertTextEquals("")
+        assertEquals("", search().fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
     }
 
     @Test fun switchingAccountsClearsSetupSelectionAndSearchEvenWithTheSameTestToken() {
