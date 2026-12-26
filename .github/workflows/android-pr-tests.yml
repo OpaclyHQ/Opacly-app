@@ -109,10 +109,14 @@ jobs:
           "$tools/sdkmanager" "emulator" "platform-tools" "$image"
           "$tools/avdmanager" create avd --name regression --package "$image" \
             --path "$ANDROID_AVD_HOME/regression.avd" --device pixel --force <<<no
+          # A fresh test device only needs space for the two debug APKs and test data.
+          config="$ANDROID_AVD_HOME/regression.avd/config.ini"
+          sed -i '/^disk\.dataPartition\.size[[:space:]]*=/d' "$config"
+          echo 'disk.dataPartition.size=2048M' >> "$config"
           emulator="$ANDROID_HOME/emulator/emulator"
           "$emulator" -list-avds | grep -Fx regression
           adb start-server
-          "$emulator" -avd regression -accel on -no-window \
+          "$emulator" -avd regression -accel on -no-window -partition-size 2048 \
             -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
           trap 'adb emu kill || true' EXIT
