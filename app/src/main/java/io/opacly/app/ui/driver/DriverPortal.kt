@@ -187,14 +187,6 @@ fun DriverPortal(
                     NavigationBarItem(
                         selected = selectedTab == 3,
                         onClick = { onSelectTab(3) },
-                        icon = { Icon(Icons.Default.SmartToy, "AI Copilot") },
-                        label = { Text("Copilot", fontFamily = InterFontFamily, fontSize = 11.sp) },
-                        colors = itemColors,
-                        modifier = Modifier.testTag("tab_ai")
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 4,
-                        onClick = { onSelectTab(4) },
                         icon = { Icon(Icons.Default.Person, "Profile") },
                         label = { Text("Profile", fontFamily = InterFontFamily, fontSize = 11.sp) },
                         colors = itemColors,
@@ -224,8 +216,7 @@ fun DriverPortal(
                         onExploreClick = { onSelectTab(0) }
                     )
                     2 -> DriverWalletScreen(viewModel)
-                    3 -> DriverAiScreen(viewModel)
-                    4 -> DriverProfileScreen(viewModel, onLogOut)
+                    3 -> DriverProfileScreen(viewModel, onLogOut)
                 }
             }
         }

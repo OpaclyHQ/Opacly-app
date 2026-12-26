@@ -2,7 +2,6 @@ package io.opacly.app
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import io.opacly.app.data.GeminiService
 import io.opacly.app.data.network.RetrofitClient
 import io.opacly.app.data.network.TlsSecurityConfig
 import io.opacly.app.data.security.CryptoAgileKeyManager
@@ -59,8 +58,7 @@ class TlsPqcSecurityTest {
         assertEquals("https://opacly.vercel.app/", RetrofitClient.DEFAULT_BASE_URL)
         val clients = listOf(
             TlsSecurityConfig.createSecureOkHttpClient(),
-            RetrofitClient.createOkHttpClient(context, RetrofitClient.DEFAULT_BASE_URL),
-            GeminiService.client
+            RetrofitClient.createOkHttpClient(context, RetrofitClient.DEFAULT_BASE_URL)
         )
 
         for (client in clients) {

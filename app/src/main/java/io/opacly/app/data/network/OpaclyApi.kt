@@ -198,12 +198,6 @@ interface OpaclyPlatformApi {
     ): Response<SimpleSuccessResponse>
 
     @RequiresSession
-    @POST("api/v1/ai/chat")
-    suspend fun aiChat(
-        @Body request: AiChatRequest
-    ): Response<AiChatResponse>
-
-    @RequiresSession
     @POST("api/v1/listings/{id}/pricing-recommendation")
     suspend fun getPricingRecommendation(
         @Path("id") listingId: String
@@ -578,21 +572,6 @@ data class NotificationsResponse(
 @JsonClass(generateAdapter = true)
 data class MarkNotificationReadRequest(
     val is_read: Boolean = true
-)
-
-@JsonClass(generateAdapter = true)
-data class AiChatRequest(
-    val mode: String,
-    val message: String
-)
-
-@JsonClass(generateAdapter = true)
-data class AiChatResponse(
-    val success: Boolean = false,
-    val reply: String? = null,
-    val places: List<String> = emptyList(),
-    val sources: List<String> = emptyList(),
-    val detail: String? = null
 )
 
 @JsonClass(generateAdapter = true)

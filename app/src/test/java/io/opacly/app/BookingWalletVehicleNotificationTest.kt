@@ -48,7 +48,6 @@ class BookingWalletVehicleNotificationTest {
 
     private fun testScenario(
         maintenanceMode: Boolean = false,
-        chatImpl: suspend (String, String, String) -> String = { _, _, _ -> "ok" },
         block: suspend (ParkingViewModel, AppDatabase) -> Unit
     ) {
         app.getSharedPreferences("opacly_session", Context.MODE_PRIVATE).edit().clear().commit()
@@ -76,7 +75,7 @@ class BookingWalletVehicleNotificationTest {
             try {
                 runBlocking(main) {
                     val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
-                    val vm = ParkingViewModel(app, db, api, tokens, chatImpl)
+                    val vm = ParkingViewModel(app, db, api, tokens)
                     try {
                         withTimeout(15_000) {
                             val signedIn = CompletableDeferred<UserProfile?>()
@@ -170,31 +169,12 @@ class BookingWalletVehicleNotificationTest {
     }
 
     @Test
-    fun darkModePreferencePersistsAndAiChatUsesGenericNameAndSingleFlightGuard() {
-        var chatCalls = 0
-        val releaseChat = CompletableDeferred<Unit>()
-        testScenario(
-            chatImpl = { _, _, _ ->
-                chatCalls++
-                releaseChat.await()
-                "Nearby bay costs ₹40/hr."
-            }
-        ) { vm, _ ->
+    fun darkModePreferencePersists() {
+        testScenario { vm, _ ->
             assertFalse(vm.isDarkMode.value)
             vm.setDarkMode(true)
             assertTrue(vm.isDarkMode.value)
             assertTrue(app.getSharedPreferences("opacly_ui_prefs", Context.MODE_PRIVATE).getBoolean("dark_mode", false))
-
-            vm.clearChat()
-            assertFalse(vm.chatMessages.value.first().text.contains("Dharmendra"))
-
-            vm.askGemini("Find parking")
-            vm.askGemini("Duplicate click while loading")
-            assertEquals(true, vm.isChatLoading.value)
-
-            releaseChat.complete(Unit)
-            vm.isChatLoading.first { !it }
-            assertEquals(1, chatCalls)
         }
     }
 }

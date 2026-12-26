@@ -95,18 +95,15 @@ class ParkingViewModel internal constructor(
     private val removeBiometricKey: suspend (String) -> Unit = ::deleteBiometricKey,
     private val platformApiFactory: (() -> OpaclyPlatformApi)? = null,
     private val requestPricing: suspend (ParkingListing, OpaclyPlatformApi?) -> PricingSuggestion = { listing, platform ->
-        GeminiService.requestPricingSuggestion(
-            listingId = listing.id, listingName = listing.name, address = listing.address,
-            currentRateInr = listing.ratePerHour, availableSlots = listing.availableSlots,
-            totalSlots = listing.totalSlots, platformApi = platform
+        PricingRecommendationService.requestPricingSuggestion(
+            listingId = listing.id,
+            platformApi = platform
         )
-    },
-    private val chat: suspend (String, String, String) -> String
+    }
 ) : AndroidViewModel(application) {
     internal constructor(
-        application: Application, database: AppDatabase, api: OpaclyApi, tokens: SessionTokens,
-        chat: suspend (String, String, String) -> String
-    ) : this(application, database, { api }, tokens, chat = chat)
+        application: Application, database: AppDatabase, api: OpaclyApi, tokens: SessionTokens
+    ) : this(application, database, { api }, tokens)
 
     constructor(application: Application) : this(
         application, AppDatabase.getInstance(application), { RetrofitClient.getApi(application) },
@@ -116,10 +113,7 @@ class ParkingViewModel internal constructor(
             override fun clear() = SecureStorage.clearToken(application).getOrThrow()
             override fun invalidate() = SecureStorage.clearToken(application, invalidate = true).getOrThrow()
         },
-        platformApiFactory = { RetrofitClient.getPlatformApi(application) },
-        chat = { prompt, instruction, mode ->
-            requestPlatformChat(application, prompt, instruction, mode)
-        }
+        platformApiFactory = { RetrofitClient.getPlatformApi(application) }
     )
 
     // Kotlin lazy retries a failed initializer without caching the exception.
@@ -207,16 +201,7 @@ class ParkingViewModel internal constructor(
         .map { items -> items.count { !it.isRead } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
-    // Gemini Chat & AI Pricing state
-    private val initialMessages =
-        listOf(ChatMessage("Hi there! I am your OPACLY AI Assistant. How can I help you discover, book, or manage parking slots today?", false))
-    private val _chatMessages = MutableStateFlow(initialMessages)
-    val chatMessages: StateFlow<List<ChatMessage>> = _chatMessages.asStateFlow()
-
-    private val _isChatLoading = MutableStateFlow(false)
-    val isChatLoading: StateFlow<Boolean> = _isChatLoading.asStateFlow()
-    private var chatJob: Job? = null
-
+    // Dynamic pricing state
     private val _pricingLoadingIds = MutableStateFlow<Set<String>>(emptySet())
     val pricingLoadingIds: StateFlow<Set<String>> = _pricingLoadingIds.asStateFlow()
 
@@ -416,7 +401,6 @@ class ParkingViewModel internal constructor(
     private fun resetSession() {
         upiPollingJob?.cancel()
         geocodeJob?.cancel()
-        chatJob?.cancel()
         RetrofitClient.clearSessionCookies()
         sessionScope.cancel()
         sessionScope = newSessionScope()
@@ -440,8 +424,6 @@ class ParkingViewModel internal constructor(
         admin.reset()
         _announcement.value = null
         marketplaceRefresh = null
-        _chatMessages.value = initialMessages
-        _isChatLoading.value = false
         _pricingLoadingIds.value = emptySet()
         _isUsingMockBackend.value = false
     }
@@ -573,7 +555,6 @@ class ParkingViewModel internal constructor(
         super.onCleared()
         upiPollingJob?.cancel()
         geocodeJob?.cancel()
-        chatJob?.cancel()
         networkCallback?.let { callback ->
             try {
                 val connectivityManager = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -1644,65 +1625,6 @@ class ParkingViewModel internal constructor(
             repository.updateListing(listing.copy(ratePerHour = listing.originalRate, isAiPricingEnabled = false))
         }
     }
-
-    // --- Gemini Chat Actions ---
-    fun clearChat() {
-        chatJob?.cancel()
-        _isChatLoading.value = false
-        val name = userProfile.value?.name?.takeIf { it.isNotBlank() } ?: "there"
-        _chatMessages.value = listOf(
-            ChatMessage("Hi $name! I am your OPACLY AI Assistant. How can I help you discover, book, or manage parking slots today?", false)
-        )
-    }
-
-    fun askGemini(prompt: String, mode: String = "low_latency") {
-        if (activeRepository == null || prompt.isBlank() || _isChatLoading.value) return
-
-        val trimmedPrompt = prompt.trim()
-        val userMsg = ChatMessage(trimmedPrompt, true)
-        _chatMessages.value = _chatMessages.value + userMsg
-        _isChatLoading.value = true
-        val name = userProfile.value?.name?.takeIf { it.isNotBlank() } ?: "Driver"
-
-        chatJob?.cancel()
-        chatJob = sessionScope.launch {
-            try {
-                val systemInstruction = """
-                    You are the OPACLY assistant for smart parking in India.
-                    Help drivers, parking operators, and administrators with booking discovery, OTP-verified entry and exit, escrow-protected payments, and wallet balances.
-                    Keep replies clear, direct, and helpful.
-                    Address $name directly.
-                """.trimIndent()
-
-                val reply = chat(trimmedPrompt, systemInstruction, mode)
-                ensureActive()
-
-                val assistantMsg = ChatMessage(reply, false)
-                _chatMessages.value = _chatMessages.value + assistantMsg
-            } finally {
-                _isChatLoading.value = false
-            }
-        }
-    }
-}
-
-private suspend fun requestPlatformChat(
-    application: Application,
-    prompt: String,
-    instruction: String,
-    mode: String
-): String {
-    val platformApi = try {
-        RetrofitClient.getPlatformApi(application)
-    } catch (_: Exception) {
-        null
-    }
-    return GeminiService.chat(
-        mode = mode,
-        prompt = prompt,
-        systemInstruction = instruction,
-        platformApi = platformApi
-    ).message
 }
 
 internal enum class RegistrationResult(val message: String) {
@@ -1768,12 +1690,6 @@ internal suspend fun Response<TokenResponse>.authenticatedProfile(
     saveSession(login.access_token, profile)
     return profile
 }
-
-data class ChatMessage(
-    val text: String,
-    val isUser: Boolean,
-    val timestamp: Long = System.currentTimeMillis()
-)
 
 data class UpiCheckoutState(
     val orderNo: String? = null,

@@ -10,7 +10,7 @@
 - **Home (Map):** Main discovery interface, search bar, nearby spots.
 - **Wallet:** Current balance, add funds, transaction history.
 - **Bookings:** Active, upcoming, and past bookings (with QR).
-- **Profile:** Account settings, AI Copilot chat, support.
+- **Profile:** Account settings, support.
 
 ## Vendor App
 - **Dashboard:** Revenue, peak occupancy data.

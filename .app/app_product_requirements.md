@@ -5,7 +5,7 @@
 - **Booking Flow:** Select a spot, choose a time frame, confirm booking.
 - **Wallet & Escrow:** Add funds, pay for bookings, handle settlements safely.
 - **History & Receipts:** View past bookings, get QR codes for check-in.
-- **AI Assistant:** Ask natural language questions via Gemini.
+- **Bookings & Support:** Manage active parking bookings and account preferences.
 
 ## Vendor Features (IMPLEMENTED on Web)
 - **Onboarding:** Register business, phone verification (OTP).

@@ -104,7 +104,7 @@ class SecurityInitFailureTest {
         model = ParkingViewModel(app, database, {
             if (apiUnavailable) throw IllegalArgumentException("private configuration details")
             api
-        }, tokens) { _, _, _ -> "" }
+        }, tokens)
     }
 
     private suspend fun restart() {

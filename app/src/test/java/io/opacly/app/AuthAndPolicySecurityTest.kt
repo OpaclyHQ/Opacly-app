@@ -9,8 +9,6 @@ import io.opacly.app.data.AppDatabase
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.network.AdminUserItem
-import io.opacly.app.data.network.AiChatRequest
-import io.opacly.app.data.network.AiChatResponse
 import io.opacly.app.data.network.AuthMeResponse
 import io.opacly.app.data.network.BookingActionResponse
 import io.opacly.app.data.network.BookingsResponse
@@ -136,8 +134,6 @@ class AuthAndPolicySecurityTest {
             Response.success(NotificationsResponse(true))
         override suspend fun markNotificationRead(id: String, request: MarkNotificationReadRequest): Response<SimpleSuccessResponse> =
             Response.success(SimpleSuccessResponse(true))
-        override suspend fun aiChat(request: AiChatRequest): Response<AiChatResponse> =
-            Response.error(404, "{}".toResponseBody())
         override suspend fun getPricingRecommendation(listingId: String): Response<PricingRecommendationResponse> =
             Response.error(404, "{}".toResponseBody())
         override suspend fun recordPrivacyConsent(request: PrivacyConsentRequest): Response<PrivacyConsentResponse> =
@@ -164,8 +160,7 @@ class AuthAndPolicySecurityTest {
                         database = db,
                         apiFactory = { api },
                         tokens = tokens,
-                        platformApiFactory = { platformApi },
-                        chat = { _, _, _ -> "ok" }
+                        platformApiFactory = { platformApi }
                     )
                     try {
                         withTimeout(15_000) {
@@ -355,8 +350,7 @@ class AuthAndPolicySecurityTest {
                         database = db,
                         apiFactory = { api },
                         tokens = tokens,
-                        platformApiFactory = { unauthPlatform },
-                        chat = { _, _, _ -> "" }
+                        platformApiFactory = { unauthPlatform }
                     )
                     try {
                         withTimeout(15_000) {

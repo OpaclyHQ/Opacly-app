@@ -9,22 +9,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -329,177 +322,6 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun DriverAiScreen(viewModel: ParkingViewModel) {
-    val colors = OpaclyTheme.colors
-    val messages by viewModel.chatMessages.collectAsStateWithLifecycle()
-    val isLoading by viewModel.isChatLoading.collectAsStateWithLifecycle()
-    var textInput by remember { mutableStateOf("") }
-    var selectedAiMode by remember { mutableStateOf("low_latency") }
-    val listState = rememberLazyListState()
-    val keyboardController = LocalSoftwareKeyboardController.current
-
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
-        }
-    }
-
-    val sendPrompt = {
-        val candidate = textInput.trim()
-        if (!isLoading && candidate.isNotBlank()) {
-            viewModel.askGemini(candidate, selectedAiMode)
-            textInput = ""
-            keyboardController?.hide()
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.canvasEditorial)
-            .imePadding()
-            .padding(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "OPACLY Copilot",
-                    fontFamily = GeistFontFamily,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = "Ask about nearby parking, rates, or bookings.",
-                    fontFamily = InterFontFamily,
-                    fontSize = 12.sp,
-                    color = colors.textSecondary
-                )
-            }
-            TextButton(onClick = { viewModel.clearChat() }) {
-                Text("Clear", fontFamily = InterFontFamily, color = colors.interactiveDefault)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "low_latency" to "Fast",
-                "high_thinking" to "Deep",
-                "maps" to "Places"
-            ).forEach { (mode, label) ->
-                val active = selectedAiMode == mode
-                Surface(
-                    modifier = Modifier.clickable(enabled = !isLoading) { selectedAiMode = mode },
-                    shape = OpaclyShapes.BadgeShape,
-                    color = if (active) colors.brandPurple else colors.surfaceDefault,
-                    border = BorderStroke(1.dp, if (active) colors.brandPurple else colors.borderDefault)
-                ) {
-                    Text(
-                        text = label,
-                        fontFamily = InterFontFamily,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (active) colors.brandChartreuse else colors.textSecondary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        LazyColumn(
-            state = listState,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            items(
-                items = messages,
-                key = { "${it.timestamp}_${it.isUser}_${it.text.hashCode()}" }
-            ) { msg ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start
-                ) {
-                    Surface(
-                        color = if (msg.isUser) colors.brandPurple else colors.surfaceDefault,
-                        shape = OpaclyShapes.CardShape,
-                        border = if (msg.isUser) null else BorderStroke(1.dp, colors.borderDefault),
-                        modifier = Modifier.widthIn(max = 300.dp)
-                    ) {
-                        Text(
-                            text = msg.text,
-                            fontFamily = InterFontFamily,
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp,
-                            color = if (msg.isUser) Color.White else colors.textPrimary,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-            }
-            if (isLoading) {
-                item {
-                    CircularProgressIndicator(
-                        color = colors.interactiveDefault,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedTextField(
-                value = textInput,
-                onValueChange = { textInput = it },
-                enabled = !isLoading,
-                placeholder = { Text("Ask OPACLY Copilot...", fontFamily = InterFontFamily) },
-                shape = OpaclyShapes.InputShape,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { sendPrompt() }),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("ai_chat_input")
-            )
-
-            IconButton(
-                onClick = sendPrompt,
-                enabled = !isLoading && textInput.isNotBlank(),
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(OpaclyShapes.ButtonShape)
-                    .background(
-                        if (!isLoading && textInput.isNotBlank()) colors.interactiveDefault
-                        else colors.borderDefault
-                    )
-                    .testTag("ai_chat_send_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Send",
-                    tint = Color.White
-                )
             }
         }
     }

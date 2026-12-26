@@ -16,7 +16,7 @@ The OPACLY mobile app translates the core functionality of the OPACLY web platfo
 - **Secure Bookings & Payments:** Integrated escrow, wallet, and payment flows.
 - **Vendor Dashboard:** Vendors can add spots, verify QR codes, and see occupancy metrics.
 - **Offline Resilience:** Actions are queued when offline and synced upon reconnection.
-- **AI Copilot (Gemini):** Integrated natural language assistance for customers.
+- **Customer Support:** Account, booking, and wallet controls inside the driver portal.
 
 ## Web-to-App Goals
 Translate the web's "Liquid Glass" design system and strict Role-Based Access Control (RBAC) into a mobile paradigm without losing security, performance, or offline functionality.

@@ -1051,3 +1051,15 @@
 - **Files modified:** `app/src/main/java/io/opacly/app/data/GeminiService.kt`, `app/src/main/java/io/opacly/app/data/ParkingRepository.kt`, `app/src/main/java/io/opacly/app/ui/driver/DriverWalletAndAi.kt`, `app/src/main/java/io/opacly/app/data/security/CryptoAgileKeyManager.kt`, `app/src/test/java/io/opacly/app/SigningKeyMetadataTest.kt`, `app/src/test/java/io/opacly/app/TlsPqcSecurityTest.kt`, `app/src/main/assets/legal/security.txt`, `docs/ANDROID_SECURITY_ARCHITECTURE.md`, `README.md`, `docs/context.md`.
 - **Unresolved issues:** Local `./gradlew` verification remains blocked because no JDK or Android SDK is installed on this Windows host. Proxying `photon.komoot.io` behind `opacly.vercel.app` remains a recommended follow-up to enforce TLS 1.3 + `X25519MLKEM768` on geocoding requests.
 - **Next steps:** Run `./gradlew :app:testDebugUnitTest :app:lintDebug` in CI or a workstation with JDK 21 and Android SDK.
+
+
+## 2026-12-26T15:59:10+05:30
+- **What changed:** Removed the AI chat / Copilot feature entirely from the Android app while preserving the OwnerPortal backend-only dynamic pricing recommendation seam (`POST api/v1/listings/{id}/pricing-recommendation`):
+  1. Deleted `app/src/main/java/io/opacly/app/data/GeminiService.kt` and added `PricingRecommendationService.kt` (containing `PricingSuggestion` and `requestPricingSuggestion` without any Gemini chat fallback).
+  2. Removed Copilot bottom navigation tab and `DriverAiScreen` route from `DriverPortal.kt` (Profile tab index shifted from `4` to `3`) and removed `DriverAiScreen` from `DriverWalletAndAi.kt`.
+  3. Removed chat constructor parameters, `chatMessages`, `isChatLoading`, `chatJob`, `clearChat()`, `askGemini()`, `requestPlatformChat()`, and `ChatMessage` from `ParkingViewModel.kt`.
+  4. Removed `aiChat`, `AiChatRequest`, and `AiChatResponse` from `OpaclyApi.kt` and updated `CircuitBreaker.kt` documentation.
+  5. Removed `libs.firebase.ai` from `app/build.gradle.kts` and `gradle/libs.versions.toml`, `GEMINI_API_KEY` from `.env.example`, and `generativelanguage.googleapis.com` from `network_security_config.xml`, `scripts/verify-api-pqc-tls.sh`, and `.github/workflows/android-tls-pqc-audit.yml`.
+  6. Removed Copilot/Gemini references from `app/src/main/assets/legal/privacy.txt`, `app/src/main/assets/legal/security.txt`, `.app/app_*.md`, and `docs/rules.md`.
+  7. Updated all 9 affected unit tests (`AuthAndPolicySecurityTest.kt`, `BookingWalletVehicleNotificationTest.kt`, `FeaturePolicyViewModelTest.kt`, `LogoutIsolationTest.kt`, `TlsPqcSecurityTest.kt`, `AdminActionsAndFeatureFlagsTest.kt`, `BiometricLockTest.kt`, `PortalNavigationAndUiTest.kt`, `SecurityInitFailureTest.kt`).
+- **Unresolved issues:** Local `./gradlew` verification remains blocked if JDK/Android SDK are absent on this host. Historical docs (`README.md`, `ARCHITECTURE.md`, `RELEASE_NOTES.md`, `docs/legal/*`) still reference the old Gemini integration.

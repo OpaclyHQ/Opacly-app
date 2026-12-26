@@ -8,7 +8,7 @@
 ## 2. Security
 * **Never Trust Client-Only Checks:** Authorization and role enforcement (`DRIVER`, `OWNER`, `ADMIN`) must be validated server-side.
 * **Protect Secrets:** Never hardcode API keys, salts, or credentials in Kotlin code. Use `.env` / `BuildConfig` / `SecureStorage` (`EncryptedSharedPreferences`).
-* **Transport Security:** All network traffic through `RetrofitClient` and `GeminiService` must use HTTPS/TLS.
+* **Transport Security:** All network traffic through `RetrofitClient` must use HTTPS/TLS.
 
 ## 3. Input Validation
 Validate all user inputs before submitting to `ParkingViewModel` or `OpaclyApi`:

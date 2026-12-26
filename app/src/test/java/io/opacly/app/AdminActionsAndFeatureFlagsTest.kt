@@ -120,7 +120,7 @@ class AdminActionsAndFeatureFlagsTest {
                 runBlocking(main) {
                     val app = ApplicationProvider.getApplicationContext<Application>()
                     val database = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
-                    model = ParkingViewModel(app, database, api, tokens) { _, _, _ -> "" }
+                    model = ParkingViewModel(app, database, api, tokens)
                     try {
                         withTimeout(20_000) {
                             model.featureFlags.first { it == flags }

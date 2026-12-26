@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       api_domains:
-        description: "Space-separated API domains to audit (defaults to active OPACLY + Gemini endpoints)"
+        description: "Space-separated API domains to audit (defaults to active OPACLY endpoints)"
         required: false
-        default: "opacly.vercel.app generativelanguage.googleapis.com"
+        default: "opacly.vercel.app"
   push:
     paths:
       - "scripts/verify-api-pqc-tls.sh"
@@ -50,7 +50,7 @@ jobs:
 
       - name: Run PQC TLS & ECDSA P-256 CA Audit Script
         env:
-          API_DOMAINS: ${{ github.event.inputs.api_domains || vars.TARGET_API_DOMAINS || 'opacly.vercel.app generativelanguage.googleapis.com' }}
+          API_DOMAINS: ${{ github.event.inputs.api_domains || vars.TARGET_API_DOMAINS || 'opacly.vercel.app' }}
         run: |
           chmod +x scripts/verify-api-pqc-tls.sh
           ./scripts/verify-api-pqc-tls.sh ${API_DOMAINS}

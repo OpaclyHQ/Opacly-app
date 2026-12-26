@@ -75,7 +75,7 @@ class PortalNavigationAndUiTest {
         }
 
         val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
-        val vm = ParkingViewModel(app, db, api, tokens) { _, _, _ -> "" }
+        val vm = ParkingViewModel(app, db, api, tokens)
         val signedIn = CompletableDeferred<UserProfile?>()
         vm.loginUser("driver@example.test", "Pass123!") { signedIn.complete(it) }
         // Room and login resume on Main. Keep Robolectric's main looper available to them.

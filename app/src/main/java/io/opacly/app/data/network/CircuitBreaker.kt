@@ -2,7 +2,7 @@ package io.opacly.app.data.network
 
 /**
  * Thread-safe circuit breaker (CLOSED -> OPEN -> HALF_OPEN) to protect external
- * third-party APIs (AI proxy, Gemini fallback, geocoding) from cascading failures.
+ * and upstream APIs (pricing recommendations, geocoding) from cascading failures.
  */
 class CircuitBreaker(
     private val failureThreshold: Int = 4,

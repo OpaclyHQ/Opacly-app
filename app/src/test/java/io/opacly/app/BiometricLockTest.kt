@@ -84,7 +84,7 @@ class BiometricLockTest {
     private val prompts = Channel<Prompt>(Channel.UNLIMITED)
 
     private fun start() {
-        model = ParkingViewModel(app, database, { api }, tokens, removeBiometricKey = { deleted.add(it) }) { _, _, _ -> "" }
+        model = ParkingViewModel(app, database, { api }, tokens, removeBiometricKey = { deleted.add(it) })
         model.viewModelScope.launch {
             model.serveBiometrics(BiometricVerifier { accountId, purpose ->
                 val prompt = Prompt(accountId, purpose)

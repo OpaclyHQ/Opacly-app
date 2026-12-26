@@ -90,7 +90,7 @@ class FeaturePolicyViewModelTest {
                             started.complete(Unit)
                             PricingSuggestion(success = true, recommendedRateInr = reply.await(), rationale = "Test")
                         }
-                    ) { _, _, _ -> error("Unexpected chat request") }
+                    )
                     try {
                         withTimeout(20_000) {
                             val login = CompletableDeferred<UserProfile?>()
