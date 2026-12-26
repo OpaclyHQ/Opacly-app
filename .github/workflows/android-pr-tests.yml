@@ -99,8 +99,10 @@ jobs:
           set -euo pipefail
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           image="system-images;android-35;google_apis;x86_64"
-          sdkmanager "emulator" "platform-tools" "$image"
-          echo no | avdmanager create avd --name regression --package "$image"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          "$tools/sdkmanager" "emulator" "platform-tools" "$image"
+          echo no | "$tools/avdmanager" create avd --name regression --package "$image"
           "$ANDROID_HOME/emulator/emulator" -avd regression -accel on -no-window \
             -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           trap 'adb emu kill || true' EXIT
