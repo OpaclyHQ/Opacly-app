@@ -59,6 +59,8 @@ class LogoutIsolationTest {
     private val databaseName = "logout-test.db"
     private lateinit var database: AppDatabase
     private lateinit var model: ParkingViewModel
+    private val chatStarted = CompletableDeferred<Job>()
+    private val releaseReply = CompletableDeferred<Unit>()
 
     private val tokens = object : SessionTokens {
         private var value: String? = null
@@ -99,6 +101,7 @@ class LogoutIsolationTest {
     }
 
     private suspend fun stop() {
+        releaseReply.complete(Unit)
         model.viewModelScope.coroutineContext.job.cancelAndJoin()
         database.close()
     }
@@ -143,6 +146,8 @@ class LogoutIsolationTest {
         assertTrue(model.notifications.value.isEmpty())
         assertTrue(model.adminUsersList.value.isEmpty())
         assertTrue(model.featureFlags.value.none { it.name.contains(accountA) })
+        assertTrue(model.chatMessages.value.none { it.isUser || it.text.contains("Private") })
+        assertFalse(model.isChatLoading.value)
     }
 
     @Test
@@ -218,5 +223,24 @@ class LogoutIsolationTest {
         assertTrue(session.all.isEmpty())
         assertNull(model.userProfile.value)
         assertPrivateStateCleared()
+    }
+
+    @Test
+    fun directAccountSwitchCancelsChatAndDiscardsALateReply() = scenario {
+        login(accountA)
+        model.adminUsersList.first { it.isNotEmpty() }
+        model.askGemini("Private question")
+        val request = chatStarted.await()
+        assertTrue(model.isChatLoading.value)
+        assertTrue(model.chatMessages.value.any { it.isUser })
+
+        login(accountB)
+        assertTrue(request.isCancelled)
+        assertFalse(session.all.values.any { it == accountA })
+        assertPrivateStateCleared()
+        releaseReply.complete(Unit)
+        request.join()
+        assertPrivateStateCleared()
+        assertEquals(accountB, model.userProfile.value?.email)
     }
 }
