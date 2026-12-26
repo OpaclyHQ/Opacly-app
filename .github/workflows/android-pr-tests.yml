@@ -77,6 +77,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Reclaim hosted runner space for the Android emulator
+        run: |
+          df -h /
+          # This job only builds Kotlin and Java. Keep the JDK, SDK tools and platforms.
+          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android/sdk/ndk \
+            /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift
+          docker system prune -af || true
+          df -h /
+
       - uses: actions/checkout@v4
       - uses: gradle/actions/wrapper-validation@v4
       - uses: actions/setup-java@v4
@@ -111,13 +121,14 @@ jobs:
             --path "$ANDROID_AVD_HOME/regression.avd" --device pixel --force <<<no
           # A fresh test device only needs space for the two debug APKs and test data.
           config="$ANDROID_AVD_HOME/regression.avd/config.ini"
-          sed -i '/^disk\.dataPartition\.size[[:space:]]*=/d' "$config"
-          echo 'disk.dataPartition.size=2048M' >> "$config"
+          sed -i -E '/^(disk\.dataPartition\.size|hw\.ramSize)[[:space:]]*=/d' "$config"
+          printf '%s\n' 'disk.dataPartition.size=2048M' 'hw.ramSize=2048' >> "$config"
+          df -h "$ANDROID_AVD_HOME"
           emulator="$ANDROID_HOME/emulator/emulator"
           "$emulator" -list-avds | grep -Fx regression
           adb start-server
-          "$emulator" -avd regression -accel on -no-window -partition-size 2048 \
-            -no-snapshot -no-audio -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$emulator" -avd regression -accel on -no-window -partition-size 2048 -memory 2048 \
+            -no-snapshot-save -noaudio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
           trap 'adb emu kill || true' EXIT
           until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; do
@@ -133,6 +144,25 @@ jobs:
           adb shell svc wifi disable
           adb shell svc data disable
           ./gradlew :app:connectedDebugAndroidTest --stacktrace
+
+      - name: Verify connected test execution
+        shell: python
+        run: |
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          reports = Path("app/build/outputs/androidTest-results/connected")
+          cases = set()
+          for report in reports.rglob("TEST-*.xml"):
+              for case in ElementTree.parse(report).iter("testcase"):
+                  name = f"{case.get('classname')}.{case.get('name')}"
+                  if any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
+                      raise SystemExit(f"Connected test did not pass: {name}")
+                  cases.add(name)
+          print(*sorted(cases), sep="\n")
+          if len(cases) < 4:
+              raise SystemExit(f"Expected at least 4 distinct connected tests, found {len(cases)}")
+          print(f"{len(cases)} connected tests passed")
 
       - name: Upload connected test reports
         if: always()
