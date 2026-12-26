@@ -169,12 +169,15 @@ class TlsPqcSecurityTest {
         assertEquals(
             listOf(
                 CryptoAgileKeyManager.AsymmetricAlgorithmTier.ML_DSA,
-                CryptoAgileKeyManager.AsymmetricAlgorithmTier.ECDSA_P384,
-                CryptoAgileKeyManager.AsymmetricAlgorithmTier.RSA_3072
+                CryptoAgileKeyManager.AsymmetricAlgorithmTier.ECDSA_P384
             ),
             tiers
         )
         assertTrue(tiers.first().isPostQuantum)
+        assertTrue(
+            "Preferred tiers must never select RSA",
+            tiers.none { it.keyAlgorithm.contains("RSA", ignoreCase = true) }
+        )
         assertTrue(
             "Preferred tiers must never select P-256 / secp256r1 / prime256v1",
             tiers.none {

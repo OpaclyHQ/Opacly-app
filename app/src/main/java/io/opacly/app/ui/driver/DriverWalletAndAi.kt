@@ -48,10 +48,19 @@ fun DriverWalletScreen(viewModel: ParkingViewModel) {
     var customAmount by remember { mutableStateOf("500") }
 
     val openPaymentUrl: (String) -> Unit = { url ->
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: Exception) {
-            Toast.makeText(context, "Open the UPI link in a browser to complete payment.", Toast.LENGTH_LONG).show()
+        val uri = runCatching { Uri.parse(url.trim()) }.getOrNull()
+        val scheme = uri?.scheme?.lowercase(Locale.US)
+        val isAllowed = uri != null &&
+            (scheme == "https" || scheme == "upi") &&
+            !uri.host.isNullOrBlank()
+        if (!isAllowed) {
+            Toast.makeText(context, "Blocked unsafe payment link.", Toast.LENGTH_LONG).show()
+        } else {
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+            } catch (_: Exception) {
+                Toast.makeText(context, "Open the UPI link in a browser to complete payment.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 

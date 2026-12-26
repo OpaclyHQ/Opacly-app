@@ -17,9 +17,9 @@ import java.security.spec.ECGenParameterSpec
 /**
  * Crypto-agile asymmetric key manager backed by AndroidKeyStore.
  *
- * Key generation policy avoids ECDSA P-256 (secp256r1) for newly generated long-lived keys,
- * preferring hardware-backed post-quantum ML-DSA where available (Android 17+ / KeyMint PQC),
- * with deterministic fallback to ECDSA P-384 (secp384r1) and RSA-3072 (PSS).
+ * Key generation policy excludes RSA (including RSA-2048/3072) and ECDSA P-256 (secp256r1)
+ * for newly generated long-lived keys, preferring hardware-backed post-quantum ML-DSA where
+ * available (Android 17+ / KeyMint PQC), with deterministic fallback to ECDSA P-384 (secp384r1).
  */
 object CryptoAgileKeyManager {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -55,23 +55,16 @@ object CryptoAgileKeyManager {
             signatureAlgorithm = "SHA384withECDSA",
             curveOrKeySize = "secp384r1",
             isPostQuantum = false
-        ),
-        RSA_3072(
-            keyAlgorithm = KeyProperties.KEY_ALGORITHM_RSA,
-            signatureAlgorithm = "SHA384withRSA/PSS",
-            curveOrKeySize = "3072",
-            isPostQuantum = false
         );
 
         companion object {
             /**
              * Ordered tier preference for newly generated long-lived keys.
-             * ECDSA P-256 is intentionally excluded.
+             * RSA and ECDSA P-256 are intentionally excluded.
              */
             fun preferredOrder(): List<AsymmetricAlgorithmTier> = listOf(
                 ML_DSA,
-                ECDSA_P384,
-                RSA_3072
+                ECDSA_P384
             )
 
             fun forPrivateKeyAlgorithm(algorithm: String): AsymmetricAlgorithmTier {
@@ -79,7 +72,6 @@ object CryptoAgileKeyManager {
                     algorithm.equals("ML-DSA", ignoreCase = true) ||
                         algorithm.equals("ML-DSA-65", ignoreCase = true) -> ML_DSA
                     algorithm.equals(KeyProperties.KEY_ALGORITHM_EC, ignoreCase = true) -> ECDSA_P384
-                    algorithm.equals(KeyProperties.KEY_ALGORITHM_RSA, ignoreCase = true) -> RSA_3072
                     else -> throw SigningKeyException(Failure.UNSUPPORTED_KEY)
                 }
             }
@@ -120,9 +112,9 @@ object CryptoAgileKeyManager {
         fun describe(key: PrivateKey): SigningKeyDescriptor {
             val tier = AsymmetricAlgorithmTier.forPrivateKeyAlgorithm(key.algorithm)
             val metadata = checked(Failure.METADATA_UNAVAILABLE) { inspect(key) }
-            if ((tier == AsymmetricAlgorithmTier.ECDSA_P384 && metadata.size != 384) ||
-                (tier == AsymmetricAlgorithmTier.RSA_3072 && metadata.size != 3072)
-            ) throw SigningKeyException(Failure.UNSUPPORTED_KEY)
+            if (tier == AsymmetricAlgorithmTier.ECDSA_P384 && metadata.size != 384) {
+                throw SigningKeyException(Failure.UNSUPPORTED_KEY)
+            }
             return SigningKeyDescriptor(alias, tier, metadata.hardwareBacked)
         }
 
@@ -185,12 +177,6 @@ object CryptoAgileKeyManager {
                 specBuilder
                     .setAlgorithmParameterSpec(ECGenParameterSpec("secp384r1"))
                     .setDigests(KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
-            }
-            AsymmetricAlgorithmTier.RSA_3072 -> {
-                specBuilder
-                    .setKeySize(3072)
-                    .setDigests(KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA256)
-                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PSS)
             }
         }
 

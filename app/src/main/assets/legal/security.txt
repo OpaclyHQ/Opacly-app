@@ -2,12 +2,16 @@ OPACLY SECURITY POLICY
 Effective Date: July 2026 | Jurisdiction: Republic of India
 
 1. Device & Storage Security
-- Authentication tokens and sensitive preferences are encrypted on-device using Android EncryptedSharedPreferences (AES-256).
-- Optional biometric lock protects sensitive account and wallet actions.
+- Authentication tokens and sensitive preferences are encrypted on-device using hardware-backed AndroidKeyStore keys (AES-256-GCM with 128-bit authentication tags and randomized IVs).
+- Optional biometric lock enforces per-use BIOMETRIC_STRONG verification bound to an AndroidKeyStore AES-256-GCM key invalidated on new biometric enrollment.
+- Asymmetric signing key policy (CryptoAgileKeyManager) excludes RSA and ECDSA P-256, preferring post-quantum ML-DSA-65 with fallback to ECDSA P-384 (secp384r1).
+- Entry and exit gate OTP codes are generated using SecureRandom.
 
 2. Transport & API Security
-- All communication with OPACLY APIs and AI Copilot uses HTTPS/TLS encryption.
+- All communication with OPACLY APIs and AI Copilot uses bundled Conscrypt (2.10.0) enforcing strict TLS 1.3 and hybrid post-quantum key exchange (X25519MLKEM768) with Certificate Transparency enabled on Android 16+.
+- Payment redirect links are restricted to HTTPS and UPI schemes only.
 - Authorization is enforced server-side via verified Role-Based Access Control (DRIVER, OWNER, ADMIN).
+- Note: The optional OpenStreetMap Photon geocoding fallback (photon.komoot.io) currently supports TLS 1.2 only and sends unauthenticated search queries without cookies or auth headers.
 
 3. Credential & Ledger Protection
 - Backend passwords use memory-hard scrypt hashing with 16-byte random salts and constant-time verification.

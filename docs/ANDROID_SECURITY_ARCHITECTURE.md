@@ -28,17 +28,18 @@ If an Android application hardcodes a `CertificatePinner` or `<pin-set>` pointin
 - **Pin-Free Agility + Certificate Transparency:** OPACLY intentionally avoids static SPKI/CA pinning in `app/src/main/res/xml/network_security_config.xml` and instead relies on system trust anchors paired with **Certificate Transparency (`<certificateTransparency enabled="true" />`)** on Android 16+ (API 36+, enabled by default on Android 17+ / API 37+). This prevents user lockouts during backend CA rotation while blocking mis-issued certificates lacking valid SCTs.
 - **P-384 Migration Guidance for Backend Ops:** Ensure CDN/edge TLS termination uses ECDSA P-384 (`secp384r1`) or RSA 2048/4096+ intermediate and root CAs. Leaf certificates may migrate to ECDSA P-384 as well for uniform cryptographic strength.
 
-### Live Domain Audit Status (December 22, 2026)
+### Live Domain Audit Status (December 26, 2026)
 
 Audited with `OpenSSL 4.1.0` (`openssl s_client -showcerts -servername <domain> -connect <domain>:443 -groups X25519MLKEM768`):
 
 | Domain | Role in Workspace | Reachability | Protocol & Cipher | Key Exchange Group | CA Chain (Depth >= 1) | P-256 CA Risk |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `opacly.vercel.app` | Primary OPACLY API Gateway (`RetrofitClient.kt`, `.env.example`, proxying `/api/*` to `https://opacly.onrender.com`) | Reachable (`200 OK` on `/api/v1/health`) | `TLSv1.3` / `TLS_AES_128_GCM_SHA256` | `X25519MLKEM768` | Depth 1: GTS `WR1` (`RSA 2048`); Depth 2: `GTS Root R1` (`RSA 2048`); Cross-sign: `GlobalSign Root CA` (`RSA 4096`) | **Compliant (0 P-256 CAs)** |
-| `generativelanguage.googleapis.com` | Gemini AI REST endpoint (`GeminiService.kt`) | Reachable | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Depth 1: GTS `WR2` (`RSA 2048`); Depth 2: `GTS Root R1` (`RSA 2048`); Cross-sign: `GlobalSign Root CA` (`RSA 4096`) | **Compliant (0 P-256 CAs)** |
-| `opacly.onrender.com` | Direct Render + Neon backend origin behind `opacly.vercel.app` | Reachable (`200 OK` on `/api/v1/health`) | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Depth 1: GTS `WE1` (`EC prime256v1`); Depth 2: `GTS Root R4` (`EC secp384r1`) | **Warning:** `WE1` intermediate uses P-256; mobile app routes through `opacly.vercel.app` |
+| `opacly.vercel.app` | Primary OPACLY API Gateway (`RetrofitClient.kt`, `.env.example`, proxying `/api/*` to `https://opacly.onrender.com`) | Reachable | `TLSv1.3` / `TLS_AES_128_GCM_SHA256` | `X25519MLKEM768` | Leaf `*.vercel.app` (`RSA 2048`); Depth 1: GTS `WR1` (`RSA 2048`); Depth 2: `GTS Root R1` (`RSA 4096`, cross-signed by `GlobalSign Root CA`) | **Compliant (0 P-256 CAs)** |
+| `generativelanguage.googleapis.com` | Gemini AI REST endpoint (`GeminiService.kt`) | Reachable | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Leaf ECDSA P-256 (`upload.video.google.com`); Depth 1: GTS `WR2` (`RSA 2048`); Depth 2: `GTS Root R1` (`RSA 4096`, cross-signed by `GlobalSign Root CA`) | **Compliant (0 P-256 CAs)** |
+| `photon.komoot.io` | Unauthenticated geocoding fallback (`GeocodingService.kt`, no cookies/auth headers) | Reachable | `TLSv1.2` / `AES128-GCM-SHA256` | None (no TLS 1.3 / no `X25519MLKEM768`) | Leaf `photon.lonvia.de` (`RSA 2048`); Depth 1: Let's Encrypt `YR1` (`RSA 2048`); Depth 2: `ISRG Root YR` (`RSA 4096`) | **Warning:** No TLS 1.3 or PQC key exchange; migrate behind `opacly.vercel.app` proxy to enforce `X25519MLKEM768` |
+| `opacly.onrender.com` | Direct Render + Neon backend origin behind `opacly.vercel.app` (last audited Dec 22, 2026) | Reachable | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Depth 1: GTS `WE1` (`EC prime256v1`); Depth 2: `GTS Root R4` (`EC secp384r1`) | **Warning:** `WE1` intermediate uses P-256; mobile app routes through `opacly.vercel.app` |
 
-*(Note: Android app traffic routes through `https://opacly.vercel.app/` so all OPACLY API requests terminate on a non-P-256 CA chain with `X25519MLKEM768`.)*
+*(Note: Android app API traffic routes through `https://opacly.vercel.app/` so all OPACLY API requests terminate on a non-P-256 CA chain with `X25519MLKEM768`. External server leaf and CA keys are managed by Vercel and Google, not by the Android client.)*
 
 ---
 
@@ -50,7 +51,7 @@ flowchart LR
         App["OpaclyApplication.onCreate()\nSecurity.insertProviderAt(Conscrypt, 1)"]
         Net["RetrofitClient & GeminiService\nOkHttp 4.12 + STRICT_TLS_1_3_SPEC"]
         NSC["res/xml/network_security_config.xml\ncleartextTrafficPermitted=false + CT=true"]
-        KS["AndroidKeyStore\nSecureStorage (AES-256-GCM)\nCryptoAgileKeyManager (ML-DSA -> P-384 -> RSA-3072)"]
+        KS["AndroidKeyStore\nSecureStorage (AES-256-GCM)\nCryptoAgileKeyManager (ML-DSA-65 -> ECDSA P-384)"]
         App --> Net
         NSC --> Net
         KS --> Net
@@ -61,8 +62,8 @@ flowchart LR
     end
 
     subgraph Edge["CDN / Edge & Backend APIs"]
-        Backend["OPACLY Backend / Railway Edge\nP-384 CA Chain (YE2 / ISRG Root X2)"]
-        Gemini["Google Gemini API\nGTS WR2 / GTS Root R1"]
+        Backend["OPACLY API Gateway (opacly.vercel.app)\nGTS WR1 / GTS Root R1 (0 P-256 CAs)"]
+        Gemini["Google Gemini API\nGTS WR2 / GTS Root R1 (0 P-256 CAs)"]
     end
 
     Net --> TLS
@@ -95,7 +96,9 @@ flowchart LR
 
 ### Data-at-Rest & Keystore Cryptographic Agility
 - [SecureStorage.kt](../app/src/main/java/io/opacly/app/data/security/SecureStorage.kt): Explicitly sets `KEY_SIZE_BITS = 256` (`AES/GCM/NoPadding`, `setRandomizedEncryptionRequired(true)`, 128-bit GCM auth tag) on `AndroidKeyStore`.
-- [CryptoAgileKeyManager.kt](../app/src/main/java/io/opacly/app/data/security/CryptoAgileKeyManager.kt): Crypto-agile `AndroidKeyStore` asymmetric signing helper preferring hardware-backed `ML-DSA` where supported, with automatic fallback to `ECDSA P-384` (`secp384r1`, `SHA384withECDSA`) and `RSA 3072` (`SHA384withRSA/PSS`). Newly generated long-lived keys never use ECDSA P-256.
+- [CryptoAgileKeyManager.kt](../app/src/main/java/io/opacly/app/data/security/CryptoAgileKeyManager.kt): Crypto-agile `AndroidKeyStore` asymmetric signing helper preferring hardware-backed `ML-DSA` (`ML-DSA-65`) where supported, with automatic fallback to `ECDSA P-384` (`secp384r1`, `SHA384withECDSA`). Both RSA (including RSA-2048/3072) and ECDSA P-256 are explicitly excluded.
+- [ParkingRepository.kt](../app/src/main/java/io/opacly/app/data/ParkingRepository.kt): Generates entry and exit gate OTP codes with `java.security.SecureRandom`.
+- [DriverWalletAndAi.kt](../app/src/main/java/io/opacly/app/ui/driver/DriverWalletAndAi.kt): Restricts external payment redirect intents to `https` and `upi` schemes with a non-blank host.
 
 ### Automated Verification & CI Guardrails
 - [TlsPqcSecurityTest.kt](../app/src/test/java/io/opacly/app/TlsPqcSecurityTest.kt): Robolectric unit tests verifying Conscrypt priority-1 installation, strict TLS 1.3 `ConnectionSpec` and cleartext rejection, release `network_security_config.xml` policy, and AES-256 / PQC key-tier policies.

@@ -65,33 +65,38 @@ object GeminiService {
     ): AiChatResult {
         if (platformApi != null) {
             if (!geminiBreaker.allowRequest()) {
-            return@withContext AiChatResult(
-                success = false,
-                message = "Copilot is temporarily cooling down after repeated errors. Please try again shortly."
-            )
-        }
+                return AiChatResult(
+                    success = false,
+                    message = "Copilot is temporarily cooling down after repeated errors. Please try again shortly."
+                )
+            }
 
-        try {
+            try {
                 val proxyResp = platformApi.aiChat(AiChatRequest(mode = mode, message = prompt))
                 if (proxyResp.isSuccessful) {
                     val body = proxyResp.body()
                     val reply = body?.reply?.trim()
                     if (!reply.isNullOrBlank()) {
+                        geminiBreaker.recordSuccess()
                         return AiChatResult(
                             success = true,
                             message = reply,
                             sources = body.sources + body.places
                         )
                     }
+                    geminiBreaker.recordFailure()
                 } else if (proxyResp.code() == 400 || proxyResp.code() == 422 || proxyResp.code() == 501) {
                     return AiChatResult(
                         success = false,
                         message = "Selected Copilot mode is currently unavailable on the server."
                     )
+                } else if (proxyResp.code() == 429 || proxyResp.code() >= 500) {
+                    geminiBreaker.recordFailure()
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Exception) {
+                geminiBreaker.recordFailure()
                 // Fall through to direct fallback only if local key is explicitly configured
             }
         }
@@ -126,13 +131,14 @@ object GeminiService {
     ): PricingSuggestion {
         if (platformApi != null) {
             if (!geminiBreaker.allowRequest()) {
-            return@withContext AiChatResult(
-                success = false,
-                message = "Copilot is temporarily cooling down after repeated errors. Please try again shortly."
-            )
-        }
+                return PricingSuggestion(
+                    success = false,
+                    rationale = "",
+                    error = "Copilot is temporarily cooling down after repeated errors. Please try again shortly."
+                )
+            }
 
-        try {
+            try {
                 val resp = platformApi.getPricingRecommendation(listingId)
                 if (resp.isSuccessful) {
                     val body = resp.body()
@@ -140,6 +146,7 @@ object GeminiService {
                     if (rateMinor != null && rateMinor > 0) {
                         val rateInr = rateMinor / 100.0
                         if (rateInr.isFinite() && rateInr > 0.0) {
+                            geminiBreaker.recordSuccess()
                             return PricingSuggestion(
                                 success = true,
                                 rationale = body.rationale?.takeIf { it.isNotBlank() }
@@ -148,15 +155,19 @@ object GeminiService {
                             )
                         }
                     }
+                    geminiBreaker.recordFailure()
                     return PricingSuggestion(
                         success = false,
                         rationale = "",
                         error = body?.detail ?: "Invalid pricing recommendation returned."
                     )
+                } else if (resp.code() == 429 || resp.code() >= 500) {
+                    geminiBreaker.recordFailure()
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Exception) {
+                geminiBreaker.recordFailure()
                 // Fall through if backend pricing proxy is unavailable
             }
         }

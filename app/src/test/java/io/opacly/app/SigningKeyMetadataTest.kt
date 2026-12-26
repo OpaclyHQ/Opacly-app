@@ -59,6 +59,9 @@ class SigningKeyMetadataTest {
         expectFailure(Failure.UNSUPPORTED_KEY) {
             resolve(existing = { FakeKey("RSA") }, inspect = { KeyMetadata(2048, false) })
         }
+        expectFailure(Failure.UNSUPPORTED_KEY) {
+            resolve(existing = { FakeKey("RSA") }, inspect = { KeyMetadata(3072, false) })
+        }
     }
 
     @Test
@@ -70,17 +73,30 @@ class SigningKeyMetadataTest {
                 attempts.add(tier)
                 when (tier) {
                     Tier.ML_DSA -> throw NoSuchAlgorithmException(payload)
-                    Tier.ECDSA_P384 -> throw InvalidAlgorithmParameterException(payload)
-                    Tier.RSA_3072 -> FakeKey("RSA")
+                    Tier.ECDSA_P384 -> FakeKey("EC")
                 }
             },
-            inspect = { KeyMetadata(3072, false) }
+            inspect = { KeyMetadata(384, false) }
         )
-        assertEquals(listOf(Tier.ML_DSA, Tier.ECDSA_P384, Tier.RSA_3072), attempts)
-        assertEquals(Tier.RSA_3072, key.tier)
+        assertEquals(listOf(Tier.ML_DSA, Tier.ECDSA_P384), attempts)
+        assertEquals(Tier.ECDSA_P384, key.tier)
         expectFailure(Failure.UNSUPPORTED_KEY) {
             resolve(existing = { null }, generate = { throw NoSuchAlgorithmException(payload) })
         }
+        val paramFallbackAttempts = mutableListOf<Tier>()
+        val paramFallbackKey = resolve(
+            existing = { null },
+            generate = { tier ->
+                paramFallbackAttempts.add(tier)
+                when (tier) {
+                    Tier.ML_DSA -> throw InvalidAlgorithmParameterException(payload)
+                    Tier.ECDSA_P384 -> FakeKey("EC")
+                }
+            },
+            inspect = { KeyMetadata(384, false) }
+        )
+        assertEquals(listOf(Tier.ML_DSA, Tier.ECDSA_P384), paramFallbackAttempts)
+        assertEquals(Tier.ECDSA_P384, paramFallbackKey.tier)
     }
 
     @Test

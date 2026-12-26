@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -273,8 +274,8 @@ class ParkingRepository internal constructor(
         if (profile.walletBalance < amount) reject("Insufficient wallet balance.")
         val listing = listingFor(parkingId, reserving = true, confirmation = confirmation)
         
-        // Generate a 4-digit OTP
-        val random = Random()
+        // Generate cryptographically secure 4-digit OTPs
+        val random = SecureRandom()
         val entryOtp = String.format(Locale.US, "%04d", random.nextInt(10000))
         val exitOtp = String.format(Locale.US, "%04d", random.nextInt(10000))
         

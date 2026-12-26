@@ -154,7 +154,7 @@ OPACLY enforces a defense-in-depth transport and device-storage security archite
 
 - **Bundled Conscrypt (`2.10.0`) & Hybrid PQC (`X25519MLKEM768`):** Registered at security provider priority `1` in `OpaclyApplication` so all Android versions (`minSdk 24+`) negotiate **TLS 1.3** and `X25519MLKEM768` consistently.
 - **Strict TLS 1.3 & Network Security Config:** `RetrofitClient` and `GeminiService` enforce `STRICT_TLS_1_3_SPEC` (TLS 1.3 AEAD suites only), while `app/src/main/res/xml/network_security_config.xml` blocks cleartext globally, enables Certificate Transparency (`API 36+`), and avoids brittle static P-256 certificate pins.
-- **Crypto-Agile Local Keystore:** `SecureStorage` enforces **AES-256-GCM** backed by `AndroidKeyStore`, and `CryptoAgileKeyManager` prefers hardware-backed **ML-DSA** with fallback to **ECDSA P-384** (`secp384r1`) and **RSA-3072**.
+- **Crypto-Agile Local Keystore:** `SecureStorage` enforces **AES-256-GCM** backed by `AndroidKeyStore`, and `CryptoAgileKeyManager` prefers hardware-backed **ML-DSA-65** with fallback to **ECDSA P-384** (`secp384r1`), excluding RSA and ECDSA P-256.
 - **Automated Verification & CI:** Verified via `TlsPqcSecurityTest` and weekly endpoint audits (`scripts/verify-api-pqc-tls.sh` via `.github/workflows/android-tls-pqc-audit.yml`).
 
 For full threat modeling, live endpoint audit results, Mermaid architecture diagrams, and troubleshooting, read **[Android Security Architecture (`docs/ANDROID_SECURITY_ARCHITECTURE.md`)](./docs/ANDROID_SECURITY_ARCHITECTURE.md)**.
