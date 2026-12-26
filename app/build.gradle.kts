@@ -14,6 +14,11 @@ ksp {
   arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+fun File.hasMapplsConfig() = listFiles()?.any { it.isFile && it.name.endsWith(".a.olf") } == true
+val commonMappls = projectDir.hasMapplsConfig()
+val releaseMappls = commonMappls || file("src/release").hasMapplsConfig()
+val debugMappls = commonMappls || file("src/debug").hasMapplsConfig()
+
 android {
   namespace = "io.opacly.app"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -22,8 +27,8 @@ android {
     applicationId = "io.opacly.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.4.0"
+    versionCode = 8
+    versionName = "1.5.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -46,6 +51,7 @@ android {
 
   buildTypes {
     release {
+      buildConfigField("boolean", "MAPPLS_CONFIGURED", releaseMappls.toString())
       isCrunchPngs = false
       isMinifyEnabled = true
       isShrinkResources = true
@@ -75,6 +81,7 @@ android {
       signingConfig = signingConfigs.getByName("debugConfig")
     }
     debug {
+      buildConfigField("boolean", "MAPPLS_CONFIGURED", debugMappls.toString())
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
@@ -94,11 +101,20 @@ android {
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
+// Only public client configuration belongs in BuildConfig and manifest placeholders.
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
+  ignoreList.add("^(?!BACKEND_BASE_URL$).*")
+}
+
+// Exercise the actual release fields in JVM CI without building or signing an APK.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+  val releaseConfig = tasks.named("generateReleaseBuildConfig")
+  inputs.files(releaseConfig, rootProject.file(".env.example"))
+  systemProperty("opacly.releaseConfig", releaseConfig.get().outputs.files.asPath)
+  systemProperty("opacly.excludedKeys", secrets.ignoreList.joinToString("|") { "(?:$it)" })
+  systemProperty("opacly.moduleDir", projectDir)
 }
 
 googleServices {
@@ -106,15 +122,11 @@ googleServices {
 }
 
 tasks.matching { it.name == "processReleaseMapplsServices" }.configureEach {
-  val hasReleaseOlf = file("src/release").listFiles()?.any { it.name.endsWith(".a.olf") } == true
-  val hasAppOlf = projectDir.listFiles()?.any { it.name.endsWith(".a.olf") } == true
-  enabled = hasReleaseOlf || hasAppOlf
+  enabled = releaseMappls
 }
 
 tasks.matching { it.name == "processDebugMapplsServices" }.configureEach {
-  val hasDebugOlf = file("src/debug").listFiles()?.any { it.name.endsWith(".a.olf") } == true
-  val hasAppOlf = projectDir.listFiles()?.any { it.name.endsWith(".a.olf") } == true
-  enabled = hasDebugOlf || hasAppOlf
+  enabled = debugMappls
 }
 
 

@@ -9,14 +9,9 @@ import androidx.room.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
 
-@Entity(
-    tableName = "parking_listings",
-    indices = [
-        Index(value = ["accountId"]),
-        Index(value = ["isPublic"])
-    ]
-)
+@Entity(tableName = "parking_listings")
 data class ParkingListing(
     @PrimaryKey val id: String,
     val name: String,
@@ -32,12 +27,30 @@ data class ParkingListing(
     @ColumnInfo(defaultValue = "0") val isPublic: Boolean = false
 )
 
+// Membership comes only from a confirmed catalog. A spot may belong to several different
+// account views. Removing it here must never remove a booking or its historical listing.
+@Entity(tableName = "facility_catalog", primaryKeys = ["accountId", "role", "serverId"])
+data class FacilityRecord(
+    val accountId: String,
+    val role: String,
+    val serverId: Long,
+    val name: String,
+    val latitude: Double,
+    val longitude: Double,
+    val basePrice: Double,
+    val multiplier: Double,
+    val capacity: Int,
+    val availableSlots: Int?,
+    val available: Boolean,
+    val version: String? = null,
+    val address: String = "",
+    val escrowSupported: Boolean = false,
+    val ownerId: Long? = null
+)
+
 @Entity(
     tableName = "bookings",
-    indices = [
-        Index(value = ["accountId", "status"]),
-        Index(value = ["parkingId"])
-    ]
+    indices = [Index(value = ["accountId", "serverId"], unique = true)]
 )
 data class Booking(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -50,11 +63,33 @@ data class Booking(
     val exitTime: String? = null,
     val amount: Double,
     val status: String, // "PENDING", "ACTIVE", "COMPLETED", "CANCELLED"
-    val entryOtp: String,
-    val exitOtp: String,
+    // Reserved for v3 compatibility. Never persist gate proofs.
+    val entryOtp: String = "",
+    val exitOtp: String = "",
     val isEscrow: Boolean = true,
     val dateStr: String,
-    @ColumnInfo(defaultValue = "''") val accountId: String = ""
+    @ColumnInfo(defaultValue = "''") val accountId: String = "",
+    val serverId: Long? = null,
+    val serverUserId: Long? = null,
+    val serverVersion: Long? = null,
+    val paymentStatus: String? = null,
+    @ColumnInfo(defaultValue = "1") val visible: Boolean = true
+)
+
+// Durable replay identity. A gate attempt stores only the operation and its random key.
+@Entity(tableName = "booking_attempts", primaryKeys = ["accountId", "action"])
+data class BookingAttempt(
+    val accountId: String,
+    val action: String,
+    val requestKey: String,
+    val spotId: Long? = null,
+    val vehicle: String? = null,
+    val startTime: String? = null,
+    val endTime: String? = null,
+    val durationHours: Int? = null,
+    val paymentMode: String? = null,
+    val amount: Double? = null,
+    val quoteVersion: Long? = null
 )
 
 @Entity(tableName = "vehicles", primaryKeys = ["accountId", "licensePlate"])
@@ -65,10 +100,32 @@ data class Vehicle(
 )
 
 @Entity(
+    tableName = "wallet_accounts",
+    indices = [Index(value = ["walletId"], unique = true), Index(value = ["userId"], unique = true)]
+)
+data class WalletAccount(
+    @PrimaryKey val accountId: String,
+    val walletId: Long,
+    val userId: Long,
+    val availableMinor: Long,
+    val heldMinor: Long?,
+    val currency: String,
+    val version: Long?,
+    val updatedAt: Long
+)
+
+// Persist the unresolved intent across restarts, without a checkout URL or payment credentials.
+@Entity(tableName = "wallet_topups")
+data class WalletTopUp(
+    @PrimaryKey val accountId: String,
+    val requestKey: String,
+    val amountMinor: Long,
+    val sessionId: String? = null
+)
+
+@Entity(
     tableName = "wallet_transactions",
-    indices = [
-        Index(value = ["accountId", "timestamp"])
-    ]
+    indices = [Index(value = ["accountId", "serverId"], unique = true)]
 )
 data class WalletTransaction(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -76,14 +133,20 @@ data class WalletTransaction(
     val type: String, // "CREDIT", "DEBIT", "ESCROW_HOLD", "ESCROW_RELEASE"
     val description: String,
     val timestamp: Long = System.currentTimeMillis(),
-    @ColumnInfo(defaultValue = "''") val accountId: String = ""
+    @ColumnInfo(defaultValue = "''") val accountId: String = "",
+    val serverId: Long? = null,
+    val amountMinor: Long? = null,
+    val currency: String? = null,
+    val direction: String? = null,
+    val bookingId: Long? = null,
+    val reference: String? = null,
+    val operationKey: String? = null,
+    val status: String? = null
 )
 
 @Entity(
     tableName = "notifications",
-    indices = [
-        Index(value = ["accountId", "isRead"])
-    ]
+    indices = [Index(value = ["accountId", "serverId"], unique = true)]
 )
 data class NotificationItem(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -91,7 +154,8 @@ data class NotificationItem(
     val message: String,
     val timestamp: Long = System.currentTimeMillis(),
     val isRead: Boolean = false,
-    @ColumnInfo(defaultValue = "''") val accountId: String = ""
+    @ColumnInfo(defaultValue = "''") val accountId: String = "",
+    val serverId: String? = null
 )
 
 @Entity(tableName = "user_profile")
@@ -99,7 +163,7 @@ data class UserProfile(
     @PrimaryKey val email: String,
     val name: String,
     val role: String, // "DRIVER", "OWNER", "ADMIN"
-    val walletBalance: Double = 1000.0,
+    val walletBalance: Double = 0.0, // Legacy mirror. Only WalletAccount represents verified funds.
     val isBiometricEnabled: Boolean = false,
     val vendorType: String? = null // "Independent" or "Organization"
 )
@@ -111,6 +175,9 @@ interface ParkingDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(listings: List<ParkingListing>)
+
+    @Update
+    suspend fun update(listing: ParkingListing): Int
 
     @Query("UPDATE parking_listings SET ratePerHour = :rate, isAiPricingEnabled = :enabled WHERE id = :id AND accountId = :accountId")
     suspend fun updateRate(id: String, accountId: String, rate: Double, enabled: Boolean)
@@ -128,24 +195,53 @@ interface ParkingDao {
 }
 
 @Dao
+interface FacilityDao {
+    @Query("SELECT * FROM facility_catalog WHERE accountId = :accountId AND role = :role ORDER BY serverId")
+    fun catalog(accountId: String, role: String): Flow<List<FacilityRecord>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(rows: List<FacilityRecord>)
+
+    @Query("DELETE FROM facility_catalog WHERE accountId = :accountId AND role = :role")
+    suspend fun clear(accountId: String, role: String)
+
+    @Query("DELETE FROM facility_catalog WHERE accountId = :accountId AND role = :role AND serverId = :id")
+    suspend fun remove(accountId: String, role: String, id: Long)
+}
+
+@Dao
 interface BookingDao {
-    @Query("SELECT * FROM bookings WHERE accountId = :accountId ORDER BY id DESC")
+    @Query("SELECT * FROM bookings WHERE accountId = :accountId AND visible = 1 ORDER BY id DESC")
     fun getAll(accountId: String): Flow<List<Booking>>
 
     @Insert
     suspend fun insert(booking: Booking): Long
 
-    @Query("""UPDATE bookings SET status = 'ACTIVE', entryTime = :time
-        WHERE id = :id AND accountId = :accountId AND status = 'PENDING' AND entryOtp = :otp""")
-    suspend fun checkIn(id: Long, accountId: String, otp: String, time: String): Int
+    @Update
+    suspend fun update(booking: Booking): Int
 
-    @Query("""UPDATE bookings SET status = 'COMPLETED', exitTime = :time
-        WHERE id = :id AND accountId = :accountId AND status = 'ACTIVE' AND exitOtp = :otp""")
-    suspend fun checkOut(id: Long, accountId: String, otp: String, time: String): Int
+    @Query("SELECT * FROM bookings WHERE accountId = :accountId AND serverId = :serverId")
+    suspend fun confirmed(accountId: String, serverId: Long): Booking?
 
-    @Query("""UPDATE bookings SET status = 'CANCELLED'
-        WHERE id = :id AND accountId = :accountId AND status = 'PENDING'""")
-    suspend fun cancel(id: Long, accountId: String): Int
+    @Query("""SELECT EXISTS(SELECT 1 FROM bookings WHERE accountId = :accountId AND visible = 1
+        AND serverId IS NOT NULL AND vehicleNo = :vehicle AND parkingId = :spot
+        AND status IN ('PENDING', 'ACTIVE'))""")
+    suspend fun alreadyReserved(accountId: String, spot: String, vehicle: String): Boolean
+
+    @Query("SELECT serverUserId FROM bookings WHERE accountId = :accountId AND serverUserId IS NOT NULL LIMIT 1")
+    suspend fun serverOwner(accountId: String): Long?
+
+    @Query("UPDATE bookings SET visible = 0 WHERE accountId = :accountId AND serverId IS NOT NULL")
+    suspend fun hideSnapshot(accountId: String)
+
+    @Query("SELECT * FROM booking_attempts WHERE accountId = :accountId AND action = :action")
+    suspend fun attempt(accountId: String, action: String): BookingAttempt?
+
+    @Insert
+    suspend fun begin(attempt: BookingAttempt)
+
+    @Query("DELETE FROM booking_attempts WHERE accountId = :accountId AND action = :action AND requestKey = :key")
+    suspend fun finish(accountId: String, action: String, key: String)
 
     @Query("SELECT * FROM bookings WHERE id = :id AND accountId = :accountId")
     suspend fun getById(id: Long, accountId: String): Booking?
@@ -153,8 +249,14 @@ interface BookingDao {
 
 @Dao
 interface VehicleDao {
-    @Query("SELECT * FROM vehicles WHERE accountId = :accountId")
+    @Query("SELECT * FROM vehicles WHERE accountId = :accountId ORDER BY licensePlate")
     fun getAll(accountId: String): Flow<List<Vehicle>>
+
+    @Query("DELETE FROM vehicles WHERE accountId = :accountId")
+    suspend fun clear(accountId: String)
+
+    @Insert
+    suspend fun insertConfirmed(vehicles: List<Vehicle>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(vehicle: Vehicle)
@@ -165,6 +267,31 @@ interface VehicleDao {
 
 @Dao
 interface WalletDao {
+    @Query("SELECT * FROM wallet_accounts WHERE accountId = :accountId")
+    suspend fun account(accountId: String): WalletAccount?
+
+    @Query("SELECT * FROM wallet_accounts WHERE accountId = :accountId")
+    fun observeAccount(accountId: String): Flow<WalletAccount?>
+
+    @Upsert
+    suspend fun saveAccount(account: WalletAccount)
+
+    @Query("""SELECT * FROM wallet_transactions WHERE accountId = :accountId AND serverId IS NOT NULL
+        ORDER BY timestamp DESC, serverId DESC""")
+    suspend fun entries(accountId: String): List<WalletTransaction>
+
+    @Update
+    suspend fun updateTransaction(tx: WalletTransaction): Int
+
+    @Query("SELECT * FROM wallet_topups WHERE accountId = :accountId")
+    suspend fun topUp(accountId: String): WalletTopUp?
+
+    @Upsert
+    suspend fun saveTopUp(attempt: WalletTopUp)
+
+    @Query("DELETE FROM wallet_topups WHERE accountId = :accountId AND requestKey = :requestKey")
+    suspend fun clearTopUp(accountId: String, requestKey: String): Int
+
     @Query("SELECT * FROM wallet_transactions WHERE accountId = :accountId ORDER BY timestamp DESC, id DESC")
     fun getAllTransactions(accountId: String): Flow<List<WalletTransaction>>
 
@@ -177,14 +304,26 @@ interface WalletDao {
 
 @Dao
 interface NotificationDao {
-    @Query("SELECT * FROM notifications WHERE accountId = :accountId ORDER BY id DESC")
+    @Query("SELECT * FROM notifications WHERE accountId = :accountId ORDER BY timestamp DESC, id DESC")
     fun getAll(accountId: String): Flow<List<NotificationItem>>
+
+    @Query("SELECT * FROM notifications WHERE accountId = :accountId AND serverId IS NOT NULL")
+    suspend fun remote(accountId: String): List<NotificationItem>
 
     @Insert
     suspend fun insert(notification: NotificationItem)
 
-    @Query("UPDATE notifications SET isRead = 1 WHERE id = :id AND accountId = :accountId")
+    @Update
+    suspend fun update(notification: NotificationItem)
+
+    @Query("DELETE FROM notifications WHERE accountId = :accountId AND serverId = :serverId")
+    suspend fun remove(accountId: String, serverId: String)
+
+    @Query("UPDATE notifications SET isRead = 1 WHERE id = :id AND accountId = :accountId AND serverId IS NULL")
     suspend fun markAsRead(id: Long, accountId: String)
+
+    @Query("UPDATE notifications SET isRead = 1 WHERE accountId = :accountId AND serverId = :serverId")
+    suspend fun confirmRead(accountId: String, serverId: String): Int
 }
 
 @Dao
@@ -209,16 +348,26 @@ interface UserProfileDao {
 @Database(
     entities = [
         ParkingListing::class,
+        FacilityRecord::class,
         Booking::class,
+        BookingAttempt::class,
         Vehicle::class,
+        WalletAccount::class,
+        WalletTopUp::class,
         WalletTransaction::class,
         NotificationItem::class,
         UserProfile::class
     ],
-    version = 4,
+    version = 7,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
+    // Serialize refreshes and writes across activities. Network calls never hold a Room transaction.
+    internal val bookingSyncLock = Mutex()
+    internal val facilitySyncLock = Mutex()
+    internal val vehicleSyncLock = Mutex()
+    internal val notificationSyncLock = Mutex()
+
     companion object {
         // V2 had no owner for these rows, even when just one profile remains.
         // The empty account is reserved for unassigned data and cannot sign in.
@@ -239,20 +388,76 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_3_4 = object : Migration(3, 4) {
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_parking_listings_accountId` ON `parking_listings` (`accountId`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_parking_listings_isPublic` ON `parking_listings` (`isPublic`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookings_accountId_status` ON `bookings` (`accountId`, `status`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookings_parkingId` ON `bookings` (`parkingId`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_wallet_transactions_accountId_timestamp` ON `wallet_transactions` (`accountId`, `timestamp`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notifications_accountId_isRead` ON `notifications` (`accountId`, `isRead`)")
+                db.execSQL("UPDATE bookings SET entryOtp = '', exitOtp = ''")
+                db.execSQL("""UPDATE notifications SET message = substr(message, 1, instr(message, ' Check-in OTP is ') - 1)
+                    WHERE title = 'Booking Reserved!' AND instr(message, ' Check-in OTP is ') > 0""")
+                db.execSQL("ALTER TABLE bookings ADD COLUMN serverId INTEGER")
+                db.execSQL("ALTER TABLE bookings ADD COLUMN serverUserId INTEGER")
+                db.execSQL("ALTER TABLE bookings ADD COLUMN serverVersion INTEGER")
+                db.execSQL("ALTER TABLE bookings ADD COLUMN paymentStatus TEXT")
+                db.execSQL("ALTER TABLE bookings ADD COLUMN visible INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("CREATE UNIQUE INDEX index_bookings_accountId_serverId ON bookings(accountId, serverId)")
+                db.execSQL("""CREATE TABLE booking_attempts (
+                    accountId TEXT NOT NULL, action TEXT NOT NULL, requestKey TEXT NOT NULL,
+                    spotId INTEGER, vehicle TEXT, startTime TEXT, endTime TEXT,
+                    durationHours INTEGER, paymentMode TEXT, amount REAL, quoteVersion INTEGER,
+                    PRIMARY KEY(accountId, action))""")
+            }
+        }
+
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Keep every legacy row. Client-generated IDs and balances cannot prove settlement.
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN serverId INTEGER")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN amountMinor INTEGER")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN currency TEXT")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN direction TEXT")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN bookingId INTEGER")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN reference TEXT")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN operationKey TEXT")
+                db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN status TEXT")
+                db.execSQL("""CREATE UNIQUE INDEX index_wallet_transactions_accountId_serverId
+                    ON wallet_transactions(accountId, serverId)""")
+                db.execSQL("""CREATE TABLE wallet_accounts (
+                    accountId TEXT NOT NULL PRIMARY KEY, walletId INTEGER NOT NULL, userId INTEGER NOT NULL,
+                    availableMinor INTEGER NOT NULL, heldMinor INTEGER, currency TEXT NOT NULL,
+                    version INTEGER, updatedAt INTEGER NOT NULL)""")
+                db.execSQL("CREATE UNIQUE INDEX index_wallet_accounts_walletId ON wallet_accounts(walletId)")
+                db.execSQL("CREATE UNIQUE INDEX index_wallet_accounts_userId ON wallet_accounts(userId)")
+                db.execSQL("""CREATE TABLE wallet_topups (
+                    accountId TEXT NOT NULL PRIMARY KEY, requestKey TEXT NOT NULL,
+                    amountMinor INTEGER NOT NULL, sessionId TEXT)""")
+            }
+        }
+
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // v5 rows cannot prove ownership or server membership. Leave them intact
+                // for booking history and start each verified catalog empty.
+                db.execSQL("""CREATE TABLE IF NOT EXISTS facility_catalog (
+                    accountId TEXT NOT NULL, role TEXT NOT NULL, serverId INTEGER NOT NULL,
+                    name TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL,
+                    basePrice REAL NOT NULL, multiplier REAL NOT NULL, capacity INTEGER NOT NULL,
+                    availableSlots INTEGER, available INTEGER NOT NULL, version TEXT,
+                    address TEXT NOT NULL, escrowSupported INTEGER NOT NULL, ownerId INTEGER,
+                    PRIMARY KEY(accountId, role, serverId))""")
+            }
+        }
+
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Existing IDs are device-local. NULL keeps them out of remote refresh and PATCH.
+                db.execSQL("ALTER TABLE notifications ADD COLUMN serverId TEXT")
+                db.execSQL("""CREATE UNIQUE INDEX index_notifications_accountId_serverId
+                    ON notifications(accountId, serverId)""")
             }
         }
 
         internal fun open(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
 
         @Volatile private var instance: AppDatabase? = null
@@ -263,6 +468,7 @@ abstract class AppDatabase : RoomDatabase() {
     }
 
     abstract fun parkingDao(): ParkingDao
+    abstract fun facilityDao(): FacilityDao
     abstract fun bookingDao(): BookingDao
     abstract fun vehicleDao(): VehicleDao
     abstract fun walletDao(): WalletDao

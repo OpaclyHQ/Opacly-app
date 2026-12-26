@@ -39,23 +39,23 @@ object GeocodingService {
 
     suspend fun searchPlaces(query: String, limit: Int = 5): List<GeocodePlace> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
-        if (trimmed.length < 3 || !breaker.allowRequest()) return@withContext emptyList()
+        if (trimmed.length < 3) return@withContext emptyList()
+        if (!breaker.allowRequest()) throw java.io.IOException("Place search temporarily unavailable")
 
-        return@withContext try {
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val request = Request.Builder()
-                .url("https://photon.komoot.io/api/?q=$encoded&limit=$limit")
-                .header("Accept", "application/json")
-                .build()
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        val request = Request.Builder()
+            .url("https://photon.komoot.io/api/?q=$encoded&limit=$limit")
+            .header("Accept", "application/json")
+            .build()
 
+        try {
             publicClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     if (response.code == 429 || response.code >= 500) breaker.recordFailure()
-                    return@withContext emptyList()
+                    throw java.io.IOException("Place search unavailable")
                 }
                 breaker.recordSuccess()
-                val body = response.body?.string() ?: return@withContext emptyList()
-                val features = JSONObject(body).optJSONArray("features") ?: return@withContext emptyList()
+                val features = JSONObject(requireNotNull(response.body).string()).getJSONArray("features")
 
                 buildList {
                     for (i in 0 until features.length()) {
@@ -65,7 +65,7 @@ object GeocodingService {
 
                         val lng = coords.optDouble(0, Double.NaN)
                         val lat = coords.optDouble(1, Double.NaN)
-                        if (lat.isNaN() || lng.isNaN()) continue
+                        if (lat !in -90.0..90.0 || lng !in -180.0..180.0) continue
 
                         val props = feature.optJSONObject("properties") ?: JSONObject()
                         val parts = listOfNotNull(
@@ -92,9 +92,9 @@ object GeocodingService {
                     }
                 }
             }
-        } catch (_: Throwable) {
-            breaker.recordFailure()
-            emptyList()
+        } catch (error: Throwable) {
+            if (error !is kotlinx.coroutines.CancellationException) breaker.recordFailure()
+            throw error
         }
     }
 }

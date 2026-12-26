@@ -13,8 +13,8 @@ import com.google.zxing.common.HybridBinarizer
  * Keeps frame decoding strictly separate from server/repository gate authorization.
  */
 object GateCodeDecoder {
-    private val MANUAL_OTP_REGEX = Regex("^\\d{4}$")
-    private val GATE_PASS_REGEX = Regex("^(?:\\d{4}|PKV-[A-Z0-9]{4,16}|[A-Za-z0-9_:.-]{16,128})$")
+    private val MANUAL_OTP_REGEX = Regex("[0-9]{4}")
+    private val GATE_PASS_REGEX = Regex("PKV-[A-Z0-9]{4,16}|OPACLY:GATE:[A-Za-z0-9][A-Za-z0-9_.-]*:[0-9]{4}")
 
     fun isValidManualOtp(input: String): Boolean = MANUAL_OTP_REGEX.matches(input.trim())
 
@@ -25,7 +25,7 @@ object GateCodeDecoder {
 
     fun isValidScannedGateCode(raw: String): Boolean {
         val trimmed = raw.trim()
-        return trimmed.isNotEmpty() && GATE_PASS_REGEX.matches(trimmed)
+        return trimmed.length <= 128 && (MANUAL_OTP_REGEX.matches(trimmed) || GATE_PASS_REGEX.matches(trimmed))
     }
 
     fun createReader(): MultiFormatReader = MultiFormatReader().apply {
@@ -47,7 +47,8 @@ object GateCodeDecoder {
         rotationDegrees: Int = 0,
         reader: MultiFormatReader = createReader()
     ): String? {
-        if (width <= 0 || height <= 0 || yPlaneBytes.size < width * height) return null
+        if (width <= 0 || height <= 0 || width.toLong() * height > yPlaneBytes.size) return null
+        if (rotationDegrees !in 0..270 || rotationDegrees % 90 != 0) return null
 
         val rotated = rotateLuminance(yPlaneBytes, width, height, rotationDegrees)
         val targetWidth = if (rotationDegrees % 180 == 0) width else height
@@ -69,7 +70,7 @@ object GateCodeDecoder {
             result?.takeIf { isValidScannedGateCode(it) }
         } catch (_: NotFoundException) {
             null
-        } catch (_: Throwable) {
+        } catch (_: RuntimeException) {
             null
         } finally {
             reader.reset()

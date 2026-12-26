@@ -3,11 +3,6 @@ package io.opacly.app.ui.auth
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -58,37 +53,32 @@ import io.opacly.app.ui.components.OpaclyLogoSize
 import io.opacly.app.ui.components.ThemeToggle
 import io.opacly.app.ui.theme.*
 
+internal fun allowedSignInPresets(debugBuild: Boolean, quickFillEnabled: Boolean) =
+    if (debugBuild && quickFillEnabled) signInPresets else emptyList()
+
+private data class AuthFeedback(val message: String, val accepted: Boolean = false)
+
 @Composable
-fun WelcomeScreen(
-    viewModel: ParkingViewModel,
-    onLoginSuccess: (String, String) -> Unit
-) {
+fun WelcomeScreen(viewModel: ParkingViewModel) {
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val failure by viewModel.sessionFailure.collectAsStateWithLifecycle()
     val authError by viewModel.authError.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    val authPending by viewModel.isAuthLoading.collectAsStateWithLifecycle()
+    val canRetrySession by viewModel.canRetrySession.collectAsStateWithLifecycle()
     WelcomeContent(
         isDarkMode = isDarkMode,
         onToggleTheme = viewModel::setDarkMode,
-        quickFillEnabled = BuildConfig.DEBUG && policy.quickFill,
+        quickFillEnabled = policy.quickFill,
         onRegister = viewModel::registerUser,
-        onLogin = { email, password, complete ->
-            viewModel.loginUser(email, password) { profile ->
-                if (profile == null && viewModel.sessionFailure.value == null) {
-                    val msg = viewModel.authError.value ?: "Login failed. Verify credentials or connection."
-                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                }
-                complete(profile)
-            }
-        },
+        onLogin = viewModel::loginUser,
+        authPending = authPending,
         authError = authError,
         onClearAuthError = viewModel::clearAuthError,
         onForgotPassword = viewModel::requestPasswordReset,
-        onDemoLogin = if (BuildConfig.DEBUG) viewModel::loginDebugDemo else null,
         sessionFailure = failure,
-        onRetry = viewModel::retrySession,
-        onLoginSuccess = onLoginSuccess
+        canRetrySession = canRetrySession,
+        onRetry = viewModel::retrySession
     )
 }
 
@@ -104,8 +94,9 @@ internal fun WelcomeContent(
     authError: String? = null,
     onClearAuthError: () -> Unit = {},
     onForgotPassword: ((String, (Boolean, String) -> Unit) -> Unit)? = null,
-    onDemoLogin: ((String, (UserProfile?) -> Unit) -> Unit)? = null,
-    onLoginSuccess: (String, String) -> Unit
+    authPending: Boolean = false,
+    canRetrySession: Boolean = false,
+    onLoginSuccess: (String, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val colors = OpaclyTheme.colors
@@ -126,7 +117,14 @@ internal fun WelcomeContent(
     var regError by remember { mutableStateOf<String?>(null) }
 
     var showLegalDialog by remember { mutableStateOf<String?>(null) }
-    var isAuthenticating by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<AuthFeedback?>(null) }
+    var submitting by remember { mutableStateOf(false) }
+    val isAuthenticating = submitting || authPending
+
+    fun clearFeedback() {
+        feedback = null
+        onClearAuthError()
+    }
 
     if (showLegalDialog != null) {
         LegalDocumentDialog(docType = showLegalDialog!!, onDismiss = { showLegalDialog = null })
@@ -260,7 +258,17 @@ internal fun WelcomeContent(
                         .semantics { liveRegion = LiveRegionMode.Assertive }
                         .testTag("session_failure")
                 )
-                TextButton(onClick = onRetry, enabled = !isAuthenticating) { Text("Retry session setup") }
+            }
+            if (sessionFailure != null || canRetrySession) {
+                TextButton(
+                    onClick = {
+                        password = ""
+                        regPassword = ""
+                        clearFeedback()
+                        onRetry()
+                    },
+                    enabled = !isAuthenticating
+                ) { Text(if (canRetrySession) "Retry session verification" else "Retry session setup") }
             }
             // Mode Switcher
             Row(
@@ -280,10 +288,12 @@ internal fun WelcomeContent(
                             .background(if (active) colors.brandPurple else Color.Transparent)
                             .clickable(enabled = !isAuthenticating) {
                                 if (isRegisterMode != registerTab) {
+                                    password = ""
                                     regPassword = ""
                                     regError = null
+                                    clearFeedback()
+                                    isRegisterMode = registerTab
                                 }
-                                isRegisterMode = registerTab
                             }
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
@@ -316,7 +326,7 @@ internal fun WelcomeContent(
                     value = email,
                     onValueChange = {
                         email = it
-                        onClearAuthError()
+                        clearFeedback()
                     },
                     enabled = !isAuthenticating,
                     label = { Text("Email Address", fontFamily = InterFontFamily) },
@@ -335,7 +345,7 @@ internal fun WelcomeContent(
                     value = password,
                     onValueChange = {
                         password = it
-                        onClearAuthError()
+                        clearFeedback()
                     },
                     enabled = !isAuthenticating,
                     label = { Text("Password", fontFamily = InterFontFamily) },
@@ -349,17 +359,18 @@ internal fun WelcomeContent(
                     singleLine = true
                 )
 
-                if (!authError.isNullOrBlank()) {
+                val status = authError?.takeIf { it.isNotBlank() }?.let { AuthFeedback(it) } ?: feedback
+                if (status != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = authError,
+                        text = status.message,
                         fontFamily = InterFontFamily,
-                        color = colors.sysError,
+                        color = if (status.accepted) colors.textPrimary else colors.sysError,
                         fontSize = 12.sp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .semantics { liveRegion = LiveRegionMode.Assertive }
-                            .testTag("auth_error_text")
+                            .testTag(if (status.accepted) "recovery_accepted" else "auth_error_text")
                     )
                 }
 
@@ -375,17 +386,18 @@ internal fun WelcomeContent(
                 } else {
                     Button(
                         onClick = {
-                            if (email.isNotBlank() && password.isNotBlank()) {
-                                isAuthenticating = true
-                                onLogin(email, password) { profile ->
-                                    isAuthenticating = false
-                                    password = ""
-                                    if (profile != null) {
-                                        onLoginSuccess(profile.email, profile.role)
-                                    }
-                                }
-                            } else {
-                                Toast.makeText(context, "Please enter email and password.", Toast.LENGTH_SHORT).show()
+                            if (submitting || authPending) return@Button
+                            clearFeedback()
+                            val submittedPassword = password
+                            password = ""
+                            if (email.isBlank() || submittedPassword.isBlank()) {
+                                feedback = AuthFeedback("Enter your email address and password.")
+                                return@Button
+                            }
+                            submitting = true
+                            onLogin(email.trim(), submittedPassword) { profile ->
+                                submitting = false
+                                if (profile != null) onLoginSuccess(profile.email, profile.role)
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -418,16 +430,19 @@ internal fun WelcomeContent(
                     TextButton(
                         enabled = !isAuthenticating,
                         onClick = {
+                            if (submitting || authPending) return@TextButton
+                            password = ""
+                            clearFeedback()
                             if (email.isBlank()) {
-                                Toast.makeText(context, "Enter your email address to receive a reset link.", Toast.LENGTH_LONG).show()
+                                feedback = AuthFeedback("Enter your email address to reset your password.")
                             } else if (onForgotPassword != null) {
-                                isAuthenticating = true
-                                onForgotPassword(email) { _, message ->
-                                    isAuthenticating = false
-                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                submitting = true
+                                onForgotPassword(email.trim()) { accepted, message ->
+                                    submitting = false
+                                    feedback = AuthFeedback(message, accepted)
                                 }
                             } else {
-                                Toast.makeText(context, "Password recovery is unavailable.", Toast.LENGTH_LONG).show()
+                                feedback = AuthFeedback("Password recovery is unavailable.")
                             }
                         },
                         modifier = Modifier
@@ -692,7 +707,7 @@ internal fun WelcomeContent(
                 } else {
                     Button(
                         onClick = {
-                            if (isAuthenticating) return@Button
+                            if (submitting || authPending) return@Button
                             regError = null
                             val request = RegisterRequest(
                                 email = regEmail,
@@ -702,10 +717,10 @@ internal fun WelcomeContent(
                                 vendor_type = regVendorType.takeIf { regRole == "OWNER" },
                                 accepted_terms = regAcceptedTerms
                             )
-                            isAuthenticating = true
+                            submitting = true
                             regPassword = ""
                             onRegister(request) { result ->
-                                isAuthenticating = false
+                                submitting = false
                                 Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
                                 if (result == RegistrationResult.CREATED) {
                                     regError = null
@@ -744,14 +759,8 @@ internal fun WelcomeContent(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Seed Accounts Quick-Access Panel (strictly gated on BuildConfig.DEBUG)
-        val shouldShowQuickFill = BuildConfig.DEBUG && quickFillEnabled
-
-        AnimatedVisibility(
-            visible = shouldShowQuickFill,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
+        val presets = allowedSignInPresets(BuildConfig.DEBUG, quickFillEnabled)
+        if (presets.isNotEmpty()) {
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -770,29 +779,16 @@ internal fun WelcomeContent(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        Triple("opacly.main.1@gmail.com", "Primary Admin", "ADMIN"),
-                        Triple("demo.admin@demo.io", "Demo Admin", "ADMIN"),
-                        Triple("customer@demo.io", "Demo Driver", "DRIVER"),
-                        Triple("vendor@demo.io", "Demo Operator", "OWNER")
-                    ).forEach { (seedEmail, label, seedRole) ->
+                    presets.forEach { (seedEmail, label, seedRole) ->
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = shouldShowQuickFill && !isAuthenticating) {
-                                    if (onDemoLogin != null) {
-                                        isAuthenticating = true
-                                        onDemoLogin(seedEmail) { profile ->
-                                            isAuthenticating = false
-                                            if (profile != null) {
-                                                onLoginSuccess(profile.email, profile.role)
-                                            }
-                                        }
-                                    } else {
-                                        email = seedEmail
-                                        password = ""
-                                        isRegisterMode = false
-                                    }
+                                .clickable(enabled = !isAuthenticating) {
+                                    email = seedEmail
+                                    password = ""
+                                    regPassword = ""
+                                    clearFeedback()
+                                    isRegisterMode = false
                                 },
                             shape = OpaclyShapes.InputShape,
                             color = colors.surfaceElevated,

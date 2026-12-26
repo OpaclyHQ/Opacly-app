@@ -8,22 +8,15 @@ import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
+import io.opacly.app.data.network.AccountIdentity
 import io.opacly.app.data.network.AdminUserItem
 import io.opacly.app.data.network.AuthMeResponse
-import io.opacly.app.data.network.BookingActionResponse
-import io.opacly.app.data.network.BookingsResponse
-import io.opacly.app.data.network.CreateBookingRequest
-import io.opacly.app.data.network.CreateListingRequest
-import io.opacly.app.data.network.CreateUpiOrderRequest
 import io.opacly.app.data.network.CreateVehicleRequest
 import io.opacly.app.data.network.CustomerAuthResponse
-import io.opacly.app.data.network.CustomerLoginRequest
 import io.opacly.app.data.network.CustomerSignupRequest
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
-import io.opacly.app.data.network.GateVerifyRequest
 import io.opacly.app.data.network.HealthStatusResponse
-import io.opacly.app.data.network.ListingActionResponse
 import io.opacly.app.data.network.MarkNotificationReadRequest
 import io.opacly.app.data.network.NotificationsResponse
 import io.opacly.app.data.network.OpaclyApi
@@ -34,14 +27,11 @@ import io.opacly.app.data.network.PricingRecommendationResponse
 import io.opacly.app.data.network.PrivacyConsentRequest
 import io.opacly.app.data.network.PrivacyConsentResponse
 import io.opacly.app.data.network.RegisterRequest
+import io.opacly.app.data.network.ResetAcknowledgement
 import io.opacly.app.data.network.SimpleSuccessResponse
-import io.opacly.app.data.network.SpotsResponse
 import io.opacly.app.data.network.TokenResponse
-import io.opacly.app.data.network.UpdateListingRequest
-import io.opacly.app.data.network.UpiOrderResponse
 import io.opacly.app.data.network.VehicleDto
 import io.opacly.app.data.network.VehiclesResponse
-import io.opacly.app.data.network.WalletBalanceResponse
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.SessionStatus
 import io.opacly.app.ui.SessionTokens
@@ -84,8 +74,6 @@ class AuthAndPolicySecurityTest {
     }
 
     private open class StubPlatformApi : OpaclyPlatformApi {
-        override suspend fun loginCustomer(request: CustomerLoginRequest): Response<CustomerAuthResponse> =
-            Response.error(401, "{}".toResponseBody())
         override suspend fun signupCustomer(request: CustomerSignupRequest): Response<CustomerAuthResponse> =
             Response.error(404, "{}".toResponseBody())
         override suspend fun logoutCustomer(): Response<SimpleSuccessResponse> =
@@ -93,47 +81,19 @@ class AuthAndPolicySecurityTest {
         override suspend fun getMe(): Response<AuthMeResponse> =
             Response.error(404, "{}".toResponseBody())
         override suspend fun requestPasswordReset(request: PasswordResetRequest): Response<PasswordResetResponse> =
-            Response.success(PasswordResetResponse(true))
-        override suspend fun forgotPassword(request: PasswordResetRequest): Response<PasswordResetResponse> =
-            Response.success(PasswordResetResponse(true))
-        override suspend fun getWalletBalance(): Response<WalletBalanceResponse> =
-            Response.success(WalletBalanceResponse(true))
-        override suspend fun createUpiOrder(idempotencyKey: String, request: CreateUpiOrderRequest): Response<UpiOrderResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun getUpiOrderStatus(orderNo: String): Response<UpiOrderResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun getSpots(page: Int?, limit: Int?): Response<SpotsResponse> =
-            Response.success(SpotsResponse(true))
-        override suspend fun getListings(query: String?, page: Int?, limit: Int?): Response<SpotsResponse> =
-            Response.success(SpotsResponse(true))
-        override suspend fun getOwnerListings(page: Int?, limit: Int?): Response<SpotsResponse> =
-            Response.success(SpotsResponse(true))
-        override suspend fun createListing(request: CreateListingRequest): Response<ListingActionResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun updateListing(id: String, request: UpdateListingRequest): Response<ListingActionResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun deleteListing(id: String): Response<SimpleSuccessResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun getBookings(page: Int?, limit: Int?): Response<BookingsResponse> =
-            Response.success(BookingsResponse(true))
-        override suspend fun createBooking(idempotencyKey: String, request: CreateBookingRequest): Response<BookingActionResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun cancelBooking(bookingId: String): Response<BookingActionResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun checkInBooking(bookingId: String, request: GateVerifyRequest): Response<BookingActionResponse> =
-            Response.error(404, "{}".toResponseBody())
-        override suspend fun checkoutBooking(bookingId: String, request: GateVerifyRequest): Response<BookingActionResponse> =
-            Response.error(404, "{}".toResponseBody())
+            Response.success(PasswordResetResponse(true, ResetAcknowledgement("Accepted")))
         override suspend fun getVehicles(): Response<VehiclesResponse> =
             Response.success(VehiclesResponse(true))
         override suspend fun addVehicle(request: CreateVehicleRequest): Response<VehicleDto> =
             Response.error(404, "{}".toResponseBody())
         override suspend fun deleteVehicle(id: String): Response<Unit> =
             Response.error(404, "{}".toResponseBody())
-        override suspend fun getNotifications(page: Int?, limit: Int?): Response<NotificationsResponse> =
+        override suspend fun getNotifications(cursor: String?): Response<NotificationsResponse> =
             Response.success(NotificationsResponse(true))
         override suspend fun markNotificationRead(id: String, request: MarkNotificationReadRequest): Response<SimpleSuccessResponse> =
             Response.success(SimpleSuccessResponse(true))
+        override suspend fun aiChat(request: io.opacly.app.data.network.AiChatRequest): Response<io.opacly.app.data.network.AiChatResponse> =
+            Response.error(404, "{}".toResponseBody())
         override suspend fun getPricingRecommendation(listingId: String): Response<PricingRecommendationResponse> =
             Response.error(404, "{}".toResponseBody())
         override suspend fun recordPrivacyConsent(request: PrivacyConsentRequest): Response<PrivacyConsentResponse> =
@@ -230,9 +190,7 @@ class AuthAndPolicySecurityTest {
                 Response.success(
                     AuthMeResponse(
                         success = true,
-                        email = "driver@example.test",
-                        role = "DRIVER",
-                        allowed_roles = listOf("DRIVER")
+                        data = AccountIdentity(1, "driver@example.test", "customer", true)
                     )
                 )
         }

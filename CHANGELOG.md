@@ -4,6 +4,27 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.5.0] - 2026-12-26
+
+### Summary
+Merged `origin/main` authoritative FastAPI sync and deterministic regression coverage (PRs #26-#37) with client-side security, resilience, and performance hardening, and synchronized with the latest `d:\opacly` webapp changes.
+
+### Added & Changed
+- **Webapp Sync (`d:\opacly` `1772f11`, `fcdcd9e`):**
+  - Added `Cache-Control: no-store` on outgoing `GET` requests in `RetrofitClient.kt` to prevent stale HTTP-cached responses.
+  - Added silent 60-second background cache renewal in `ParkingViewModel.kt` for facilities, bookings, and wallet balance while online and unlocked.
+  - Removed the AI Chat/Copilot tab from `DriverPortal.kt` (Explore, Bookings, Wallet, Profile) while keeping the backend-only pricing recommendation seam and existing contract tests intact.
+- **Security & Resilience Hardening:**
+  - Enforced Conscrypt TLS 1.3 (`X25519MLKEM768`) + `AES-256-GCM`, removed `RSA_3072` key fallback (`ML-DSA-65` and `ECDSA P-384` only), and restricted payment redirect intents in `DriverWalletScreen.kt` to `https` and `upi` schemes with a non-blank host.
+  - Added `CircuitBreaker.kt`, pure-Kotlin `NetworkTelemetry.kt` (redacted structured JSON logs, W3C `traceparent`, `X-Request-ID`, rolling p50/p95 latency), explicit OkHttp `callTimeout`, CSRF expiry/origin checks, cloud-backup exclusion rules (`backup_rules.xml`, `data_extraction_rules.xml`), R8 release shrinking, isolated `staging` buildType, strict release signing guard, `.github/dependabot.yml`, and stdlib `scrypt` in `seed_accounts.py`.
+- **UI, Performance & Accessibility:**
+  - Converted `res/drawable-nodpi` images to WebP and removed unused `hero_parking_preview.png` (2,957 KB -> 283 KB).
+  - Added `SkeletonCard`, reduced-motion-aware `AnimatedContent` route transitions, `LiveRegionMode.Assertive` inline error semantics, actionable booking empty-state CTA, Snackbar undo on vehicle removal, and Admin System Health/latency card.
+- **Architecture & Tests:**
+  - Adopted `origin/main` Room schema v7 (`FacilityRecord`, `BookingAttempt`, `WalletAccount`, `WalletTopUp`, `MIGRATION_3_4` through `MIGRATION_6_7`), authoritative booking/wallet/facility/vehicle/notification sync, CameraX QR verification, live Mappls Explore screen, and deterministic HTTP/Compose test suites plus `ResilienceAndTelemetryTest.kt`.
+
+---
+
 ## [1.6.2] - 2026-07-09
 
 ## Summary
@@ -251,3 +272,28 @@ Implement further security-layer updates including encrypted keystore integratio
 - **Network Callback Cleanup**: Added a persistent `networkCallback` property of type `ConnectivityManager.NetworkCallback?` to `ParkingViewModel.kt`.
 - **ViewModel Lifecycle Security**: Overrode `onCleared()` in `ParkingViewModel` to explicitly unregister the active `networkCallback` via the system connectivity service, resolving a memory leak risk where network callbacks could persist after the UI/ViewModel was destroyed.
 - **Detailed Platform README**: Created the primary `/README.md` detailing the multi-role ecosystem (Drivers, Owners, Admins), local database caching (Room schemas), Gemini model integrations, visual themes, and test environments.
+
+## Unreleased | Notification inbox (#14)
+
+- All three portals show account-specific alerts and separate device connectivity from service and inbox status. The app identifies device-only notices while server inbox support is unavailable.
+- Room v7 preserves local notices and stores confirmed server events by account and remote ID. A failed refresh leaves cached events in place.
+
+## Unreleased | Gate scanner (#15)
+
+- QR scanning handles cropped and padded camera frames in all four orientations. Leaving the scanner releases its camera and analysis worker.
+- Drivers can enter a four-digit code without granting camera access. Both methods wait for server verification and guard against repeated submissions.
+
+## Unreleased | Explore map and location (#16)
+
+- Explore shows synced parking facilities on Mappls. Search, availability and booking remain accessible in a list when the map cannot load.
+- My location uses a recent approximate or precise fix to center the map and sort parking by distance. Drivers can also search by place without granting permission.
+
+## Unreleased | Copilot and pricing (#17)
+
+- Copilot uses the authenticated backend. If the service is unavailable, the app explains why it cannot answer.
+- Operators can review a suggested hourly rate before applying it. Expired, changed or repeated approvals cannot overwrite a newer price.
+
+## Unreleased | Driver navigation (#18)
+
+- Drivers can return to their tab, search and selected facility after rotation. Back closes the current detail or setup screen before leaving Explore.
+- Restored reservations show the current listing and require a fresh price review. Signing out clears the navigation choices for that session.

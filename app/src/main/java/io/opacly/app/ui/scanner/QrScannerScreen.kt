@@ -1,23 +1,11 @@
 package io.opacly.app.ui.scanner
 
-import android.Manifest
-import android.app.Activity
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -26,93 +14,79 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.opacly.app.data.security.GateCodeDecoder
 import io.opacly.app.ui.components.GlassButton
 import io.opacly.app.ui.components.GlassCard
 import io.opacly.app.ui.theme.*
-import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QrScannerScreen(
-    onCodeScanned: (String) -> Unit,
+internal fun QrScannerScreen(
+    verify: suspend (String) -> String?,
+    onVerified: () -> Unit,
     onBack: () -> Unit,
-    isVerifying: Boolean = false,
-    errorMessage: String? = null,
-    modeLabel: String = "Gate QR & OTP Verification"
-) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val colors = OpaclyTheme.colors
-
-    var hasCameraPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        )
+    guard: GateSubmissionGuard,
+    modeLabel: String = "Gate QR & OTP Verification",
+    permission: CameraPermission = rememberCameraPermission(),
+    preview: @Composable ((String) -> Unit, () -> Boolean, () -> Unit) -> Unit = { decoded, enabled, failed ->
+        GateCameraPreview(decoded, enabled, failed)
     }
-    var permanentlyDenied by remember { mutableStateOf(false) }
-    var cameraError by remember { mutableStateOf<String?>(null) }
-    var cameraRetryNonce by remember { mutableStateOf(0) }
-    var inFlightCode by remember { mutableStateOf<String?>(null) }
+) {
+    val colors = OpaclyTheme.colors
+    val scope = rememberCoroutineScope()
+    val access = permission.access
+    var cameraFailed by remember(access) { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    var editing by remember { mutableStateOf(false) }
     var manualOtp by remember { mutableStateOf("") }
     var manualError by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var closed by remember { mutableStateOf(false) }
+    val isVerifying = guard.busy
 
-    LaunchedEffect(isVerifying) {
-        if (!isVerifying) {
-            inFlightCode = null
-        }
-    }
-
-    val hasCameraHardware = remember(context) {
-        context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
-    }
-
-    val launcher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-        onResult = { granted ->
-            hasCameraPermission = granted
-            if (!granted) {
-                val activity = context as? Activity
-                permanentlyDenied = activity != null &&
-                    !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
-            } else {
-                permanentlyDenied = false
-                cameraError = null
-            }
-        }
-    )
-
-    LaunchedEffect(hasCameraHardware) {
-        if (hasCameraHardware && !hasCameraPermission) {
-            launcher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
-    BackHandler(enabled = !isVerifying) {
+    fun leave() {
+        if (closed) return
+        closed = true
         onBack()
     }
 
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-    val qrReader = remember { GateCodeDecoder.createReader() }
-    val latestOnCodeScanned by rememberUpdatedState(onCodeScanned)
-    val latestIsVerifying by rememberUpdatedState(isVerifying)
+    BackHandler { leave() }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            analysisExecutor.shutdownNow()
+    fun submit(code: String, manual: Boolean) {
+        if (closed || !guard.tryStart(code, manual)) return
+        focus.clearFocus()
+        manualError = null
+        manualOtp = ""
+        errorMessage = null
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val failure = verify(code)
+                currentCoroutineContext().ensureActive()
+                if (closed) return@launch
+                if (failure == null) {
+                    closed = true
+                    onVerified()
+                } else {
+                    errorMessage = failure
+                }
+            } finally {
+                guard.complete()
+            }
         }
     }
 
@@ -131,8 +105,7 @@ fun QrScannerScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = onBack,
-                        enabled = !isVerifying,
+                        onClick = { leave() },
                         modifier = Modifier.testTag("scanner_back_button")
                     ) {
                         Icon(
@@ -150,6 +123,8 @@ fun QrScannerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -160,17 +135,18 @@ fun QrScannerScreen(
                 border = BorderStroke(1.dp, colors.borderDefault),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(260.dp)
+                    .height(220.dp)
             ) {
                 when {
-                    !hasCameraHardware -> {
+                    access == CameraAccess.PAUSED -> Unit
+                    access == CameraAccess.NO_CAMERA -> {
                         ScannerStatusMessage(
                             title = "No camera detected",
                             subtitle = "Use your 4-digit gate pass code below.",
                             accentColor = colors.brandChartreuse
                         )
                     }
-                    !hasCameraPermission -> {
+                    access != CameraAccess.GRANTED -> {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -186,37 +162,25 @@ fun QrScannerScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = if (permanentlyDenied) {
-                                    "Camera permission was permanently denied. Enable it in Settings or enter your 4-digit code below."
-                                } else {
-                                    "Camera permission required for QR scan."
+                                text = when (access) {
+                                    CameraAccess.SETTINGS -> "Camera access is blocked. Enable it in Settings or enter your code below."
+                                    CameraAccess.RATIONALE -> "Camera access is only used to scan gate codes. You can also enter your code below."
+                                    else -> "Allow camera access to scan a QR, or enter your code below."
                                 },
                                 fontFamily = InterFontFamily,
                                 color = Color.White,
                                 fontSize = 13.sp
                             )
                             Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    if (permanentlyDenied) {
-                                        val intent = Intent(
-                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                            Uri.fromParts("package", context.packageName, null)
-                                        )
-                                        context.startActivity(intent)
-                                    } else {
-                                        launcher.launch(Manifest.permission.CAMERA)
-                                    }
-                                }
-                            ) {
+                            OutlinedButton(onClick = permission.request) {
                                 Text(
-                                    text = if (permanentlyDenied) "Open Settings" else "Grant Camera Access",
+                                    text = if (access == CameraAccess.SETTINGS) "Open Settings" else "Grant Camera Access",
                                     color = colors.brandChartreuse
                                 )
                             }
                         }
                     }
-                    cameraError != null -> {
+                    cameraFailed -> {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -225,87 +189,33 @@ fun QrScannerScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = cameraError ?: "Camera unavailable.",
+                                text = "Camera unavailable. Retry or use your code below.",
                                 fontFamily = InterFontFamily,
                                 color = Color.White,
                                 fontSize = 13.sp
                             )
                             Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    cameraError = null
-                                    cameraRetryNonce++
-                                }
-                            ) {
+                            OutlinedButton(onClick = { cameraFailed = false }) {
                                 Text("Retry Camera", color = colors.brandChartreuse)
                             }
                         }
                     }
                     else -> {
-                        key(cameraRetryNonce) {
-                            var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-
-                            DisposableEffect(lifecycleOwner) {
-                                onDispose {
-                                    try {
-                                        boundProvider?.unbindAll()
-                                    } catch (_: Throwable) {
-                                    }
+                        val canScan = { !closed && !guard.busy && !editing && manualOtp.isEmpty() && manualError == null }
+                        preview(
+                            { code ->
+                                if (canScan() && GateCodeDecoder.isValidScannedGateCode(code)) {
+                                    submit(code, manual = false)
                                 }
-                            }
-
-                            AndroidView(
-                                factory = { ctx ->
-                                    val previewView = PreviewView(ctx)
-                                    val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                                    cameraProviderFuture.addListener({
-                                        try {
-                                            val cameraProvider = cameraProviderFuture.get()
-                                            boundProvider = cameraProvider
-                                            val preview = Preview.Builder().build().also {
-                                                it.surfaceProvider = previewView.surfaceProvider
-                                            }
-                                            val analysis = ImageAnalysis.Builder()
-                                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                                .build()
-                                                .also { imageAnalysis ->
-                                                    imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                                                        processCameraFrame(
-                                                            imageProxy = imageProxy,
-                                                            reader = qrReader,
-                                                            shouldDecode = { !latestIsVerifying && inFlightCode == null },
-                                                            onDecoded = { decoded ->
-                                                                ContextCompat.getMainExecutor(ctx).execute {
-                                                                    if (!latestIsVerifying && inFlightCode == null) {
-                                                                        inFlightCode = decoded
-                                                                        latestOnCodeScanned(decoded)
-                                                                    }
-                                                                }
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                            cameraProvider.unbindAll()
-                                            cameraProvider.bindToLifecycle(
-                                                lifecycleOwner,
-                                                CameraSelector.DEFAULT_BACK_CAMERA,
-                                                preview,
-                                                analysis
-                                            )
-                                        } catch (_: Throwable) {
-                                            cameraError = "Unable to start camera preview. Use manual gate code below."
-                                        }
-                                    }, ContextCompat.getMainExecutor(ctx))
-                                    previewView
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
+                            },
+                            canScan,
+                            { cameraFailed = true }
+                        )
                     }
                 }
             }
 
-            if (!errorMessage.isNullOrBlank()) {
+            errorMessage?.let { message ->
                 Surface(
                     shape = OpaclyShapes.InputShape,
                     color = colors.sysError.copy(alpha = 0.12f),
@@ -313,7 +223,7 @@ fun QrScannerScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = errorMessage,
+                        text = message,
                         fontFamily = InterFontFamily,
                         fontSize = 12.sp,
                         color = colors.sysError,
@@ -321,6 +231,23 @@ fun QrScannerScreen(
                             .padding(10.dp)
                             .semantics { liveRegion = LiveRegionMode.Assertive }
                     )
+                }
+            }
+
+            if ((guard.canRetry || editing || manualError != null) && !guard.busy &&
+                access == CameraAccess.GRANTED && !cameraFailed
+            ) {
+                TextButton(
+                    onClick = {
+                        focus.clearFocus()
+                        manualOtp = ""
+                        manualError = null
+                        errorMessage = null
+                        guard.retry()
+                    },
+                    modifier = Modifier.testTag("retry_gate_scan")
+                ) {
+                    Text("Scan again")
                 }
             }
 
@@ -337,23 +264,30 @@ fun QrScannerScreen(
                     value = manualOtp,
                     enabled = !isVerifying,
                     onValueChange = { next ->
-                        val filtered = next.filter { it.isDigit() }.take(4)
-                        manualOtp = filtered
-                        manualError = null
+                        if (next.length <= 4 && next.all { it in '0'..'9' }) {
+                            manualOtp = next
+                            manualError = null
+                        } else {
+                            // Never turn a mixed or overlong paste into a different, valid proof.
+                            manualOtp = ""
+                            manualError = "Enter exactly 4 digits."
+                        }
                     },
                     placeholder = { Text("Enter 4-digit gate pass code", fontFamily = JetBrainsMonoFontFamily) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation(),
                     isError = manualError != null,
                     shape = OpaclyShapes.InputShape,
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("mock_qr_input")
+                        .onFocusChanged { editing = it.isFocused }
+                        .testTag("gate_otp_input")
                 )
-                if (manualError != null) {
+                manualError?.let { message ->
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = manualError!!,
+                        text = message,
                         fontFamily = InterFontFamily,
                         fontSize = 11.sp,
                         color = colors.sysError,
@@ -363,15 +297,13 @@ fun QrScannerScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 GlassButton(
                     text = if (isVerifying) "Verifying..." else "Verify Gate Code",
+                    enabled = !isVerifying && !closed,
                     onClick = {
-                        if (isVerifying) return@GlassButton
                         val normalized = GateCodeDecoder.normalizeManualOtp(manualOtp)
                         if (normalized == null) {
                             manualError = "Enter all 4 digits of your gate OTP."
                         } else {
-                            manualError = null
-                            inFlightCode = normalized
-                            onCodeScanned(normalized)
+                            submit(normalized, manual = true)
                         }
                     },
                     containerColor = colors.brandPurple,
@@ -406,50 +338,5 @@ private fun ScannerStatusMessage(
         Text(text = title, fontFamily = GeistFontFamily, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
         Spacer(modifier = Modifier.height(4.dp))
         Text(text = subtitle, fontFamily = InterFontFamily, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
-    }
-}
-
-private fun processCameraFrame(
-    imageProxy: ImageProxy,
-    reader: com.google.zxing.MultiFormatReader,
-    shouldDecode: () -> Boolean,
-    onDecoded: (String) -> Unit
-) {
-    try {
-        if (!shouldDecode()) return
-        val yPlane = imageProxy.planes.firstOrNull() ?: return
-        val width = imageProxy.width
-        val height = imageProxy.height
-        val rowStride = yPlane.rowStride
-        val buffer = yPlane.buffer
-        buffer.rewind()
-
-        val luminance = if (rowStride == width) {
-            ByteArray(width * height).also { buffer.get(it) }
-        } else {
-            val rowBytes = ByteArray(rowStride)
-            ByteArray(width * height).also { packed ->
-                for (row in 0 until height) {
-                    val remaining = buffer.remaining()
-                    if (remaining <= 0) break
-                    val toRead = minOf(rowStride, remaining)
-                    buffer.get(rowBytes, 0, toRead)
-                    System.arraycopy(rowBytes, 0, packed, row * width, minOf(width, toRead))
-                }
-            }
-        }
-
-        val decoded = GateCodeDecoder.decodeLuminanceFrame(
-            yPlaneBytes = luminance,
-            width = width,
-            height = height,
-            rotationDegrees = imageProxy.imageInfo.rotationDegrees,
-            reader = reader
-        )
-        if (!decoded.isNullOrBlank()) {
-            onDecoded(decoded)
-        }
-    } finally {
-        imageProxy.close()
     }
 }

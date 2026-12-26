@@ -12,11 +12,16 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
+import io.opacly.app.data.BookingAction
+import io.opacly.app.data.BookingSync
+import io.opacly.app.data.Vehicle
+import io.opacly.app.data.RegisteredVehicle
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
@@ -139,16 +144,18 @@ class PortalNavigationAndUiTest {
         try {
             val completedBooking = runBlocking {
                 val repo = ParkingRepository(db, "driver@example.test")
-                repo.addListing(ParkingListing("lot-ui", "Metro Lot", "Delhi", 28.6, 77.2, 50.0, 2, 2))
-                val bId = repo.createBooking("lot-ui", "DL01AB1234", "Now", "+1h", 50.0, isEscrow = true).getOrThrow()
-                val booking = requireNotNull(db.bookingDao().getById(bId, "driver@example.test"))
-                repo.checkIn(bId, booking.entryOtp)
-                repo.checkOut(bId, booking.exitOtp)
+                repo.addListing(ParkingListing("7", "Metro Lot", "Delhi", 28.6, 77.2, 50.0, 2, 2))
+                val vehicle = Vehicle("DL01AB1234", "Car", repo.accountId)
+                repo.replaceVehicles(listOf(vehicle))
+                val client = BookingSync(repo, FixtureBookingApi(hourlyRate = 50.0, capacity = 2))
+                val bId = client.create("7", RegisteredVehicle("42", 17, vehicle), 1, 50.0, true)
+                client.transition(bId, BookingAction.ENTRY, "0123")
+                client.transition(bId, BookingAction.EXIT, "0456")
                 requireNotNull(db.bookingDao().getById(bId, "driver@example.test"))
             }
             compose.waitUntil(15_000) {
                 shadowOf(Looper.getMainLooper()).idle()
-                vm.walletTransactions.value.any { it.type == "ESCROW_RELEASE" }
+                vm.wallet.value != null && vm.walletTransactions.value.any { it.type == "ESCROW_RELEASE" }
             }
 
             compose.setContent {
@@ -168,6 +175,7 @@ class PortalNavigationAndUiTest {
             }
 
             compose.onNodeWithText("ESCROW SETTLED").assertIsDisplayed()
+            compose.onNodeWithTag("wallet_list").performScrollToIndex(1)
             compose.onNodeWithText("SETTLED ₹50.00").assertExists()
         } finally {
             closeDriver(db, vm)

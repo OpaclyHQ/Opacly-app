@@ -11,14 +11,12 @@ import retrofit2.http.*
 @Retention(AnnotationRetention.RUNTIME)
 internal annotation class RequiresSession
 
-interface OpaclyApi {
-    @POST("api/v1/auth/token")
-    @FormUrlEncoded
-    suspend fun login(
-        @Field("username") email: String,
-        @Field("password")password: String
-    ): Response<TokenResponse>
+interface OpaclyApi : ApplicationEndpoints {
+    /** A verified token and its matching active account, never a raw token exchange. */
+    suspend fun login(email: String, password: String): Response<TokenResponse>
+}
 
+interface ApplicationEndpoints {
     @POST("api/v1/auth/register")
     suspend fun register(
         @Body request: RegisterRequest
@@ -45,16 +43,29 @@ interface OpaclyApi {
     ): Response<Unit>
 }
 
+interface NotificationApi {
+    // FastAPI exposes readiness at the origin, outside the versioned API.
+    @GET("ready")
+    suspend fun getHealth(): Response<HealthStatusResponse>
+
+    // Proposed inbox contract (#14). A missing route is not an empty inbox.
+    @RequiresSession
+    @GET("api/v1/notifications")
+    suspend fun getNotifications(@Query("cursor") cursor: String? = null): Response<NotificationsResponse>
+
+    @RequiresSession
+    @PATCH("api/v1/notifications/{id}")
+    suspend fun markNotificationRead(
+        @Path("id") id: String,
+        @Body request: MarkNotificationReadRequest = MarkNotificationReadRequest(true)
+    ): Response<SimpleSuccessResponse>
+}
+
 /**
- * Live Vercel / Render BFF customer auth, UPI wallet checkout, and consent endpoints
+ * Live Vercel / Render BFF customer auth and consent endpoints
  * synchronized with d:\opacly.
  */
-interface OpaclyPlatformApi {
-    @POST("api/v1/auth/customer/login")
-    suspend fun loginCustomer(
-        @Body request: CustomerLoginRequest
-    ): Response<CustomerAuthResponse>
-
+interface OpaclyPlatformApi : VehicleApi, NotificationApi {
     @POST("api/v1/auth/customer/signup")
     suspend fun signupCustomer(
         @Body request: CustomerSignupRequest
@@ -72,130 +83,11 @@ interface OpaclyPlatformApi {
         @Body request: PasswordResetRequest
     ): Response<PasswordResetResponse>
 
-    @POST("api/v1/auth/forgot-password")
-    suspend fun forgotPassword(
-        @Body request: PasswordResetRequest
-    ): Response<PasswordResetResponse>
-
     @RequiresSession
-    @GET("api/v1/wallet/balance")
-    suspend fun getWalletBalance(): Response<WalletBalanceResponse>
-
-    @RequiresSession
-    @POST("api/v1/payments/upi/create-order")
-    suspend fun createUpiOrder(
-        @Header("Idempotency-Key") idempotencyKey: String,
-        @Body request: CreateUpiOrderRequest
-    ): Response<UpiOrderResponse>
-
-    @RequiresSession
-    @GET("api/v1/payments/upi/status/{orderNo}")
-    suspend fun getUpiOrderStatus(
-        @Path("orderNo") orderNo: String
-    ): Response<UpiOrderResponse>
-
-    @GET("api/v1/spots")
-    suspend fun getSpots(
-        @Query("page") page: Int? = null,
-        @Query("limit") limit: Int? = null
-    ): Response<SpotsResponse>
-
-    @GET("api/v1/listings")
-    suspend fun getListings(
-        @Query("q") query: String? = null,
-        @Query("page") page: Int? = null,
-        @Query("limit") limit: Int? = null
-    ): Response<SpotsResponse>
-
-    @RequiresSession
-    @GET("api/v1/owner/listings")
-    suspend fun getOwnerListings(
-        @Query("page") page: Int? = null,
-        @Query("limit") limit: Int? = null
-    ): Response<SpotsResponse>
-
-    @RequiresSession
-    @POST("api/v1/listings")
-    suspend fun createListing(
-        @Body request: CreateListingRequest
-    ): Response<ListingActionResponse>
-
-    @RequiresSession
-    @PATCH("api/v1/listings/{id}")
-    suspend fun updateListing(
-        @Path("id") id: String,
-        @Body request: UpdateListingRequest
-    ): Response<ListingActionResponse>
-
-    @RequiresSession
-    @DELETE("api/v1/listings/{id}")
-    suspend fun deleteListing(
-        @Path("id") id: String
-    ): Response<SimpleSuccessResponse>
-
-    @RequiresSession
-    @GET("api/v1/bookings")
-    suspend fun getBookings(
-        @Query("page") page: Int? = null,
-        @Query("limit") limit: Int? = null
-    ): Response<BookingsResponse>
-
-    @RequiresSession
-    @POST("api/v1/bookings")
-    suspend fun createBooking(
-        @Header("Idempotency-Key") idempotencyKey: String,
-        @Body request: CreateBookingRequest
-    ): Response<BookingActionResponse>
-
-    @RequiresSession
-    @POST("api/v1/bookings/{id}/cancel")
-    suspend fun cancelBooking(
-        @Path("id") bookingId: String
-    ): Response<BookingActionResponse>
-
-    @RequiresSession
-    @POST("api/v1/bookings/{id}/check-in")
-    suspend fun checkInBooking(
-        @Path("id") bookingId: String,
-        @Body request: GateVerifyRequest
-    ): Response<BookingActionResponse>
-
-    @RequiresSession
-    @POST("api/v1/bookings/{id}/checkout")
-    suspend fun checkoutBooking(
-        @Path("id") bookingId: String,
-        @Body request: GateVerifyRequest
-    ): Response<BookingActionResponse>
-
-    @RequiresSession
-    @GET("api/v1/vehicles")
-    suspend fun getVehicles(): Response<VehiclesResponse>
-
-    @RequiresSession
-    @POST("api/v1/vehicles")
-    suspend fun addVehicle(
-        @Body request: CreateVehicleRequest
-    ): Response<VehicleDto>
-
-    @RequiresSession
-    @DELETE("api/v1/vehicles/{id}")
-    suspend fun deleteVehicle(
-        @Path("id") id: String
-    ): Response<Unit>
-
-    @RequiresSession
-    @GET("api/v1/notifications")
-    suspend fun getNotifications(
-        @Query("page") page: Int? = null,
-        @Query("limit") limit: Int? = null
-    ): Response<NotificationsResponse>
-
-    @RequiresSession
-    @PATCH("api/v1/notifications/{id}")
-    suspend fun markNotificationRead(
-        @Path("id") id: String,
-        @Body request: MarkNotificationReadRequest = MarkNotificationReadRequest(true)
-    ): Response<SimpleSuccessResponse>
+    @POST("api/v1/ai/chat")
+    suspend fun aiChat(
+        @Body request: AiChatRequest
+    ): Response<AiChatResponse>
 
     @RequiresSession
     @POST("api/v1/listings/{id}/pricing-recommendation")
@@ -207,9 +99,6 @@ interface OpaclyPlatformApi {
     suspend fun recordPrivacyConsent(
         @Body request: PrivacyConsentRequest
     ): Response<PrivacyConsentResponse>
-
-    @GET("api/v1/health")
-    suspend fun getHealth(): Response<HealthStatusResponse>
 }
 
 @JsonClass(generateAdapter = true)
@@ -219,8 +108,10 @@ data class TokenResponse(
     val email: String,
     val name: String,
     val role: String,
-    val wallet_balance: Double = 1000.0
-)
+    val wallet_balance: Double? = null
+) {
+    override fun toString() = "TokenResponse(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class RegisterRequest(
@@ -261,12 +152,6 @@ data class AdminUserItem(
 )
 
 @JsonClass(generateAdapter = true)
-data class CustomerLoginRequest(
-    val email: String,
-    val password: String
-)
-
-@JsonClass(generateAdapter = true)
 data class CustomerSignupRequest(
     val full_name: String,
     val email: String,
@@ -292,7 +177,7 @@ data class CustomerProfileDto(
     val email: String? = null,
     val phone: String? = null,
     val vehicle_number: String? = null,
-    val wallet_balance: Double = 0.0
+    val wallet_balance: Double? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -309,72 +194,68 @@ data class SimpleSuccessResponse(
     val success: Boolean = false
 )
 
+// FastAPI's authenticated wallet includes the complete transaction history. Checkout
+// initiation is not proof of payment. Only a matching server ledger credit can settle it.
+interface WalletApi {
+    @RequiresSession
+    @GET("api/v1/wallets/me")
+    suspend fun getWallet(): Response<WalletResponse>
+
+    @RequiresSession
+    @POST("api/v1/wallets/add-funds")
+    suspend fun addFunds(
+        @Header("Idempotency-Key") key: String,
+        @Body request: AddFundsRequest
+    ): Response<CheckoutResponse>
+}
+
 @JsonClass(generateAdapter = true)
-data class WalletBalanceData(
-    val balance: Double = 0.0
+data class WalletResponse(val success: Boolean, val data: WalletDto?)
+
+@JsonClass(generateAdapter = true)
+data class WalletDto(
+    val id: Long,
+    val user_id: Long,
+    val currency: String,
+    val updated_at: String,
+    val transactions: List<WalletTransactionDto>,
+    val balance: Double? = null,
+    val balance_minor: Long? = null,
+    val held_balance_minor: Long? = null,
+    val version: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class WalletTransactionDto(
-    val id: String,
-    val type: String,
-    val title: String,
-    val amount: Double,
+    val id: Long,
+    val wallet_id: Long,
+    val transaction_type: String,
     val status: String,
-    val created_at: String? = null
+    val timestamp: String,
+    val reference_id: String? = null,
+    val amount: Double? = null,
+    val amount_minor: Long? = null,
+    val kind: String? = null,
+    val booking_id: Long? = null,
+    val checkout_session_id: String? = null,
+    val idempotency_key: String? = null
 )
 
 @JsonClass(generateAdapter = true)
-data class WalletBalanceResponse(
-    val success: Boolean = false,
-    val data: WalletBalanceData? = null,
-    val transactions: List<WalletTransactionDto> = emptyList()
-)
+data class AddFundsRequest(val amount: Double)
 
 @JsonClass(generateAdapter = true)
-data class CreateUpiOrderRequest(
+data class CheckoutResponse(val success: Boolean, val data: CheckoutDto?)
+
+@JsonClass(generateAdapter = true)
+data class CheckoutDto(
+    val checkout_session_id: String,
+    val currency: String,
     val amount: Double,
-    val customer_name: String? = null,
-    val customer_email: String? = null,
-    val customer_mobile: String? = null,
-    val note: String = "OPACLY Wallet Top-up"
-)
-
-@JsonClass(generateAdapter = true)
-data class UpiOrderData(
-    val order_no: String? = null,
-    val client_order_id: String? = null,
-    val amount: Double? = null,
-    val status: String? = null,
     val payment_url: String? = null,
-    val checkout_url: String? = null
-)
-
-@JsonClass(generateAdapter = true)
-data class UpiOrderResponse(
-    val success: Boolean = false,
-    val data: UpiOrderData? = null,
-    val order_no: String? = null,
-    val client_order_id: String? = null,
-    val amount: Double? = null,
     val status: String? = null,
-    val payment_url: String? = null,
-    val checkout_url: String? = null,
-    val walletCredited: Boolean = false,
-    val detail: String? = null,
-    val message: String? = null
-) {
-    fun resolvedData(): UpiOrderData {
-        return data ?: UpiOrderData(
-            order_no = order_no,
-            client_order_id = client_order_id,
-            amount = amount,
-            status = status,
-            payment_url = payment_url,
-            checkout_url = checkout_url
-        )
-    }
-}
+    val idempotency_key: String? = null
+)
 
 @JsonClass(generateAdapter = true)
 data class PrivacyConsentRequest(
@@ -403,106 +284,124 @@ data class HealthStatusResponse(
 )
 
 @JsonClass(generateAdapter = true)
-data class AuthSessionDto(
-    val user_id: String? = null,
-    val email: String? = null,
-    val name: String? = null,
-    val role: String? = null,
-    val allowed_roles: List<String>? = null
-)
+data class AccountIdentity(
+    val id: Long,
+    val email: String,
+    val role: String,
+    val is_active: Boolean,
+    val full_name: String? = null
+) {
+    override fun toString() = "AccountIdentity(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class AuthMeResponse(
-    val success: Boolean = false,
-    val id: String? = null,
-    val email: String? = null,
-    val name: String? = null,
-    val role: String? = null,
-    val allowed_roles: List<String>? = null,
-    val session: AuthSessionDto? = null
+    val success: Boolean,
+    val data: AccountIdentity? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class PasswordResetRequest(
     val email: String
-)
-
-@JsonClass(generateAdapter = true)
-data class PasswordResetResponse(
-    val success: Boolean = false,
-    val detail: String? = null,
-    val message: String? = null
-)
-
-@JsonClass(generateAdapter = true)
-data class SpotDto(
-    val id: String,
-    val name: String,
-    val address: String = "",
-    val latitude: Double = 28.6315,
-    val longitude: Double = 77.2167,
-    val price_per_hour: Double? = null,
-    val rate_minor: Long? = null,
-    val total_slots: Int = 10,
-    val capacity: Int? = null,
-    val available_slots: Int = 10,
-    val ai_enabled: Boolean = false
-)
-
-@JsonClass(generateAdapter = true)
-data class SpotsResponse(
-    val success: Boolean = false,
-    val spots: List<SpotDto> = emptyList(),
-    val listings: List<SpotDto> = emptyList(),
-    val page: Int? = null,
-    val limit: Int? = null,
-    val total: Int? = null,
-    val has_more: Boolean? = null
 ) {
-    fun allSpots(): List<SpotDto> = spots.ifEmpty { listings }
+    override fun toString() = "PasswordResetRequest(redacted)"
 }
 
 @JsonClass(generateAdapter = true)
-data class CreateListingRequest(
+data class ResetAcknowledgement(val message: String)
+
+@JsonClass(generateAdapter = true)
+data class PasswordResetResponse(
+    val success: Boolean,
+    val data: ResetAcknowledgement? = null
+)
+
+// FastAPI returns a bare booking on creation, but wraps lists and status changes in data.
+interface BookingApi {
+    @RequiresSession
+    @GET("api/v1/spots/{id}")
+    suspend fun getBookingSpot(@Path("id") id: Long): Response<BookingSpotResponse>
+
+    @RequiresSession
+    @GET("api/v1/bookings")
+    suspend fun getBookings(): Response<BookingsResponse>
+
+    @RequiresSession
+    @POST("api/v1/bookings/")
+    suspend fun createBooking(
+        @Header("Idempotency-Key") key: String,
+        @Body request: CreateBookingRequest
+    ): Response<BookingDto>
+
+    @RequiresSession
+    @PATCH("api/v1/bookings/{id}")
+    suspend fun cancelBooking(
+        @Path("id") id: Long,
+        @Header("Idempotency-Key") key: String,
+        @Body request: CancelBookingRequest
+    ): Response<BookingActionResponse>
+
+    // Required server extensions. QR validation alone is not authorization to transition.
+    @RequiresSession
+    @POST("api/v1/bookings/{id}/check-in")
+    suspend fun checkInBooking(
+        @Path("id") id: Long,
+        @Header("Idempotency-Key") key: String,
+        @Body request: GateVerifyRequest
+    ): Response<BookingActionResponse>
+
+    @RequiresSession
+    @POST("api/v1/bookings/{id}/check-out")
+    suspend fun checkoutBooking(
+        @Path("id") id: Long,
+        @Header("Idempotency-Key") key: String,
+        @Body request: GateVerifyRequest
+    ): Response<BookingActionResponse>
+}
+
+@JsonClass(generateAdapter = true)
+data class BookingSpot(
+    val id: Long,
     val name: String,
-    val address: String,
-    val latitude: Double,
-    val longitude: Double,
-    val rate_minor: Long,
-    val capacity: Int
+    val base_price: Double,
+    val total_capacity: Int,
+    val is_available: Boolean,
+    val dynamic_multiplier: Double = 1.0,
+    val available_slots: Int? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val quote_version: Long? = null,
+    val escrow_supported: Boolean = false,
+    val owner_id: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
-data class UpdateListingRequest(
-    val rate_minor: Long,
-    val ai_enabled: Boolean,
-    val version: Int = 1
-)
-
-@JsonClass(generateAdapter = true)
-data class ListingActionResponse(
-    val success: Boolean = false,
-    val listing: SpotDto? = null,
-    val detail: String? = null
-)
+data class BookingSpotResponse(val success: Boolean, val data: BookingSpot?)
 
 @JsonClass(generateAdapter = true)
 data class BookingDto(
-    val id: String,
-    val spot_id: String,
-    val spot_name: String = "",
-    val vehicle_number: String = "",
-    val start_time: String = "",
-    val end_time: String = "",
-    val total_amount: Double = 0.0,
-    val status: String = "pending",
-    val payment_status: String = "held_in_escrow"
+    val id: Long,
+    val user_id: Long,
+    val spot_id: Long,
+    val start_time: String,
+    val end_time: String,
+    val total_amount: Double,
+    val booking_status: String,
+    val payment_status: String,
+    val vehicle_number: String? = null,
+    val payment_mode: String? = null,
+    val available_slots: Int? = null,
+    val wallet_balance: Double? = null,
+    val version: Long? = null,
+    val idempotency_key: String? = null,
+    val wallet: WalletDto? = null,
+    val vehicle_id: String? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class BookingsResponse(
-    val success: Boolean = false,
-    val bookings: List<BookingDto> = emptyList(),
+    val success: Boolean,
+    val data: List<BookingDto>?,
     val page: Int? = null,
     val limit: Int? = null,
     val total: Int? = null,
@@ -511,44 +410,69 @@ data class BookingsResponse(
 
 @JsonClass(generateAdapter = true)
 data class CreateBookingRequest(
-    val spot_id: String,
-    val duration_hours: Int,
+    val spot_id: Long,
+    val start_time: String,
+    val end_time: String,
     val vehicle_number: String,
-    val payment_mode: String = "escrow"
+    val payment_mode: String,
+    val quote_version: Long? = null,
+    val vehicle_id: String? = null
 )
 
 @JsonClass(generateAdapter = true)
-data class BookingActionResponse(
-    val success: Boolean = false,
-    val booking: BookingDto? = null,
-    val wallet_balance: Double? = null,
-    val detail: String? = null
-)
+data class BookingActionResponse(val success: Boolean, val data: BookingDto?)
 
 @JsonClass(generateAdapter = true)
-data class GateVerifyRequest(
-    val exit_proof_value: String,
-    val qr_code: String = exit_proof_value
-)
+data class CancelBookingRequest(val status: String = "cancelled")
+
+@JsonClass(generateAdapter = true)
+data class GateVerifyRequest(val gate_proof: String, val direction: String, val version: Long?) {
+    override fun toString(): String = "GateVerifyRequest(direction=$direction)"
+}
+
+// Existing Android contract. FastAPI has not mounted these routes yet. A missing
+// list, identity or ownership field must never deserialize as an empty garage.
+interface VehicleApi {
+    @RequiresSession
+    @GET("api/v1/vehicles")
+    suspend fun getVehicles(): Response<VehiclesResponse>
+
+    @RequiresSession
+    @POST("api/v1/vehicles")
+    suspend fun addVehicle(@Body request: CreateVehicleRequest): Response<VehicleDto>
+
+    @RequiresSession
+    @DELETE("api/v1/vehicles/{id}")
+    suspend fun deleteVehicle(@Path("id") id: String): Response<Unit>
+}
 
 @JsonClass(generateAdapter = true)
 data class VehicleDto(
-    val id: String? = null,
+    val id: String,
     val license_plate: String,
-    val type: String = "Car"
-)
+    val type: String,
+    val user_id: Long,
+    val is_active: Boolean
+) {
+    override fun toString() = "VehicleDto(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class VehiclesResponse(
-    val success: Boolean = false,
-    val vehicles: List<VehicleDto> = emptyList()
+    val success: Boolean,
+    val vehicles: List<VehicleDto>? = null,
+    // Listing support alone does not establish that POST /bookings/ checks vehicle_id.
+    val booking_vehicle_id_supported: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
 data class CreateVehicleRequest(
     val license_plate: String,
-    val type: String
-)
+    val type: String,
+    @Transient val idempotencyKey: String = java.util.UUID.randomUUID().toString()
+) {
+    override fun toString() = "CreateVehicleRequest(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class NotificationDto(
@@ -557,17 +481,22 @@ data class NotificationDto(
     val message: String,
     val created_at: String? = null,
     val read_at: String? = null
-)
+) {
+    override fun toString() = "NotificationDto(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class NotificationsResponse(
     val success: Boolean = false,
-    val items: List<NotificationDto> = emptyList(),
+    val items: List<NotificationDto>? = null,
+    val next_cursor: String? = null,
     val page: Int? = null,
     val limit: Int? = null,
     val total: Int? = null,
     val has_more: Boolean? = null
-)
+) {
+    override fun toString() = "NotificationsResponse(redacted)"
+}
 
 @JsonClass(generateAdapter = true)
 data class MarkNotificationReadRequest(
@@ -575,12 +504,32 @@ data class MarkNotificationReadRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class AiChatRequest(
+    val mode: String,
+    val message: String
+) {
+    override fun toString() = "AiChatRequest(redacted)"
+}
+
+@JsonClass(generateAdapter = true)
+data class AiChatResponse(
+    val success: Boolean = false,
+    val reply: String? = null,
+    val places: List<String> = emptyList(),
+    val sources: List<String> = emptyList(),
+    val detail: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class PricingRecommendationResponse(
     val success: Boolean = false,
+    val recommendation_id: String? = null,
+    val facility_id: Long? = null,
     val rate_minor: Long? = null,
-    val currency: String = "INR",
+    val currency: String? = null,
+    val unit: String? = null,
     val rationale: String? = null,
     val expires_at: String? = null,
-    val version: Int = 1,
+    val version: String? = null,
     val detail: String? = null
 )

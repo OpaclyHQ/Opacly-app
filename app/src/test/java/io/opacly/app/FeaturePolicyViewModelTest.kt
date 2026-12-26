@@ -9,6 +9,9 @@ import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.PricingSuggestion
 import io.opacly.app.data.UserProfile
+import io.opacly.app.data.network.VehicleDto
+import io.opacly.app.data.network.AccountIdentity
+import io.opacly.app.data.network.AuthMeResponse
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
 import io.opacly.app.data.network.OpaclyApi
@@ -63,9 +66,9 @@ class FeaturePolicyViewModelTest {
         override fun clear() { value = null }
     }
 
-    private val api = object : OpaclyApi {
+    private fun api(role: String) = object : OpaclyApi {
         override suspend fun login(email: String, password: String) =
-            Response.success(TokenResponse("session-$email", "bearer", email, email, "DRIVER"))
+            Response.success(TokenResponse("session-$email", "bearer", email, email, role))
         override suspend fun getFeatureFlags() = Response.success(snapshot ?: throw IOException("offline"))
         override suspend fun getUsers(): Nothing = error("Unexpected user list")
         override suspend fun register(request: RegisterRequest): Nothing = error("Unexpected registration")
@@ -74,7 +77,7 @@ class FeaturePolicyViewModelTest {
         override suspend fun deleteUser(email: String): Nothing = error("Unexpected deletion")
     }
 
-    private fun scenario(vararg flags: FeatureFlag, test: suspend () -> Unit) {
+    private fun scenario(vararg flags: FeatureFlag, role: String = "DRIVER", test: suspend () -> Unit) {
         snapshot = flags.takeIf { it.isNotEmpty() }?.toList()
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
             Dispatchers.setMain(main)
@@ -83,12 +86,24 @@ class FeaturePolicyViewModelTest {
                     val app = ApplicationProvider.getApplicationContext<Application>()
                     val database = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
                     account = ParkingRepository(database, email)
+                    val bookingApi = FixtureBookingApi()
+                    val facilities = FixtureFacilityApi()
                     model = ParkingViewModel(
-                        app, database, { api }, tokens,
+                        app, database, { api(role) }, tokens,
+                        bookingApiFactory = { bookingApi },
+                        facilityApiFactory = if (role == "OWNER") ({ facilities }) else null,
+                        vehicleApiFactory = if (role == "DRIVER") ({
+                            FixtureVehicleApi(listOf(VehicleDto("42", "CAR1", "Car", 17, true)))
+                        }) else null,
+                        verifySession = {
+                            val id = if (role == "DRIVER") 17L else 10L
+                            Response.success(AuthMeResponse(true, AccountIdentity(id, email, role, true)))
+                        },
+                        nowMillis = { AI_NOW },
                         requestPricing = { listing, _ ->
                             pricingRequests.add(listing.id)
                             started.complete(Unit)
-                            PricingSuggestion(success = true, recommendedRateInr = reply.await(), rationale = "Test")
+                            fixturePrice(minor = (reply.await() * 100).toLong())
                         }
                     )
                     try {
@@ -121,6 +136,14 @@ class FeaturePolicyViewModelTest {
         model.parkingListings.first { it.any { row -> row.id == "lot" } }
     }
 
+    private suspend fun prepareBooking() {
+        model.bookingsRefreshing.first { !it }
+        account.addListing(ParkingListing("1", "Lot", "Road", 1.0, 1.0, 20.0, 1, 1))
+        model.vehicleState.first { it.canBook }
+        model.parkingListings.first { it.any { row -> row.id == "1" } }
+        model.vehicles.first { it.any { row -> row.licensePlate == "CAR1" } }
+    }
+
     @Test
     fun offlineFirstFetchKeepsCapabilitiesClosedUntilSuccessfulRetry() = scenario {
         assertFalse(model.adminState.value.flagError.isNullOrBlank())
@@ -137,11 +160,11 @@ class FeaturePolicyViewModelTest {
     fun maintenanceAndEscrowBlockNewBookingsButNeverPreventCancellation() = scenario(
         FeatureFlag("maintenance_mode", true), FeatureFlag("escrow_system_enabled", true)
     ) {
-        addLot()
+        prepareBooking()
         val booked = CompletableDeferred<Long>()
         fun reserve(escrow: Boolean) {
             model.clearMutationError()
-            model.reserveSlot("lot", "CAR1", "09:00", "10:00", 20.0, isEscrow = escrow) { booked.complete(it) }
+            model.reserveSlot("1", "CAR1", 1, 20.0, isEscrow = escrow) { booked.complete(it) }
         }
         reserve(true)
         assertTrue(model.mutationError.first { it != null }.orEmpty().contains("paused"))
@@ -168,15 +191,16 @@ class FeaturePolicyViewModelTest {
     fun directPaymentWithoutEscrowStillAllowsCheckoutDuringMaintenance() = scenario(
         FeatureFlag("escrow_system_enabled", false)
     ) {
-        addLot()
+        prepareBooking()
         val booked = CompletableDeferred<Long>()
-        model.reserveSlot("lot", "CAR1", "09:00", "10:00", 20.0, isEscrow = false) { booked.complete(it) }
+        model.reserveSlot("1", "CAR1", 1, 20.0, isEscrow = false) { booked.complete(it) }
         val bookingId = booked.await()
         val booking = account.bookings.first().single()
         assertFalse(booking.isEscrow)
-        assertTrue(model.checkInVehicle(bookingId, booking.entryOtp))
+        assertTrue(booking.entryOtp.isEmpty() && booking.exitOtp.isEmpty())
+        assertTrue(model.checkInVehicle(bookingId, "0123"))
         refresh(FeatureFlag("maintenance_mode", true), FeatureFlag("escrow_system_enabled", false))
-        assertTrue(model.checkOutVehicle(bookingId, account.bookings.first().single().exitOtp))
+        assertTrue(model.checkOutVehicle(bookingId, "0456"))
         assertEquals(1, account.parkingListings.first().single().availableSlots)
     }
 
@@ -197,34 +221,51 @@ class FeaturePolicyViewModelTest {
     }
 
     @Test
-    fun pricingGuardsBothRecommendationAndSave() = scenario(FeatureFlag("ai_pricing_enabled", false)) {
+    fun enabledPricingDoesNotGrantDriverAccessToOperatorActions() = scenario(FeatureFlag("ai_pricing_enabled", true)) {
         addLot()
-        val rate = CompletableDeferred<Double>()
+        assertTrue(model.featurePolicy.value.pricing)
         val denied = CompletableDeferred<PricingSuggestion>()
         model.getAiPricingRecommendation("lot") { denied.complete(it) }
         assertFalse(denied.await().success)
+        val saved = CompletableDeferred<Boolean>()
+        model.saveDynamicPricing("lot", "rec-1") { ok, _ -> saved.complete(ok) }
+        assertFalse(saved.await())
+        assertTrue(pricingRequests.isEmpty())
+        assertEquals(20.0, account.parkingListings.first().single().ratePerHour, 0.0)
+    }
+
+    @Test
+    fun pricingGuardsBothRecommendationAndSave() = scenario(FeatureFlag("ai_pricing_enabled", false), role = "OWNER") {
+        model.parkingListings.first { it.singleOrNull()?.id == "1" }
+        model.facilities.first { !it.loading }
+        val rate = CompletableDeferred<Double>()
+        val denied = CompletableDeferred<PricingSuggestion>()
+        model.getAiPricingRecommendation("1") { denied.complete(it) }
+        assertFalse(denied.await().success)
         val savedWhileDisabled = CompletableDeferred<Boolean>()
-        model.saveDynamicPricing("lot", 99.0) { success, _ -> savedWhileDisabled.complete(success) }
+        model.saveDynamicPricing("1", "rec-1") { success, _ -> savedWhileDisabled.complete(success) }
         assertFalse(savedWhileDisabled.await())
         yield()
         assertTrue(pricingRequests.isEmpty())
-        assertFalse(account.parkingListings.first().single().isAiPricingEnabled)
+        assertFalse(account.facilityCatalog("OWNER").first().single().multiplier > 1.0)
 
         refresh(FeatureFlag("ai_pricing_enabled", true))
         reply.complete(31.0)
-        model.getAiPricingRecommendation("lot") { rate.complete(requireNotNull(it.recommendedRateInr)) }
+        model.getAiPricingRecommendation("1") { rate.complete(requireNotNull(it.recommendedRateInr)) }
         assertEquals(31.0, rate.await(), 0.0)
-        assertEquals(listOf("lot"), pricingRequests)
-        model.saveDynamicPricing("lot", rate.await())
+        assertEquals(listOf("1"), pricingRequests)
+        model.saveDynamicPricing("1", "rec-1")
         val saved = model.parkingListings.first { it.single().isAiPricingEnabled }.single()
         assertEquals(31.0, saved.ratePerHour, 0.0)
     }
 
     @Test
-    fun maintenanceSuppressesRecommendationAlreadyInFlight() = scenario(FeatureFlag("ai_pricing_enabled", true)) {
-        addLot()
+    fun maintenanceSuppressesRecommendationAlreadyInFlight() = scenario(
+        FeatureFlag("ai_pricing_enabled", true), role = "OWNER"
+    ) {
+        model.parkingListings.first { it.singleOrNull()?.id == "1" }
         var delivered = false
-        model.getAiPricingRecommendation("lot") { delivered = true }
+        model.getAiPricingRecommendation("1") { delivered = true }
         started.await()
         refresh(FeatureFlag("maintenance_mode", true), FeatureFlag("ai_pricing_enabled", true))
         reply.complete(42.0)
@@ -234,9 +275,9 @@ class FeaturePolicyViewModelTest {
 
     @Test
     fun hidingAnnouncementsPreservesHistoryAndLogoutResetsBoth() = scenario(FeatureFlag("announcements_enabled", true)) {
-        addLot()
+        prepareBooking()
         val booked = CompletableDeferred<Long>()
-        model.reserveSlot("lot", "CAR1", "09:00", "10:00", 20.0, isEscrow = false) { booked.complete(it) }
+        model.reserveSlot("1", "CAR1", 1, 20.0, isEscrow = false) { booked.complete(it) }
         booked.await()
         val history = account.notifications.first()
         model.notifications.first { it == history }

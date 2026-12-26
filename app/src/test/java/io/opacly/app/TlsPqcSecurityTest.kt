@@ -9,6 +9,7 @@ import io.opacly.app.data.security.PasswordPolicy
 import io.opacly.app.data.security.SecureStorage
 import okhttp3.CipherSuite
 import okhttp3.ConnectionSpec
+import okhttp3.Dns
 import okhttp3.Request
 import okhttp3.TlsVersion
 import org.conscrypt.Conscrypt
@@ -22,6 +23,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.net.InetAddress
+import java.net.Proxy
 import java.net.UnknownServiceException
 import java.security.Security
 import javax.net.ssl.SSLContext
@@ -88,8 +91,12 @@ class TlsPqcSecurityTest {
                 .url("http://opacly.vercel.app/api/v1/health")
                 .build()
 
+            // OkHttp may resolve a route before rejecting the cleartext connection spec.
+            val isolated = client.newBuilder().proxy(Proxy.NO_PROXY).dns(object : Dns {
+                override fun lookup(hostname: String) = listOf(InetAddress.getLoopbackAddress())
+            }).build()
             try {
-                client.newCall(cleartextRequest).execute().close()
+                isolated.newCall(cleartextRequest).execute().close()
                 fail("OkHttp client must reject cleartext HTTP requests")
             } catch (_: UnknownServiceException) {
                 // Expected: CLEARTEXT communication not permitted by ConnectionSpec.

@@ -4,31 +4,21 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -36,17 +26,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.NotificationItem
-import io.opacly.app.data.ParkingListing
+import io.opacly.app.data.UserProfile
 import io.opacly.app.data.security.BiometricResult
 import io.opacly.app.ui.admin.AdminPortal
 import io.opacly.app.ui.auth.WelcomeScreen
 import io.opacly.app.ui.driver.BookingSetupScreen
 import io.opacly.app.ui.driver.DriverPortal
+import io.opacly.app.ui.driver.DriverNavigation
+import io.opacly.app.ui.driver.LocalDriverNavigation
+import io.opacly.app.ui.driver.rememberDriverNavigation
 import io.opacly.app.ui.owner.OwnerPortal
+import io.opacly.app.ui.scanner.GateSubmissionGuard
 import io.opacly.app.ui.scanner.QrScannerScreen
-import io.opacly.app.ui.theme.InterFontFamily
 import io.opacly.app.ui.theme.OpaclyTheme
-import kotlinx.coroutines.launch
 
 private fun BiometricResult.feedback(): String = when (this) {
     BiometricResult.NO_HARDWARE -> "This device has no supported biometric sensor."
@@ -76,18 +68,51 @@ internal fun AnnouncementBanner(policy: FeaturePolicy, item: NotificationItem?) 
     }
 }
 
+// Reopening even the same booking must create a distinct route and discard late callbacks.
+internal class GateTarget(val bookingId: Long, val serverId: Long, val entry: Boolean) {
+    val submissions = GateSubmissionGuard()
+}
+
+@Composable
+private fun BookingGateScanner(target: GateTarget, viewModel: ParkingViewModel) {
+    val context = LocalContext.current
+    key(target) {
+        BackHandler { viewModel.closeGate() }
+        QrScannerScreen(
+            modeLabel = if (target.entry) "ENTRY VERIFICATION" else "EXIT VERIFICATION",
+            guard = target.submissions,
+            verify = { code -> viewModel.verifyGate(target, code) },
+            onVerified = {
+                if (viewModel.gateTarget.value === target && viewModel.canAccessPortal("DRIVER")) {
+                    viewModel.closeGate()
+                    Toast.makeText(context, "Verification successful.", Toast.LENGTH_LONG).show()
+                }
+            },
+            onBack = viewModel::closeGate
+        )
+    }
+}
+
+// Also guard direct composable calls, including when a foreground refresh closes a portal.
+@Composable
+internal fun ParkingViewModel.verifiedPortalProfile(role: String): UserProfile? {
+    val session by sessionStatus.collectAsState()
+    val lock by biometricState.collectAsState()
+    if (lock.locked || session.authorizedRole() != role || !canAccessPortal(role)) return null
+    return (session as? SessionStatus.Verified)?.profile?.takeIf { it.email == userProfile.value?.email }
+}
+
 @Composable
 fun AppNavigation(
     viewModel: ParkingViewModel,
-    modifier: Modifier = Modifier,
-    initialEmailFromDeepLink: String? = null,
-    initialRoleFromDeepLink: String? = null
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = OpaclyTheme.colors
 
     // Keep collecting while paused so the portal, booking and scanner all leave composition.
+    val session by viewModel.sessionStatus.collectAsState()
+    val navigation = rememberDriverNavigation(session, viewModel.driverNavigationScope)
     val lock by viewModel.biometricState.collectAsState()
     if (lock.locked) {
         Column(
@@ -109,64 +134,21 @@ fun AppNavigation(
         lock.error?.let { Toast.makeText(context, it.feedback(), Toast.LENGTH_LONG).show() }
     }
 
-    val profile by viewModel.userProfile.collectAsStateWithLifecycle()
+    // Only a verified, unlocked session can expose a portal, including during restoration.
+    if (session == SessionStatus.Restoring || session == SessionStatus.Locked) {
+        LinearProgressIndicator(modifier.fillMaxWidth())
+        return
+    }
+    val role = session.authorizedRole()?.takeIf(viewModel::canAccessPortal)
+    val profile = (session as? SessionStatus.Verified)?.profile?.takeIf {
+        role != null && it.email == viewModel.userProfile.value?.email
+    }
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val admin by viewModel.adminState.collectAsStateWithLifecycle()
     val announcement by viewModel.announcement.collectAsStateWithLifecycle()
-    val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
-    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
-    val isUsingMockBackend by viewModel.isUsingMockBackend.collectAsStateWithLifecycle()
 
-    var currentScreen by remember { mutableStateOf("welcome") }
-    var selectedListingForBooking by remember { mutableStateOf<ParkingListing?>(null) }
-    var isQrScannerOpen by remember { mutableStateOf(false) }
-    var isQrVerifying by remember { mutableStateOf(false) }
-    var qrErrorMessage by remember { mutableStateOf<String?>(null) }
-    var activeQrBookingId by remember { mutableStateOf<Long?>(null) }
-    var qrScannerMode by remember { mutableStateOf("entry") }
-    var deepLinkHandled by rememberSaveable(initialEmailFromDeepLink, initialRoleFromDeepLink) { mutableStateOf(false) }
-    var driverTabIndex by rememberSaveable(profile?.email) { mutableIntStateOf(0) }
-    var exploreSearchQuery by rememberSaveable(profile?.email) { mutableStateOf("") }
-
-    LaunchedEffect(initialEmailFromDeepLink, initialRoleFromDeepLink, profile, allowedRoles) {
-        val currentProfile = profile
-        if (currentProfile == null) {
-            selectedListingForBooking = null
-            isQrScannerOpen = false
-            isQrVerifying = false
-            qrErrorMessage = null
-            activeQrBookingId = null
-            currentScreen = "welcome"
-            return@LaunchedEffect
-        }
-
-        if (!deepLinkHandled && !initialRoleFromDeepLink.isNullOrBlank()) {
-            deepLinkHandled = true
-            val requestedRole = initialRoleFromDeepLink.trim().uppercase()
-            if (requestedRole in allowedRoles && viewModel.switchRole(requestedRole)) {
-                currentScreen = when (requestedRole) {
-                    "DRIVER" -> "driver_main"
-                    "OWNER" -> "owner_main"
-                    "ADMIN" -> "admin_main"
-                    else -> "driver_main"
-                }
-                return@LaunchedEffect
-            } else {
-                Toast.makeText(
-                    context,
-                    "Requested role ($requestedRole) is not authorized for this account.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-
-        currentScreen = when (currentProfile.role) {
-            "DRIVER" -> "driver_main"
-            "OWNER" -> "owner_main"
-            "ADMIN" -> "admin_main"
-            else -> "welcome"
-        }
-    }
+    // Gate targets are in memory only and never part of the saved navigation state.
+    val gateTarget by viewModel.gateTarget.collectAsStateWithLifecycle()
 
     Scaffold(
         containerColor = colors.canvasEditorial,
@@ -191,44 +173,9 @@ fun AppNavigation(
                     }
                 }
                 if (profile != null) {
-                    AnnouncementBanner(policy, announcement?.takeIf { it.accountId == profile?.email })
-                }
-                AnimatedVisibility(
-                    visible = !isOnline || isUsingMockBackend,
-                    enter = slideInVertically() + fadeIn(),
-                    exit = slideOutVertically() + fadeOut()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(if (isUsingMockBackend) colors.sysWarning else colors.sysError)
-                            .padding(vertical = 6.dp, horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isUsingMockBackend) Icons.Default.CloudQueue else Icons.Default.CloudOff,
-                                contentDescription = "Network Status",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isUsingMockBackend) {
-                                    "Debug Sandbox Mode: Local prototype data active"
-                                } else {
-                                    "Offline: Showing cached data. Live actions require a connection."
-                                },
-                                fontFamily = InterFontFamily,
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
+                    AnnouncementBanner(policy, announcement?.takeIf { it.accountId == profile.email })
+                    val inbox by viewModel.inboxState.collectAsStateWithLifecycle()
+                    InboxStatusBanner(inbox, viewModel::refreshNotifications)
                 }
             }
         }
@@ -245,15 +192,15 @@ fun AppNavigation(
                     false
                 }
             }
-            val activeRoute = when {
-                profile == null || currentScreen == "welcome" -> "welcome"
-                isQrScannerOpen -> "qr_scanner"
-                selectedListingForBooking != null -> "booking_setup"
-                else -> currentScreen
+            val destination = when {
+                profile == null -> "welcome"
+                role == "DRIVER" -> "driver"
+                role == "OWNER" -> "owner"
+                role == "ADMIN" -> "admin"
+                else -> "welcome"
             }
-
             AnimatedContent(
-                targetState = activeRoute,
+                targetState = destination,
                 transitionSpec = {
                     if (reducedMotion) {
                         EnterTransition.None togetherWith ExitTransition.None
@@ -261,116 +208,67 @@ fun AppNavigation(
                         fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
                     }
                 },
-                label = "AppRouteTransition"
-            ) { route ->
-                when (route) {
-                    "welcome" -> {
-                        WelcomeScreen(
-                            viewModel = viewModel,
-                            onLoginSuccess = { _, role ->
-                                currentScreen = when (role) {
-                                    "DRIVER" -> "driver_main"
-                                    "OWNER" -> "owner_main"
-                                    "ADMIN" -> "admin_main"
-                                    else -> "welcome"
-                                }
-                            }
-                        )
-                    }
-
-                    "qr_scanner" -> {
-                        QrScannerScreen(
-                            modeLabel = if (qrScannerMode == "entry") "ENTRY VERIFICATION" else "EXIT VERIFICATION",
-                            isVerifying = isQrVerifying,
-                            errorMessage = qrErrorMessage,
-                            onCodeScanned = { code ->
-                                if (isQrVerifying) return@QrScannerScreen
-                                val bId = activeQrBookingId ?: return@QrScannerScreen
-                                isQrVerifying = true
-                                qrErrorMessage = null
-                                viewModel.clearMutationError()
-                                coroutineScope.launch {
-                                    val success = if (qrScannerMode == "entry") {
-                                        viewModel.checkInVehicle(bId, code)
-                                    } else {
-                                        viewModel.checkOutVehicle(bId, code)
-                                    }
-                                    isQrVerifying = false
-                                    if (success) {
-                                        isQrScannerOpen = false
-                                        qrErrorMessage = null
-                                        Toast.makeText(context, "Verification successful.", Toast.LENGTH_LONG).show()
-                                    } else {
-                                        qrErrorMessage = viewModel.mutationError.value
-                                            ?: "Invalid gate code or OTP. Please try again."
-                                    }
-                                }
-                            },
-                            onBack = {
-                                if (!isQrVerifying) {
-                                    isQrScannerOpen = false
-                                    qrErrorMessage = null
-                                }
-                            }
-                        )
-                    }
-
-                    "booking_setup" -> {
-                        val listing = selectedListingForBooking
-                        if (listing != null) {
-                            BackHandler {
-                                selectedListingForBooking = null
-                            }
-                            BookingSetupScreen(
-                                listing = listing,
-                                viewModel = viewModel,
-                                onBack = { selectedListingForBooking = null },
-                                onBookingConfirmed = { bookingId ->
-                                    selectedListingForBooking = null
-                                    Toast.makeText(context, "Booking #$bookingId confirmed.", Toast.LENGTH_LONG).show()
-                                }
-                            )
-                        }
-                    }
-
-                    "driver_main" -> {
-                        DriverPortal(
-                            viewModel = viewModel,
-                            selectedTab = driverTabIndex,
-                            onSelectTab = { driverTabIndex = it },
-                            searchQuery = exploreSearchQuery,
-                            onSearchQueryChange = { exploreSearchQuery = it },
-                            onLogOut = { currentScreen = "welcome" },
-                            onBookListing = { listing -> selectedListingForBooking = listing },
-                            onScanEntry = { booking ->
-                                activeQrBookingId = booking.id
-                                qrScannerMode = "entry"
-                                qrErrorMessage = null
-                                isQrScannerOpen = true
-                            },
-                            onScanExit = { booking ->
-                                activeQrBookingId = booking.id
-                                qrScannerMode = "exit"
-                                qrErrorMessage = null
-                                isQrScannerOpen = true
-                            }
-                        )
-                    }
-
-                    "owner_main" -> {
-                        OwnerPortal(
-                            viewModel = viewModel,
-                            onLogOut = { currentScreen = "welcome" }
-                        )
-                    }
-
-                    "admin_main" -> {
-                        AdminPortal(
-                            viewModel = viewModel,
-                            onLogOut = { currentScreen = "welcome" }
-                        )
-                    }
+                label = "PortalRouteTransition"
+            ) { target ->
+                when (target) {
+                    "driver" -> DriverRoute(viewModel, navigation, gateTarget)
+                    "owner" -> OwnerPortal(viewModel, onLogOut = {})
+                    "admin" -> AdminPortal(viewModel, onLogOut = {})
+                    else -> WelcomeScreen(viewModel)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DriverRoute(
+    viewModel: ParkingViewModel,
+    navigation: DriverNavigation,
+    gateTarget: GateTarget?
+) {
+    if (viewModel.verifiedPortalProfile("DRIVER") == null ||
+        navigation.scope != viewModel.driverNavigationScope
+    ) return
+
+    val context = LocalContext.current
+    key(navigation.scope) {
+        CompositionLocalProvider(LocalDriverNavigation provides navigation) {
+            val setupId = navigation.setupId
+            when {
+                gateTarget != null -> BookingGateScanner(gateTarget, viewModel)
+                setupId != null -> {
+                    val back = {
+                        if (!viewModel.mutationPending.value) navigation.dismissSetup()
+                    }
+                    BackHandler(onBack = back)
+                    BookingSetupScreen(
+                        listingId = setupId,
+                        initialRate = navigation.initialRate,
+                        viewModel = viewModel,
+                        onBack = back,
+                        onBookingConfirmed = { bookingId ->
+                            if (bookingId > 0L && navigation.setupId == setupId &&
+                                navigation.scope == viewModel.driverNavigationScope
+                            ) {
+                                navigation.dismissSetup()
+                                navigation.tab = 1
+                                Toast.makeText(context, "Booking confirmed.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    )
+                }
+                else -> DriverPortal(
+                    viewModel = viewModel,
+                    selectedTab = navigation.tab,
+                    onSelectTab = { navigation.tab = it },
+                    searchQuery = navigation.search,
+                    onSearchQueryChange = { navigation.search = it },
+                    onLogOut = {},
+                    onBookListing = { navigation.startSetup(it.id, it.ratePerHour) },
+                    onScanEntry = { viewModel.openGate(it, entry = true) },
+                    onScanExit = { viewModel.openGate(it, entry = false) }
+                )
             }
         }
     }

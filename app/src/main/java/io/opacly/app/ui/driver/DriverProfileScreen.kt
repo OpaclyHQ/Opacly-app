@@ -29,7 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.opacly.app.data.Vehicle
+import io.opacly.app.data.RegisteredVehicle
+import io.opacly.app.data.vehicleTypes
 import io.opacly.app.ui.FeaturePolicy
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassButton
@@ -90,12 +91,15 @@ fun DriverProfileScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val profile by viewModel.userProfile.collectAsStateWithLifecycle()
-    val vehicles by viewModel.vehicles.collectAsStateWithLifecycle()
+    val garage by viewModel.vehicleState.collectAsStateWithLifecycle()
+    val pending by viewModel.mutationPending.collectAsStateWithLifecycle()
+    val ready = !garage.busy && !pending
     val allowedRoles by viewModel.allowedRoles.collectAsStateWithLifecycle()
-    var vehicleInput by remember { mutableStateOf("") }
-    var selectedVehicleType by remember { mutableStateOf("Car") }
-    var vehicleError by remember { mutableStateOf<String?>(null) }
-    var pendingVehicleDelete by remember { mutableStateOf<Vehicle?>(null) }
+    var vehicleInput by remember(profile?.email) { mutableStateOf("") }
+    val navigation = driverNavigation()
+    val selectedVehicleType = navigation.vehicleType
+    var vehicleError by remember(profile?.email) { mutableStateOf<String?>(null) }
+    var pendingVehicleDelete by remember(profile?.email) { mutableStateOf<RegisteredVehicle?>(null) }
     var activeLegalDoc by remember { mutableStateOf<String?>(null) }
 
     if (activeLegalDoc != null) {
@@ -112,13 +116,14 @@ fun DriverProfileScreen(
             },
             text = {
                 Text(
-                    "Remove ${target.licensePlate} (${target.type}) from your saved garage?",
+                    "Remove ${target.vehicle.licensePlate} (${target.vehicle.type}) from your saved garage?",
                     fontFamily = InterFontFamily,
                     color = colors.textSecondary
                 )
             },
             confirmButton = {
                 TextButton(
+                    enabled = ready && garage.confirmed && target in garage.items,
                     onClick = {
                         viewModel.deleteVehicle(target) { ok, err ->
                             if (!ok) {
@@ -126,12 +131,12 @@ fun DriverProfileScreen(
                             } else {
                                 coroutineScope.launch {
                                     val result = snackbarHostState.showSnackbar(
-                                        message = "Removed ${target.licensePlate}",
+                                        message = "Removed ${target.vehicle.licensePlate}",
                                         actionLabel = "Undo",
                                         duration = SnackbarDuration.Long
                                     )
                                     if (result == SnackbarResult.ActionPerformed) {
-                                        viewModel.addVehicle(target.licensePlate, target.type)
+                                        viewModel.addVehicle(target.vehicle.licensePlate, target.vehicle.type) { _, _ -> }
                                     }
                                 }
                             }
@@ -207,13 +212,27 @@ fun DriverProfileScreen(
                 fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val status = when {
+                    garage.loading -> "Checking vehicles…"
+                    garage.creating -> "Registering vehicle…"
+                    garage.deletingId != null -> "Removing vehicle…"
+                    !garage.confirmed -> "Refresh to verify your vehicles."
+                    garage.items.isEmpty() -> "No vehicles registered."
+                    else -> "Verified registrations"
+                }
+                Text(status, Modifier.weight(1f), color = colors.textSecondary, fontSize = 12.sp)
+                TextButton(enabled = ready, onClick = {
+                    vehicleError = null
+                    viewModel.refreshVehicles()
+                }) { Text(if (garage.error != null) "Retry" else "Refresh") }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Car", "SUV", "Bike").forEach { vType ->
+                vehicleTypes.forEach { vType ->
                     val active = selectedVehicleType == vType
                     Surface(
-                        modifier = Modifier.clickable { selectedVehicleType = vType },
+                        modifier = Modifier.clickable(enabled = ready) { navigation.vehicleType = vType },
                         shape = OpaclyShapes.BadgeShape,
                         color = if (active) colors.brandPurple else colors.surfaceElevated,
                         border = BorderStroke(1.dp, if (active) colors.brandPurple else colors.borderDefault)
@@ -239,8 +258,9 @@ fun DriverProfileScreen(
             ) {
                 OutlinedTextField(
                     value = vehicleInput,
+                    enabled = ready,
                     onValueChange = {
-                        vehicleInput = it.uppercase()
+                        vehicleInput = it
                         vehicleError = null
                     },
                     placeholder = { Text("e.g. DL01AB1234", fontFamily = JetBrainsMonoFontFamily) },
@@ -251,24 +271,21 @@ fun DriverProfileScreen(
                         .weight(1f)
                         .testTag("vehicle_add_input")
                 )
-                GlassButton(
-                    text = "Add",
+                Button(
+                    enabled = ready,
                     onClick = {
-                        val added = viewModel.addVehicle(vehicleInput, selectedVehicleType)
-                        if (added) {
-                            vehicleInput = ""
-                            vehicleError = null
-                        } else {
-                            vehicleError = viewModel.mutationError.value
-                                ?: "Enter a valid license plate (4 to 15 letters, numbers, or hyphens)."
+                        viewModel.addVehicle(vehicleInput, selectedVehicleType) { ok, message ->
+                            if (ok) vehicleInput = ""
+                            vehicleError = message
                         }
                     },
-                    testTag = "vehicle_add_btn",
-                    modifier = Modifier.width(84.dp)
-                )
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.brandPurple, contentColor = colors.brandChartreuse),
+                    shape = OpaclyShapes.ButtonShape,
+                    modifier = Modifier.width(84.dp).testTag("vehicle_add_btn")
+                ) { Text("Add", fontFamily = InterFontFamily) }
             }
 
-            vehicleError?.let { err ->
+            (vehicleError ?: garage.error)?.let { err ->
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = err,
@@ -281,7 +298,8 @@ fun DriverProfileScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            vehicles.forEach { vehicle ->
+            garage.items.forEach { registration ->
+                val vehicle = registration.vehicle
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -296,7 +314,7 @@ fun DriverProfileScreen(
                         fontWeight = FontWeight.Medium,
                         color = colors.textPrimary
                     )
-                    IconButton(onClick = { pendingVehicleDelete = vehicle }) {
+                    IconButton(enabled = ready && garage.confirmed, onClick = { pendingVehicleDelete = registration }) {
                         Icon(Icons.Default.Delete, contentDescription = "Remove Vehicle", tint = colors.sysError)
                     }
                 }

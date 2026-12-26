@@ -9,9 +9,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
-import java.security.SecureRandom
-import java.text.SimpleDateFormat
-import java.util.*
 
 // The sync caller supplies absolute totals and a globally unique positive numeric operation ID.
 // Reserve negative ledger keys for confirmations so Room's generated local IDs stay disjoint.
@@ -23,20 +20,20 @@ data class LedgerConfirmation(
 
 private class MutationRejected(message: String) : Exception(message)
 
-private fun reject(message: String): Nothing = throw MutationRejected(message)
+internal fun reject(message: String): Nothing = throw MutationRejected(message)
 
-private fun Int.requireOneChange() {
+internal fun Int.requireOneChange() {
     if (this != 1) reject("The booking or balance changed. Please try again.")
 }
 
-private fun validateAmount(amount: Double) {
+internal fun validateAmount(amount: Double) {
     if (!amount.isFinite() || amount <= 0.0) reject("Enter a positive amount.")
 }
 
 // A suspended operation keeps its original principal, even across an account switch.
 class ParkingRepository internal constructor(
-    private val database: AppDatabase,
-    private val accountId: String
+    internal val database: AppDatabase,
+    internal val accountId: String
 ) {
     init {
         require(accountId.isNotBlank())
@@ -46,81 +43,46 @@ class ParkingRepository internal constructor(
     val bookings: Flow<List<Booking>> = database.bookingDao().getAll(accountId)
     val vehicles: Flow<List<Vehicle>> = database.vehicleDao().getAll(accountId)
     val walletTransactions: Flow<List<WalletTransaction>> = database.walletDao().getAllTransactions(accountId)
+    val wallet: Flow<WalletAccount?> = database.walletDao().observeAccount(accountId)
     val notifications: Flow<List<NotificationItem>> = database.notificationDao().getAll(accountId)
     val userProfile: Flow<UserProfile?> = database.userProfileDao().getProfileFlow(accountId)
 
-    suspend fun seedDemoPrototypeIfEmpty() = withContext(Dispatchers.IO) {
-        val existingListings = parkingListings.firstOrNull() ?: emptyList()
-        if (existingListings.isEmpty()) {
-            database.parkingDao().insertAll(
-                listOf(
-                    ParkingListing(
-                        isPublic = true,
-                        id = "cp_delhi",
-                        name = "Connaught Place Block B",
-                        address = "Inner Circle, Connaught Place, New Delhi",
-                        latitude = 28.6315,
-                        longitude = 77.2167,
-                        ratePerHour = 60.0,
-                        totalSlots = 40,
-                        availableSlots = 14,
-                        isAiPricingEnabled = true
-                    ),
-                    ParkingListing(
-                        isPublic = true,
-                        id = "ind_blr",
-                        name = "Indiranagar 100ft Hub",
-                        address = "100 Feet Road, Indiranagar, Bengaluru",
-                        latitude = 12.9784,
-                        longitude = 77.6408,
-                        ratePerHour = 50.0,
-                        totalSlots = 30,
-                        availableSlots = 9,
-                        isAiPricingEnabled = false
-                    ),
-                    ParkingListing(
-                        isPublic = true,
-                        id = "phoenix_mum",
-                        name = "Phoenix Palladium Deck",
-                        address = "Lower Parel, Mumbai",
-                        latitude = 18.9949,
-                        longitude = 72.8245,
-                        ratePerHour = 90.0,
-                        totalSlots = 60,
-                        availableSlots = 22,
-                        isAiPricingEnabled = true
-                    ),
-                    ParkingListing(
-                        isPublic = true,
-                        id = "hitech_hyd",
-                        name = "Cyber Towers Smart Lot",
-                        address = "HITEC City, Hyderabad",
-                        latitude = 17.4504,
-                        longitude = 78.3812,
-                        ratePerHour = 40.0,
-                        totalSlots = 50,
-                        availableSlots = 18,
-                        isAiPricingEnabled = false
-                    ),
-                    ParkingListing(
-                        isPublic = true,
-                        id = "apollo_chn",
-                        name = "Greams Road Plaza",
-                        address = "Thousand Lights, Chennai",
-                        latitude = 13.0630,
-                        longitude = 80.2525,
-                        ratePerHour = 45.0,
-                        totalSlots = 25,
-                        availableSlots = 7,
-                        isAiPricingEnabled = false
-                    )
-                )
-            )
+    internal fun facilityCatalog(role: String): Flow<List<FacilityRecord>> {
+        requireCatalogRole(role)
+        return database.facilityDao().catalog(accountId, role)
+    }
+
+    // The caller serializes fetch and apply with bookingSyncLock. Never hold a Room
+    // transaction over the network or interpret a failed response as an empty list.
+    internal suspend fun replaceFacilities(role: String, rows: List<FacilityRecord>) {
+        requireCatalogRole(role)
+        val snapshot = rows.toList()
+        val ids = HashSet<Long>()
+        for (row in snapshot) {
+            require(row.accountId == accountId && row.role == role)
+            require(row.serverId > 0 && ids.add(row.serverId))
         }
-        val existingVehicles = vehicles.firstOrNull() ?: emptyList()
-        if (existingVehicles.isEmpty()) {
-            addVehicle(Vehicle(licensePlate = "DL01AB1234", type = "Car"))
+        database.withTransaction {
+            val dao = database.facilityDao()
+            dao.clear(accountId, role)
+            dao.save(snapshot)
         }
+    }
+
+    internal suspend fun saveFacility(row: FacilityRecord) {
+        requireCatalogRole(row.role)
+        require(row.accountId == accountId && row.serverId > 0)
+        database.facilityDao().save(listOf(row))
+    }
+
+    internal suspend fun removeFacility(role: String, id: Long) {
+        requireCatalogRole(role)
+        require(id > 0)
+        database.facilityDao().remove(accountId, role, id)
+    }
+
+    private fun requireCatalogRole(role: String) {
+        require(role == "DRIVER" || role == "OWNER" || role == "ADMIN")
     }
 
     // --- User Profile Functions ---
@@ -129,7 +91,8 @@ class ParkingRepository internal constructor(
         // Sync and role refreshes must never overwrite the device's verified lock policy.
         val dao = database.userProfileDao()
         val enabled = dao.getProfile(accountId)?.isBiometricEnabled ?: false
-        dao.saveProfile(profile.copy(isBiometricEnabled = enabled))
+        val balance = database.walletDao().account(accountId)?.availableMinor?.let { it / 100.0 }
+        dao.saveProfile(profile.copy(isBiometricEnabled = enabled, walletBalance = balance ?: profile.walletBalance))
     }
 
     suspend fun getProfile(): UserProfile? = withContext(Dispatchers.IO) {
@@ -145,8 +108,8 @@ class ParkingRepository internal constructor(
         database.parkingDao().insertAll(listOf(listing.copy(accountId = accountId, isPublic = false)))
         database.notificationDao().insert(NotificationItem(
             accountId = accountId,
-            title = "New Listing Registered",
-            message = "Your parking facility '${listing.name}' has been successfully registered on the OPACLY network."
+            title = "Parking details saved",
+            message = "Parking details for '${listing.name}' are cached on this device."
         ))
     }
 
@@ -164,6 +127,34 @@ class ParkingRepository internal constructor(
         database.parkingDao().insertAll(listings)
     }
 
+    // Only a complete, validated snapshot can expire a remote item. Preserve local notices
+    // and never let a stale page reset a previously confirmed read.
+    internal suspend fun replaceRemoteNotifications(items: List<NotificationItem>) {
+        val snapshot = items.associateBy { item ->
+            require(item.accountId == accountId && item.id == 0L)
+            requireNotNull(item.serverId).also { require(it.isNotBlank()) }
+        }
+        require(snapshot.size == items.size)
+        database.withTransaction {
+            val dao = database.notificationDao()
+            val existing = dao.remote(accountId).associateBy { checkNotNull(it.serverId) }
+            for ((id, item) in snapshot) {
+                val prior = existing[id]
+                if (prior == null) {
+                    dao.insert(item)
+                } else {
+                    val merged = item.copy(id = prior.id, isRead = prior.isRead || item.isRead)
+                    if (merged != prior) dao.update(merged)
+                }
+            }
+            for (removed in existing.keys - snapshot.keys) dao.remove(accountId, removed)
+        }
+    }
+
+    internal suspend fun confirmNotificationRead(serverId: String) {
+        check(database.notificationDao().confirmRead(accountId, serverId) == 1)
+    }
+
     suspend fun markNotificationRead(id: Long) = withContext(Dispatchers.IO) {
         database.notificationDao().markAsRead(id, accountId)
     }
@@ -171,12 +162,21 @@ class ParkingRepository internal constructor(
     suspend fun hasActiveBookingForVehicle(licensePlate: String): Boolean = withContext(Dispatchers.IO) {
         val currentBookings = bookings.firstOrNull() ?: emptyList()
         currentBookings.any {
-            it.vehicleNo.equals(licensePlate, ignoreCase = true) &&
+            it.serverId != null && normalizedPlate(it.vehicleNo) == licensePlate &&
                 (it.status == "PENDING" || it.status == "ACTIVE")
         }
     }
 
     // --- Vehicle Functions ---
+    // v6 stores display data. Only a fresh authenticated response supplies a selectable ID.
+    internal suspend fun replaceVehicles(vehicles: List<Vehicle>) {
+        require(vehicles.all { it.accountId == accountId })
+        database.withTransaction {
+            database.vehicleDao().clear(accountId)
+            database.vehicleDao().insertConfirmed(vehicles)
+        }
+    }
+
     suspend fun addVehicle(vehicle: Vehicle) = withContext(Dispatchers.IO) {
         database.vehicleDao().insert(vehicle.copy(accountId = accountId))
     }
@@ -185,9 +185,9 @@ class ParkingRepository internal constructor(
         if (vehicle.accountId == accountId) database.vehicleDao().delete(vehicle)
     }
 
-    // --- Booking Functions ---
+    // --- Account-scoped booking and wallet transaction primitives ---
     // A rejection must escape withTransaction before it becomes a Result, even after a write.
-    private suspend fun <T> mutate(
+    internal suspend fun <T> mutate(
         confirmation: LedgerConfirmation? = null,
         action: suspend (UserProfile) -> T
     ): Result<T> = try {
@@ -213,14 +213,14 @@ class ParkingRepository internal constructor(
         Result.failure(IllegalStateException("Could not save changes. Please try again.", failure))
     }
 
-    private suspend fun bookingForTransition(id: Long, expected: String): Booking {
+    internal suspend fun bookingForTransition(id: Long, expected: String): Booking {
         val booking = database.bookingDao().getById(id, accountId) ?: reject("Booking unavailable.")
         if (booking.status != expected) reject("This booking is no longer $expected.")
         validateAmount(booking.amount)
         return booking
     }
 
-    private suspend fun listingFor(
+    internal suspend fun listingFor(
         id: String, reserving: Boolean, confirmation: LedgerConfirmation?
     ): ParkingListing {
         val listing = database.parkingDao().getById(id, accountId) ?: reject("Parking space unavailable.")
@@ -236,159 +236,8 @@ class ParkingRepository internal constructor(
         return listing
     }
 
-    private suspend fun updateCapacity(listing: ParkingListing, change: Int, confirmation: LedgerConfirmation?) {
+    internal suspend fun updateCapacity(listing: ParkingListing, change: Int, confirmation: LedgerConfirmation?) {
         val slots = confirmation?.availableSlots ?: (listing.availableSlots + change)
         database.parkingDao().updateSlots(listing.id, accountId, listing.availableSlots, slots).requireOneChange()
-    }
-
-    private suspend fun updateBalance(profile: UserProfile, change: Double, confirmation: LedgerConfirmation?) {
-        val balance = confirmation?.walletBalance ?: (profile.walletBalance + change)
-        if (!balance.isFinite() || balance < 0.0 || (confirmation == null && balance == profile.walletBalance)) {
-            reject("Invalid wallet balance.")
-        }
-        database.userProfileDao().updateBalance(accountId, profile.walletBalance, balance).requireOneChange()
-    }
-
-    private suspend fun recordLedger(
-        amount: Double, type: String, description: String, confirmation: LedgerConfirmation?
-    ) {
-        database.walletDao().insertTransaction(WalletTransaction(
-            id = confirmation?.let { -it.operationId } ?: 0L,
-            accountId = accountId,
-            amount = amount,
-            type = type,
-            description = description
-        ))
-    }
-
-    suspend fun createBooking(
-        parkingId: String,
-        vehicleNo: String,
-        fromTime: String,
-        toTime: String,
-        amount: Double,
-        isEscrow: Boolean = true,
-        confirmation: LedgerConfirmation? = null
-    ): Result<Long> = mutate(confirmation) { profile ->
-        validateAmount(amount)
-        if (profile.walletBalance < amount) reject("Insufficient wallet balance.")
-        val listing = listingFor(parkingId, reserving = true, confirmation = confirmation)
-        
-        // Generate cryptographically secure 4-digit OTPs
-        val random = SecureRandom()
-        val entryOtp = String.format(Locale.US, "%04d", random.nextInt(10000))
-        val exitOtp = String.format(Locale.US, "%04d", random.nextInt(10000))
-        
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        val dateStr = dateFormat.format(Date())
-
-        val booking = Booking(
-            accountId = accountId,
-            parkingId = parkingId,
-            parkingName = listing.name,
-            vehicleNo = vehicleNo,
-            fromTime = fromTime,
-            toTime = toTime,
-            amount = amount,
-            status = "PENDING",
-            entryOtp = entryOtp,
-            exitOtp = exitOtp,
-            isEscrow = isEscrow,
-            dateStr = dateStr
-        )
-
-        val bookingId = database.bookingDao().insert(booking)
-
-        updateBalance(profile, -amount, confirmation)
-        updateCapacity(listing, -1, confirmation)
-        val payment = if (isEscrow) "Escrow Lock" else "Direct Pay"
-        recordLedger(
-            amount, if (isEscrow) "ESCROW_HOLD" else "DEBIT",
-            "$payment: Booking #$bookingId at ${listing.name}", confirmation
-        )
-
-        // Trigger Notification without exposing entry/exit gate secrets
-        database.notificationDao().insert(NotificationItem(
-            accountId = accountId,
-            title = "Booking Reserved!",
-            message = "Booking #${bookingId} confirmed at ${listing.name}."
-        ))
-
-        bookingId
-    }
-
-    // Preserve the Boolean gate API while the ViewModel receives the reason for a rejection.
-    suspend fun verifyVehicleEntry(bookingId: Long, enteredOtp: String): Boolean =
-        checkIn(bookingId, enteredOtp).isSuccess
-
-    suspend fun checkIn(bookingId: Long, enteredOtp: String): Result<Unit> = mutate {
-        val booking = bookingForTransition(bookingId, "PENDING")
-        if (enteredOtp.isBlank() || enteredOtp != booking.entryOtp) reject("Incorrect entry code.")
-        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        database.bookingDao().checkIn(bookingId, accountId, enteredOtp, time).requireOneChange()
-        database.notificationDao().insert(NotificationItem(
-            accountId = accountId,
-            title = "Vehicle Checked In",
-            message = "Vehicle ${booking.vehicleNo} successfully entered ${booking.parkingName} at $time."
-        ))
-    }
-
-    suspend fun verifyVehicleExit(bookingId: Long, enteredOtp: String): Boolean =
-        checkOut(bookingId, enteredOtp).isSuccess
-
-    suspend fun checkOut(
-        bookingId: Long, enteredOtp: String, confirmation: LedgerConfirmation? = null
-    ): Result<Unit> = mutate(confirmation) { profile ->
-        val booking = bookingForTransition(bookingId, "ACTIVE")
-        if (enteredOtp.isBlank() || enteredOtp != booking.exitOtp) reject("Incorrect exit code.")
-        if (!booking.isEscrow && confirmation != null) reject("Direct payment was already settled.")
-        val listing = listingFor(booking.parkingId, reserving = false, confirmation = confirmation)
-        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        database.bookingDao().checkOut(bookingId, accountId, enteredOtp, time).requireOneChange()
-
-        // The hold already debited the driver. Only a supplied snapshot changes that balance.
-        if (confirmation != null) updateBalance(profile, 0.0, confirmation)
-        if (booking.isEscrow) {
-            recordLedger(
-                booking.amount, "ESCROW_RELEASE",
-                "Escrow Released: Booking #$bookingId payment sent to operator", confirmation
-            )
-        }
-        updateCapacity(listing, 1, confirmation)
-        database.notificationDao().insert(NotificationItem(
-            accountId = accountId,
-            title = "Vehicle Checked Out",
-            message = "Vehicle ${booking.vehicleNo} exited ${booking.parkingName} at $time. Transaction Completed!"
-        ))
-    }
-
-    suspend fun cancelBooking(
-        bookingId: Long, confirmation: LedgerConfirmation? = null
-    ): Result<Unit> = mutate(confirmation) { profile ->
-        val booking = bookingForTransition(bookingId, "PENDING")
-        val listing = listingFor(booking.parkingId, reserving = false, confirmation = confirmation)
-        database.bookingDao().cancel(bookingId, accountId).requireOneChange()
-        updateBalance(profile, booking.amount, confirmation)
-        recordLedger(booking.amount, "CREDIT", "Refund: Cancelled Booking #$bookingId", confirmation)
-        updateCapacity(listing, 1, confirmation)
-        database.notificationDao().insert(NotificationItem(
-            accountId = accountId,
-            title = "Booking Cancelled",
-            message = "Your booking #$bookingId has been cancelled and ₹${booking.amount} refunded to your wallet."
-        ))
-    }
-
-    // --- Wallet Functions ---
-    suspend fun addWalletFunds(
-        amount: Double, confirmation: LedgerConfirmation? = null
-    ): Result<Unit> = mutate(confirmation) { profile ->
-        validateAmount(amount)
-        updateBalance(profile, amount, confirmation)
-        recordLedger(amount, "CREDIT", "Self Wallet Reload", confirmation)
-        database.notificationDao().insert(NotificationItem(
-            accountId = accountId,
-            title = "Wallet Reloaded",
-            message = "₹$amount successfully credited to your OPACLY digital wallet."
-        ))
     }
 }

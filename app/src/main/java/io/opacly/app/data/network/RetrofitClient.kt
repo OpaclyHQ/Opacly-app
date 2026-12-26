@@ -46,9 +46,12 @@ object RetrofitClient {
 
     private val sessionCookieJar = object : CookieJar {
         private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
+        private fun bearerOnly(url: HttpUrl) = url.encodedPath in setOf(
+            "/api/v1/auth/token", "/api/v1/auth/me", "/api/v1/auth/password-reset-request"
+        )
 
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            if (cookies.isEmpty()) return
+            if (cookies.isEmpty() || bearerOnly(url)) return
             val existing = cookieStore.getOrPut(url.host) { mutableListOf() }
             synchronized(existing) {
                 for (cookie in cookies) {
@@ -61,6 +64,7 @@ object RetrofitClient {
         }
 
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            if (bearerOnly(url)) return emptyList()
             val now = System.currentTimeMillis()
             val stored = cookieStore[url.host] ?: return emptyList()
             return synchronized(stored) {
@@ -74,6 +78,7 @@ object RetrofitClient {
         }
 
         fun csrfTokenFor(url: HttpUrl): String? {
+            if (bearerOnly(url)) return null
             val now = System.currentTimeMillis()
             val stored = cookieStore[url.host] ?: return null
             return synchronized(stored) {
@@ -127,6 +132,9 @@ object RetrofitClient {
                 throw IOException("Request outside the configured API origin.")
             }
             val outgoing = request.newBuilder().removeHeader("Authorization")
+            if (request.method.equals("GET", ignoreCase = true) && request.header("Cache-Control").isNullOrBlank()) {
+                outgoing.header("Cache-Control", "no-store")
+            }
             if (request.method.uppercase() in setOf("POST", "PUT", "PATCH", "DELETE")) {
                 sessionCookieJar.csrfTokenFor(url)?.let { csrf ->
                     outgoing.header("X-CSRF-Token", csrf)
@@ -139,10 +147,25 @@ object RetrofitClient {
             if (request.header("traceparent").isNullOrBlank()) {
                 outgoing.header("traceparent", trace.traceparent)
             }
-            val method = request.tag(Invocation::class.java)?.method()
+            val invocation = request.tag(Invocation::class.java)
+            val method = invocation?.method()
+            val registration = invocation?.arguments()?.singleOrNull() as? CreateVehicleRequest
+            if (registration != null) {
+                outgoing.header("Idempotency-Key", registration.idempotencyKey)
+                outgoing.tag(Invocation::class.java, null)
+            }
+            // A Retrofit invocation tag can stringify form arguments, including credentials.
+            if (url.encodedPath.startsWith("/api/v1/auth/") ||
+                invocation?.arguments()?.singleOrNull() is AiChatRequest ||
+                url.encodedPath.endsWith("/pricing-recommendation")
+            ) outgoing.tag(Invocation::class.java, null)
             if (method?.isAnnotationPresent(RequiresSession::class.java) == true) {
-                val token = readToken()
-                if (token.isNullOrBlank() || token.startsWith("mock_") || token.any { it !in '!'..'~' }) {
+                val token = if (method.declaringClass == FastApiSignIn::class.java) {
+                    request.tag(PendingBearer::class.java)?.value
+                } else {
+                    readToken()
+                }
+                if (!token.isLoginToken()) {
                     throw StorageException(StorageFailure.MISSING)
                 }
                 outgoing.header("Authorization", "Bearer $token")
@@ -190,14 +213,18 @@ object RetrofitClient {
     @Volatile
     private var platformService: OpaclyPlatformApi? = null
 
-    internal fun createService(baseUrl: String, client: OkHttpClient): OpaclyApi =
-        Retrofit.Builder()
+    internal fun createService(baseUrl: String, client: OkHttpClient): OpaclyApi {
+        val retrofit = Retrofit.Builder()
             .baseUrl(baseUrl)
             .client(client)
             .addConverterFactory(MoshiConverterFactory.create())
             .validateEagerly(true)
             .build()
-            .create(OpaclyApi::class.java)
+        return ServerSignIn(
+            retrofit.create(FastApiSignIn::class.java),
+            retrofit.create(ApplicationEndpoints::class.java)
+        )
+    }
 
     internal fun createPlatformService(baseUrl: String, client: OkHttpClient): OpaclyPlatformApi =
         Retrofit.Builder()
@@ -207,6 +234,48 @@ object RetrofitClient {
             .validateEagerly(true)
             .build()
             .create(OpaclyPlatformApi::class.java)
+
+    internal fun createFacilityService(baseUrl: String, client: OkHttpClient): FacilityApi =
+        Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(client)
+            .addConverterFactory(MoshiConverterFactory.create())
+            .validateEagerly(true)
+            .build()
+            .create(FacilityApi::class.java)
+
+    internal fun getFacilityApi(context: Context): FacilityApi = initializeApi {
+        val origin = resolveBaseUrl()
+        createFacilityService(origin, createOkHttpClient(context, origin))
+    }
+
+    internal fun createWalletService(baseUrl: String, client: OkHttpClient): WalletApi =
+        Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(client)
+            .addConverterFactory(MoshiConverterFactory.create())
+            .validateEagerly(true)
+            .build()
+            .create(WalletApi::class.java)
+
+    internal fun getWalletApi(context: Context): WalletApi = initializeApi {
+        val origin = resolveBaseUrl()
+        createWalletService(origin, createOkHttpClient(context, origin))
+    }
+
+    internal fun createBookingService(baseUrl: String, client: OkHttpClient): BookingApi =
+        Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(client)
+            .addConverterFactory(MoshiConverterFactory.create())
+            .validateEagerly(true)
+            .build()
+            .create(BookingApi::class.java)
+
+    internal fun getBookingApi(context: Context): BookingApi = initializeApi {
+        val origin = resolveBaseUrl()
+        createBookingService(origin, createOkHttpClient(context, origin))
+    }
 
     fun getApi(context: Context): OpaclyApi = cache.get {
         val baseUrl = resolveBaseUrl()

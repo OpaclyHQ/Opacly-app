@@ -5,10 +5,15 @@ import android.content.Context
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import io.opacly.app.data.AppDatabase
+import io.opacly.app.data.BookingAction
+import io.opacly.app.data.BookingFailure
+import io.opacly.app.data.BookingSync
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.ParkingRepository
 import io.opacly.app.data.UserProfile
+import io.opacly.app.data.RegisteredVehicle
 import io.opacly.app.data.Vehicle
+import io.opacly.app.data.WalletSync
 import io.opacly.app.data.network.AdminUserItem
 import io.opacly.app.data.network.FeatureFlag
 import io.opacly.app.data.network.FeatureFlagUpdateRequest
@@ -69,7 +74,7 @@ class LogoutIsolationTest {
         }
 
         override suspend fun getFeatureFlags() =
-            Response.success(listOf(FeatureFlag("flag-${tokens.get()}", true)))
+            Response.success(listOf(FeatureFlag("flag-${tokens.get()}", true), FeatureFlag("copilot_enabled", true)))
 
         override suspend fun getUsers() =
             Response.success(listOf(AdminUserItem(accountA, "Private directory", "ADMIN")))
@@ -82,7 +87,15 @@ class LogoutIsolationTest {
 
     private fun start() {
         database = AppDatabase.open(app, databaseName)
-        model = ParkingViewModel(app, database, api, tokens)
+        model = ParkingViewModel(app, database, { api }, tokens, verifySession = {
+            assertEquals("session-$accountB", tokens.get())
+            verifiedCustomer(accountB)
+        }) { _, _, _ ->
+            chatStarted.complete(currentCoroutineContext().job)
+            // Simulate a service that completes even after its caller has been cancelled.
+            withContext(NonCancellable) { releaseReply.await() }
+            "Private late reply"
+        }
     }
 
     private suspend fun stop() {
@@ -120,10 +133,13 @@ class LogoutIsolationTest {
     }
 
     private fun assertPrivateStateCleared() {
-        assertTrue(model.parkingListings.value.none { it.id == "lot" })
+        assertTrue(model.parkingListings.value.none { it.id == "7" || it.id == "lot" })
         assertTrue(model.bookings.value.isEmpty())
         assertTrue(model.vehicles.value.isEmpty())
         assertTrue(model.walletTransactions.value.isEmpty())
+        assertNull(model.wallet.value)
+        assertNull(model.upiCheckout.value)
+        assertNull(model.walletError.value)
         assertTrue(model.notifications.value.isEmpty())
         assertTrue(model.adminUsersList.value.isEmpty())
         assertTrue(model.featureFlags.value.none { it.name.contains(accountA) })
@@ -135,11 +151,18 @@ class LogoutIsolationTest {
         model.adminUsersList.first { it.isNotEmpty() }
         val first = ParkingRepository(database, accountA)
         first.addVehicle(Vehicle("TEST01", "Car"))
-        val listing = ParkingListing("lot", "Private", "Address", 1.0, 1.0, 20.0, 2, 2)
+        val listing = ParkingListing("7", "Private", "Address", 1.0, 1.0, 20.0, 2, 2)
         first.addListing(listing)
         database.parkingDao().insertAll(listOf(listing.copy(id = "shared", name = "Public", isPublic = true)))
-        first.createBooking("lot", "TEST01", "09:00", "10:00", 20.0)
+        val server = FixtureBookingApi(capacity = 2)
+        WalletSync(first, server).refresh()
+        val selected = RegisteredVehicle("first-car", 17L, first.vehicles.first().single())
+        val id = BookingSync(first, server).create("7", selected, 1, 20.0, true)
         val booking = model.bookings.first { it.isNotEmpty() }.single()
+        assertEquals(id, booking.id)
+        model.wallet.first {
+            it != null && it.accountId == accountA && it.availableMinor == 98_000L && it.heldMinor == 2_000L
+        }
         model.vehicles.first { it.isNotEmpty() }
         model.walletTransactions.first { it.isNotEmpty() }
         model.notifications.first { it.isNotEmpty() }
@@ -160,8 +183,13 @@ class LogoutIsolationTest {
         assertTrue(second.bookings.first().isEmpty())
         assertTrue(second.vehicles.first().isEmpty())
         assertTrue(second.walletTransactions.first().isEmpty())
+        assertNull(database.walletDao().account(accountB))
+        assertEquals(98_000L, database.walletDao().account(accountA)?.availableMinor)
         assertTrue(second.notifications.first().isEmpty())
-        assertFalse(second.verifyVehicleEntry(booking.id, booking.entryOtp))
+        val denied = runCatching {
+            BookingSync(second, server).transition(booking.id, BookingAction.ENTRY, "0123")
+        }.exceptionOrNull()
+        assertTrue(denied is BookingFailure)
         second.addVehicle(Vehicle("TEST01", "Bike"))
         assertEquals("Car", first.vehicles.first().single().type)
         assertEquals("Bike", model.vehicles.first { it.isNotEmpty() }.single().type)
@@ -173,6 +201,7 @@ class LogoutIsolationTest {
         assertEquals("shared", model.parkingListings.first { it.isNotEmpty() }.single().id)
         assertTrue(model.bookings.value.isEmpty())
         assertTrue(model.walletTransactions.value.isEmpty())
+        assertNull(model.wallet.value)
         assertTrue(model.notifications.value.isEmpty())
         assertTrue(model.adminUsersList.value.isEmpty())
         assertTrue(model.featureFlags.value.none { it.name.contains(accountA) })

@@ -92,7 +92,7 @@ Standard library and compiler configurations are maintained in `/gradle/libs.ver
 * **Room Database:** High-performance local SQL caching layer.
 * **Coroutines & Flows:** Non-blocking reactive programming handling background database streams and REST operations smoothly.
 * **OkHttp3:** Solid HTTP stack powering raw JSON calls to Google Generative APIs.
-* **Robolectric & Roborazzi:** Production-safe local JVM unit testing and screenshot-based visual regression testing.
+* **Robolectric and Compose:** Local JVM regression tests for portal navigation and UI state.
 
 ---
 
@@ -115,24 +115,25 @@ API keys are managed securely and must not be hardcoded in the codebase. OPACLY 
 
 ## 🧪 Testing and Verification
 
-OPACLY has a robust suite of tests located in `app/src/test/java/io/opacly/app`:
-* **Unit Tests (`ExampleUnitTest.kt`):** Standard logic verification.
-* **Robolectric integration (`ExampleRobolectricTest.kt`):** Runs complete, fast local JVM simulation of full Android framework interactions.
-* **Screenshot Tests (`GreetingScreenshotTest.kt`):** Automated screen layouts captured with **Roborazzi** for pixel-by-pixel UI regression validation.
+Use JDK 21, Android SDK 36.1, platform tools and the checked-in Gradle wrapper. Set `ANDROID_HOME` to the SDK directory. On Windows use `.\gradlew.bat` in place of `./gradlew`.
 
-To run verification commands locally:
-* **Compile and Validate:** Runs compilation and ensures all imports are completely intact:
-  ```bash
-  gradle compileDebugSources
-  ```
-* **Run Unit & Robolectric Tests:**
-  ```bash
-  gradle :app:testDebugUnitTest
-  ```
-* **Verify Screenshot Visual Regressions:**
-  ```bash
-  gradle :app:verifyRoborazziDebug
-  ```
+- `app/src/test/java/io/opacly/app` contains JVM and Robolectric tests. `PortalWireTest` signs in through Compose, exercises the production Retrofit and Moshi adapters with in-memory OkHttp replies, and checks the verified session and Room rows. The feature contract suites, migration tests and navigation tests cover individual boundaries.
+- `app/src/androidTest/java/io/opacly/app` contains connected tests for Explore selection, generated QR frames and the biometric switch with a controlled verifier. These require an unlocked API 24+ device or emulator for execution. Compilation alone does not run them.
+
+Run the host checks without a device.
+
+```bash
+./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug
+```
+
+Debug packaging uses the standard Android debug key at `debug.keystore` in the repository root. Use a local debug keystore and keep it out of Git. CI generates an ephemeral key. With one test device visible in `adb devices`, run the following commands.
+
+```bash
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+./gradlew :app:connectedDebugAndroidTest
+```
+
+PR verification runs the connected suite on an offline API 35 emulator. No backend account, provider keys, payment, camera feed or enrolled fingerprint is required. Check physical camera focus, low-light scanning, biometric enrollment changes and hardware-backed key invalidation on a real device separately.
 
 ---
 
