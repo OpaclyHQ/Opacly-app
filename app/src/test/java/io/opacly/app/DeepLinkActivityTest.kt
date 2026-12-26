@@ -23,7 +23,7 @@ import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.SessionStatus
 import io.opacly.app.ui.SessionTokens
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -83,7 +83,7 @@ class DeepLinkActivityTest {
             while (true) {
                 main.idle()
                 if (condition()) break
-                delay(1)
+                yield()
             }
         }
     }
