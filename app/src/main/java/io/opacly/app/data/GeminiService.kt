@@ -69,7 +69,13 @@ class PricingSuggestion private constructor(
 
 object GeminiService {
     const val MAX_PROMPT_LENGTH = 2_000
-    private val proxyBreaker = CircuitBreaker(failureThreshold = 4, openDurationMs = 30_000L)
+    private val chatBreaker = CircuitBreaker(failureThreshold = 4, openDurationMs = 30_000L)
+    private val pricingBreaker = CircuitBreaker(failureThreshold = 4, openDurationMs = 30_000L)
+
+    internal fun resetBreakers() {
+        chatBreaker.reset()
+        pricingBreaker.reset()
+    }
 
     // Keep the strict transport covered by TlsPqcSecurityTest. Only Retrofit sends requests.
     internal val client by lazy { TlsSecurityConfig.createSecureOkHttpClient() }
@@ -77,9 +83,9 @@ object GeminiService {
     private fun configured(api: OpaclyPlatformApi?) =
         api ?: throw AiFailure("AI service is unavailable. Try again later.")
 
-    private fun <T> Response<T>.confirmed(): T {
+    private fun <T> Response<T>.confirmed(breaker: CircuitBreaker): T {
         if (code() != 200) {
-            if (code() == 429 || code() >= 500) proxyBreaker.recordFailure()
+            if (code() == 429 || code() >= 500) breaker.recordFailure()
             val message = when (code()) {
                 401 -> "Session rejected. Sign in again."
                 403 -> "Your account cannot use this AI feature."
@@ -90,7 +96,7 @@ object GeminiService {
             }
             throw AiFailure(message)
         }
-        proxyBreaker.recordSuccess()
+        breaker.recordSuccess()
         return body() ?: throw AiFailure("Empty AI response. Try again.")
     }
 
@@ -104,15 +110,15 @@ object GeminiService {
     internal suspend fun chat(mode: String, prompt: String, platformApi: OpaclyPlatformApi?): String {
         promptError(mode, prompt)?.let { throw AiFailure(it) }
         val api = configured(platformApi)
-        if (!proxyBreaker.allowRequest()) throw AiFailure("AI service is cooling down. Try again shortly.")
+        if (!chatBreaker.allowRequest()) throw AiFailure("AI service is cooling down. Try again shortly.")
         val response = try {
-            api.aiChat(AiChatRequest(mode, prompt.trim())).confirmed()
+            api.aiChat(AiChatRequest(mode, prompt.trim())).confirmed(chatBreaker)
         } catch (c: CancellationException) {
             throw c
         } catch (e: AiFailure) {
             throw e
         } catch (e: Exception) {
-            proxyBreaker.recordFailure()
+            chatBreaker.recordFailure()
             throw e
         }
         return response.reply?.trim()?.takeIf { response.success && it.isNotBlank() }
@@ -124,15 +130,15 @@ object GeminiService {
         platformApi: OpaclyPlatformApi?
     ): PricingSuggestion {
         val api = configured(platformApi)
-        if (!proxyBreaker.allowRequest()) throw AiFailure("AI service is cooling down. Try again shortly.")
+        if (!pricingBreaker.allowRequest()) throw AiFailure("AI service is cooling down. Try again shortly.")
         val body = try {
-            api.getPricingRecommendation(listingId).confirmed()
+            api.getPricingRecommendation(listingId).confirmed(pricingBreaker)
         } catch (c: CancellationException) {
             throw c
         } catch (e: AiFailure) {
             throw e
         } catch (e: Exception) {
-            proxyBreaker.recordFailure()
+            pricingBreaker.recordFailure()
             throw e
         }
         return PricingSuggestion.from(body, listingId)

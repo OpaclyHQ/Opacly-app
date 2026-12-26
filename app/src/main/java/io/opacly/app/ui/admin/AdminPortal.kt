@@ -63,10 +63,6 @@ fun AdminPortal(
     val backendHealth by viewModel.backendHealth.collectAsStateWithLifecycle()
     var pendingListingId by remember(profile.email) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(profile.email) {
-        viewModel.checkBackendHealth()
-    }
-
     Scaffold(
         containerColor = colors.canvasEditorial,
         topBar = {

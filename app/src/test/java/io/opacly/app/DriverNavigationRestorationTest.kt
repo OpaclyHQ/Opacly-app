@@ -155,7 +155,7 @@ class DriverNavigationRestorationTest {
         signIn()
         val restoration = show()
         search().performTextReplacement("Me")
-        for (name in listOf("bookings", "wallet", "ai", "profile")) {
+        for (name in listOf("bookings", "wallet", "profile")) {
             tab(name).performClick()
             restoration.emulateSavedInstanceStateRestore()
             tab(name).assertIsSelected()

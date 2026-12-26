@@ -62,12 +62,13 @@ class ResilienceAndTelemetryTest {
 
     @Test
     fun latencySnapshotComputesPercentiles() {
+        NetworkTelemetry.reset()
         for (ms in 1L..20L) {
             NetworkTelemetry.recordLatency(ms * 10L)
         }
         val snapshot = NetworkTelemetry.latencySnapshot()
-        assertTrue(snapshot.sampleCount >= 20)
-        assertTrue(snapshot.p95Ms >= snapshot.p50Ms)
-        assertTrue(snapshot.p50Ms > 0L)
+        assertEquals(20, snapshot.sampleCount)
+        assertEquals(100L, snapshot.p50Ms)
+        assertEquals(190L, snapshot.p95Ms)
     }
 }

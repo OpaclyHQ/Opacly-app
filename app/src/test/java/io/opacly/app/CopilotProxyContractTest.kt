@@ -45,7 +45,12 @@ class CopilotProxyContractTest {
         }.build()
     private val api = RetrofitClient.createPlatformService(origin.toString(), client)
 
+    @org.junit.Before fun resetBreakers() {
+        GeminiService.resetBreakers()
+    }
+
     @After fun shutdown() {
+        GeminiService.resetBreakers()
         client.dispatcher.executorService.shutdown()
     }
 

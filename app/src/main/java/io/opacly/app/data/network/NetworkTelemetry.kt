@@ -52,6 +52,13 @@ object NetworkTelemetry {
     }
 
     @Synchronized
+    internal fun reset() {
+        sampleCount = 0
+        writeIndex = 0
+        durationsMs.fill(0L)
+    }
+
+    @Synchronized
     fun latencySnapshot(): LatencySnapshot {
         if (sampleCount == 0) return LatencySnapshot(0, 0L, 0L)
         val snapshot = durationsMs.copyOf(sampleCount)

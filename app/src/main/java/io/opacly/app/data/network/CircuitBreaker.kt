@@ -57,4 +57,12 @@ class CircuitBreaker(
             openedAtMs = nowMs()
         }
     }
+
+    @Synchronized
+    internal fun reset() {
+        consecutiveFailures = 0
+        openedAtMs = 0L
+        halfOpenInFlight = false
+        state = State.CLOSED
+    }
 }
