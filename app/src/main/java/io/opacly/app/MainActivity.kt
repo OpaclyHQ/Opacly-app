@@ -8,12 +8,16 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -22,6 +26,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.opacly.app.data.security.AndroidBiometricVerifier
 import io.opacly.app.ui.AppNavigation
 import io.opacly.app.ui.ParkingViewModel
+import io.opacly.app.ui.SessionStatus
+import io.opacly.app.ui.components.LiquidGlassWelcomeOverlay
 import io.opacly.app.ui.theme.OpaclyAppTheme
 import io.opacly.app.ui.theme.OpaclyTheme
 import kotlinx.coroutines.launch
@@ -65,6 +71,11 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val isDarkMode by viewModel.isDarkMode.collectAsState()
+            val session by viewModel.sessionStatus.collectAsState()
+            val biometricState by viewModel.biometricState.collectAsState()
+            var splashDismissed by rememberSaveable { mutableStateOf(false) }
+            val isAppReady = session != SessionStatus.Restoring
+            val showWelcomeReveal = !splashDismissed && !biometricState.locked
 
             LaunchedEffect(isDarkMode) {
                 enableEdgeToEdge(
@@ -82,11 +93,19 @@ class MainActivity : FragmentActivity() {
             }
 
             OpaclyAppTheme(darkTheme = isDarkMode) {
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    containerColor = OpaclyTheme.colors.canvasEditorial
-                ) { innerPadding ->
-                    AppNavigation(viewModel, Modifier.padding(innerPadding))
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        containerColor = OpaclyTheme.colors.canvasEditorial
+                    ) { innerPadding ->
+                        AppNavigation(viewModel, Modifier.padding(innerPadding))
+                    }
+
+                    LiquidGlassWelcomeOverlay(
+                        isAppReady = isAppReady,
+                        visible = showWelcomeReveal,
+                        onDismissed = { splashDismissed = true }
+                    )
                 }
             }
         }

@@ -1028,3 +1028,11 @@
 
 ## 2026-12-26T16:15:00+05:30
 - Merged `origin/main` (`fb858c9`, PRs #26-#37) cleanly with local hardening commits; aligned `DriverPortal.kt` with webapp commit `fcdcd9e` (AI Chat/Copilot tab hidden from driver navigation while retaining backend-only proxy contract for dynamic pricing and existing regression tests).
+
+## [2026-12-28T22:24:52+05:30] Native Liquid Glass Logo Reveal Launch Welcome Overlay
+- **What Changed:**
+  - Added `app/src/main/java/io/opacly/app/ui/components/LiquidGlassLogoReveal.kt` porting the WebGL2 GLSL `#version 300 es` Liquid Glass Logo Reveal shader (superellipse rounded tile, Snell's-law refraction, 20-sample spectral dispersion, corner pull/focus, double bevel, sheen sweep, rotating rim light, halo/shadow/ripple), pure-Kotlin TinySDF 2D Euclidean distance transform (`512x512` `R16F` texture), and spring timeline natively to Android OpenGL ES 3.0 (`GLSurfaceView`) + Jetpack Compose with zero new dependencies.
+  - Rasterizes the OPACLY architectural parking-bay emblem (`OpaclyLogo.kt` geometry) and aligns presets with Light (`#FAF8F2` / `#4D3280`) and Dark (`#0A0912` / `#DCF734`) theme tokens, plus reduced-motion and non-GLES3 Compose fallback.
+  - Wired `LiquidGlassWelcomeOverlay` edge-to-edge inside `MainActivity.kt` so it plays on cold launch while `ParkingViewModel` initializes underneath, persists dismissal across rotation via `rememberSaveable`, clears immediately if biometric lock is active, supports tap-to-enter once `session != SessionStatus.Restoring`, and fades out into the loaded app.
+  - Added `app/src/test/java/io/opacly/app/LiquidGlassLogoRevealTest.kt` covering SDF generation, spring math, timeline states, palette tokens, and Compose overlay readiness gating.
+- **Unresolved:** Local `./gradlew assembleDebug testDebugUnitTest` could not be executed in this environment because no JDK (`java`/`JAVA_HOME`) or Android SDK is installed locally.

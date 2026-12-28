@@ -4,6 +4,19 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.5.1] - 2026-12-28
+
+### Summary
+Added a native OpenGL ES 3.0 Liquid Glass Logo Reveal launch welcome overlay that plays on cold start while the app initializes underneath, then fades cleanly into the verified portal or sign-in screen.
+
+### Added & Changed
+- Added `LiquidGlassLogoReveal.kt` porting the GLSL ES 3.00 optical pass (superellipse tile, Snell's-law refraction, 20-sample spectral dispersion, corner pull/focus, double bevel, sheen sweep, rotating rim light, halo/shadow/ripple), pure-Kotlin TinySDF (`512x512` `R16F`), and spring timeline using OPACLY's architectural parking-bay emblem and Light (`#FAF8F2` / `#4D3280`) / Dark (`#0A0912` / `#DCF734`) theme tokens.
+- Added reduced-motion handling (`ANIMATOR_DURATION_SCALE == 0f`) and a graceful Compose fallback when OpenGL ES 3.0 is unavailable.
+- Wired `LiquidGlassWelcomeOverlay` edge-to-edge in `MainActivity.kt` with `rememberSaveable` dismissal across rotation, biometric-lock bypass prevention, and tap-to-enter once `session != SessionStatus.Restoring`.
+- Added `LiquidGlassLogoRevealTest.kt` unit and Compose tests covering SDF generation, spring math, timeline states, palette presets, and readiness-gated dismissal.
+
+---
+
 ## [1.5.0] - 2026-12-26
 
 ### Summary
