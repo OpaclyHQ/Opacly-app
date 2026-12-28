@@ -6,8 +6,10 @@ The tables below outline which versions of this application are currently receiv
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.3.x   | :white_check_mark: |
-| 1.2.x   | :white_check_mark: |
+| 1.5.x   | :white_check_mark: |
+| 1.4.x   | :white_check_mark: |
+| 1.3.x   | :x:                |
+| 1.2.x   | :x:                |
 | 1.1.x   | :x:                |
 | < 1.1.0 | :x:                |
 
@@ -19,7 +21,7 @@ We take the security of this application seriously. If you believe you have disc
 
 Please do **NOT** open a public issue on GitHub for security vulnerabilities. Instead, report security issues through one of the following methods:
 
-1. **Email:** Send a detailed report to the maintainer's secure inbox (or the user email associated with the project profile: `opacly.main.1@gmail.com`).
+1. **Email:** Send a detailed report to the OPACLY security inbox (`opacly.main.1@gmail.com`) or use GitHub Private Vulnerability Reporting on this repository.
 2. **Encrypted Communication:** If the vulnerability is critical, you can request an encrypted PGP session or secure communication channel in your initial outreach.
 
 ### What to Include in Your Report

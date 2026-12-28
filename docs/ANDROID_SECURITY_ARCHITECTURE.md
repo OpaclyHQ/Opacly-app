@@ -35,7 +35,6 @@ Audited with `OpenSSL 4.1.0` (`openssl s_client -showcerts -servername <domain> 
 | Domain | Role in Workspace | Reachability | Protocol & Cipher | Key Exchange Group | CA Chain (Depth >= 1) | P-256 CA Risk |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `opacly.vercel.app` | Primary OPACLY API Gateway (`RetrofitClient.kt`, `.env.example`, proxying `/api/*` to `https://opacly.onrender.com`) | Reachable | `TLSv1.3` / `TLS_AES_128_GCM_SHA256` | `X25519MLKEM768` | Leaf `*.vercel.app` (`RSA 2048`); Depth 1: GTS `WR1` (`RSA 2048`); Depth 2: `GTS Root R1` (`RSA 4096`, cross-signed by `GlobalSign Root CA`) | **Compliant (0 P-256 CAs)** |
-| `generativelanguage.googleapis.com` | Gemini AI REST endpoint (`GeminiService.kt`) | Reachable | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Leaf ECDSA P-256 (`upload.video.google.com`); Depth 1: GTS `WR2` (`RSA 2048`); Depth 2: `GTS Root R1` (`RSA 4096`, cross-signed by `GlobalSign Root CA`) | **Compliant (0 P-256 CAs)** |
 | `photon.komoot.io` | Unauthenticated geocoding fallback (`GeocodingService.kt`, no cookies/auth headers) | Reachable | `TLSv1.2` / `AES128-GCM-SHA256` | None (no TLS 1.3 / no `X25519MLKEM768`) | Leaf `photon.lonvia.de` (`RSA 2048`); Depth 1: Let's Encrypt `YR1` (`RSA 2048`); Depth 2: `ISRG Root YR` (`RSA 4096`) | **Warning:** No TLS 1.3 or PQC key exchange; migrate behind `opacly.vercel.app` proxy to enforce `X25519MLKEM768` |
 | `opacly.onrender.com` | Direct Render + Neon backend origin behind `opacly.vercel.app` (last audited Dec 22, 2026) | Reachable | `TLSv1.3` / `TLS_AES_256_GCM_SHA384` | `X25519MLKEM768` | Depth 1: GTS `WE1` (`EC prime256v1`); Depth 2: `GTS Root R4` (`EC secp384r1`) | **Warning:** `WE1` intermediate uses P-256; mobile app routes through `opacly.vercel.app` |
 
@@ -49,7 +48,7 @@ Audited with `OpenSSL 4.1.0` (`openssl s_client -showcerts -servername <domain> 
 flowchart LR
     subgraph Android["Android Client (minSdk 24, targetSdk 36)"]
         App["OpaclyApplication.onCreate()\nSecurity.insertProviderAt(Conscrypt, 1)"]
-        Net["RetrofitClient & GeminiService\nOkHttp 4.12 + STRICT_TLS_1_3_SPEC"]
+        Net["RetrofitClient\nOkHttp 4.12 + STRICT_TLS_1_3_SPEC"]
         NSC["res/xml/network_security_config.xml\ncleartextTrafficPermitted=false + CT=true"]
         KS["AndroidKeyStore\nSecureStorage (AES-256-GCM)\nCryptoAgileKeyManager (ML-DSA-65 -> ECDSA P-384)"]
         App --> Net
@@ -63,12 +62,10 @@ flowchart LR
 
     subgraph Edge["CDN / Edge & Backend APIs"]
         Backend["OPACLY API Gateway (opacly.vercel.app)\nGTS WR1 / GTS Root R1 (0 P-256 CAs)"]
-        Gemini["Google Gemini API\nGTS WR2 / GTS Root R1 (0 P-256 CAs)"]
     end
 
     Net --> TLS
     TLS --> Backend
-    TLS --> Gemini
 ```
 
 ---
@@ -86,8 +83,8 @@ flowchart LR
   - Installs bundled Conscrypt at security provider priority `1` (idempotent).
   - Preserves Android's `AndroidNSSP` `X509TrustManager` so `network_security_config.xml` rules remain active alongside Conscrypt's `SSLContext`.
   - Defines `STRICT_TLS_1_3_SPEC` (`TlsVersion.TLS_1_3` only; `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256`).
-- [RetrofitClient.kt](../app/src/main/java/io/opacly/app/data/network/RetrofitClient.kt): Routes backend traffic through `TlsSecurityConfig.newSecureOkHttpClientBuilder(...)` and restricts `HttpLoggingInterceptor` to `NONE` in release builds (`BASIC` with `Authorization`/`Cookie` header redaction in debug).
-- [GeminiService.kt](../app/src/main/java/io/opacly/app/data/GeminiService.kt): Uses `TlsSecurityConfig.createSecureOkHttpClient(...)` for Gemini REST calls.
+- [RetrofitClient.kt](../app/src/main/java/io/opacly/app/data/network/RetrofitClient.kt): Routes backend traffic through `TlsSecurityConfig.newSecureOkHttpClientBuilder(...)`, disables redirects, enforces origin locking, strips `Authorization` on endpoints without `@RequiresSession`, and sets `Cache-Control: no-store` on outgoing `GET` requests.
+- [GeminiService.kt](../app/src/main/java/io/opacly/app/data/GeminiService.kt): Server-proxied pricing recommendation validator (`PricingRecommendationService`); direct client-side Gemini API calls have been removed.
 
 ### Network Security Configuration & Manifest
 - [app/src/main/res/xml/network_security_config.xml](../app/src/main/res/xml/network_security_config.xml): Globally enforces `cleartextTrafficPermitted="false"`, enables `<certificateTransparency enabled="true" />`, trusts system roots, omits static P-256 pins, and limits `<debug-overrides>` user CAs to debuggable builds.
@@ -98,7 +95,7 @@ flowchart LR
 - [SecureStorage.kt](../app/src/main/java/io/opacly/app/data/security/SecureStorage.kt): Explicitly sets `KEY_SIZE_BITS = 256` (`AES/GCM/NoPadding`, `setRandomizedEncryptionRequired(true)`, 128-bit GCM auth tag) on `AndroidKeyStore`.
 - [CryptoAgileKeyManager.kt](../app/src/main/java/io/opacly/app/data/security/CryptoAgileKeyManager.kt): Crypto-agile `AndroidKeyStore` asymmetric signing helper preferring hardware-backed `ML-DSA` (`ML-DSA-65`) where supported, with automatic fallback to `ECDSA P-384` (`secp384r1`, `SHA384withECDSA`). Both RSA (including RSA-2048/3072) and ECDSA P-256 are explicitly excluded.
 - [ParkingRepository.kt](../app/src/main/java/io/opacly/app/data/ParkingRepository.kt): Generates entry and exit gate OTP codes with `java.security.SecureRandom`.
-- [DriverWalletAndAi.kt](../app/src/main/java/io/opacly/app/ui/driver/DriverWalletAndAi.kt): Restricts external payment redirect intents to `https` and `upi` schemes with a non-blank host.
+- [DriverWalletScreen.kt](../app/src/main/java/io/opacly/app/ui/driver/DriverWalletScreen.kt): Restricts external payment redirect intents to `https` and `upi` schemes with a non-blank host.
 
 ### Automated Verification & CI Guardrails
 - [TlsPqcSecurityTest.kt](../app/src/test/java/io/opacly/app/TlsPqcSecurityTest.kt): Robolectric unit tests verifying Conscrypt priority-1 installation, strict TLS 1.3 `ConnectionSpec` and cleartext rejection, release `network_security_config.xml` policy, and AES-256 / PQC key-tier policies.
@@ -117,7 +114,7 @@ flowchart LR
    ```
 2. **Backend TLS 1.3 & PQC Endpoint Audit** (requires OpenSSL >= 3.5.0):
    ```bash
-   ./scripts/verify-api-pqc-tls.sh opacly.vercel.app generativelanguage.googleapis.com
+   ./scripts/verify-api-pqc-tls.sh opacly.vercel.app
    ```
    When a custom production API domain is later attached to Cloudflare/edge TLS, pass it as an argument or set `TARGET_API_DOMAINS` in GitHub Actions repository variables.
 

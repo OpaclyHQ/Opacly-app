@@ -1036,3 +1036,22 @@
   - Wired `LiquidGlassWelcomeOverlay` edge-to-edge inside `MainActivity.kt` so it plays on cold launch while `ParkingViewModel` initializes underneath, persists dismissal across rotation via `rememberSaveable`, clears immediately if biometric lock is active, supports tap-to-enter once `session != SessionStatus.Restoring`, and fades out into the loaded app.
   - Added `app/src/test/java/io/opacly/app/LiquidGlassLogoRevealTest.kt` covering SDF generation, spring math, timeline states, palette tokens, and Compose overlay readiness gating.
 - **Unresolved:** Local `./gradlew assembleDebug testDebugUnitTest` could not be executed in this environment because no JDK (`java`/`JAVA_HOME`) or Android SDK is installed locally.
+
+## [2026-12-28T23:12:57+05:30] F-Droid Prep & Latest Website Features Parity (v1.5.2)
+- **What Changed:**
+  - **F-Droid Packaging:** Added `dependenciesInfo { includeInApk = false; includeInBundle = false }` and bumped `versionCode = 10` / `versionName = "1.5.2"` in `app/build.gradle.kts`; added `fastlane/metadata/android/en-US/` (`title.txt`, `short_description.txt`, `full_description.txt`, `changelogs/9.txt`, `changelogs/10.txt`, `images/icon.png` 512x512); added `docs/fdroid/io.opacly.app.yml` and `docs/FDROID_RELEASE_GUIDE.md` documenting the two official F-Droid blockers (`LICENSE.md` Proprietary license + Mappls/Firebase/Play Services Location SDKs) and self-hosted F-Droid / Obtainium alternatives.
+  - **Website Feature Port (`d:\opacly` `8952f21`, `1b7518f`, `32d4388`, `1a073af`):** Added `ParkingReceiptDialog.kt` wired to every `BookingCard` in `DriverBookingsScreen.kt`; added validated one-tap coordinate copy + Google Maps directions actions in `FacilityDetails.kt`; added WhatsApp Channel + Instagram (`@opacly.india`) + LinkedIn card in `DriverProfileScreen.kt`; added `WebsiteParityFeaturesTest.kt`.
+- **Unresolved:** Official F-Droid (`f-droid/fdroiddata`) submission requires switching `LICENSE.md` to an OSI-approved license and isolating proprietary SDKs (`mappls`, `firebase`, `play-services-location`) into a separate flavor. Local Gradle tests require a JDK/SDK (verified via GitHub Actions CI when pushed).
+
+## [2026-12-28T23:16:10+05:30] Pre-Public Security & Sensitive Data Audit
+- **What Changed:**
+  - Ran full filename and content secret scans across tracked files and all Git history: zero API keys, tokens, private keys, JWTs, DB URIs, `.env` files, keystores, or proprietary `.a.olf`/`.conf` blobs exist anywhere in tracked files or commit history.
+  - Hardened `.gitignore` with `.env.*` (`!.env.example`), `*.jks`/`*.keystore`/`*.p12`/`*.pfx`/`*.pem`/`*.key`, Firebase/service-account JSON patterns, SQLite DB files, logs, `app/release/`, and Fastlane report outputs.
+  - Replaced personal email in `SECURITY.md` and `RELEASE_NOTES.md` with `opacly.main.1@gmail.com`, updated `SECURITY.md` supported versions to `1.5.x` / `1.4.x`, and updated `seed_accounts.py` to read `SEED_ADMIN_EMAIL` from environment.
+- **Note:** The older personal email remains in historical Git commits from `v1.3.2` unless history is rewritten before making the repository public.
+
+## [2026-12-28T23:22:06+05:30] Documentation, README & LICENSE Overhaul for Public Release (v1.5.2)
+- **What Changed:**
+  - Rewrote `README.md` to accurately reflect `v1.5.2` (removed stale v1.0-beta badge, removed deleted Gemini AI chat/API key instructions, updated Editorial/Liquid Glass design tokens, added Liquid Glass welcome reveal, thermal receipts, directions, social channels, security architecture, F-Droid/Obtainium distribution, and documentation index).
+  - Updated `ARCHITECTURE.md` and `docs/ANDROID_SECURITY_ARCHITECTURE.md` to remove stale direct-Gemini / `DriverWalletAndAi.kt` references and document Room schema v7, `CircuitBreaker`, `NetworkTelemetry`, `LiquidGlassLogoReveal`, `ParkingReceiptDialog`, and `FacilityDetails`.
+  - Strengthened `LICENSE.md` Section 5 with explicit Public Repository Visibility, Third-Party Open-Source Attribution (`THIRD_PARTY_NOTICES.md` & MIT port credit), and F-Droid Licensing Status clauses while preserving OPACLY's copyright and proprietary terms intact.

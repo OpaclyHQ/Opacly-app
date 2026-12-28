@@ -31,6 +31,21 @@ OPACLY utilizes the following third-party dependencies. All packages are used un
 | **Python JOSE** | MIT | Cryptographic JWT Handlers | https://github.com/mpdavis/python-jose |
 | **Passlib (Bcrypt)** | BSD | Enterprise-Grade Password Hashing | https://passlib.readthedocs.io |
 
+### Android Client Dependencies (`io.opacly.app`)
+
+| Library / Asset Name | License Type | Primary Purpose | Home Page / Repository |
+| :--- | :--- | :--- | :--- |
+| **Kotlin & Kotlinx Coroutines** | Apache-2.0 | Language & Async Concurrency | https://kotlinlang.org |
+| **AndroidX Jetpack Compose / Material 3** | Apache-2.0 | Declarative UI Framework | https://developer.android.com/compose |
+| **AndroidX Room / Lifecycle / Navigation / Biometric / CameraX** | Apache-2.0 | Persistence, Lifecycle, Auth, Camera | https://developer.android.com/jetpack |
+| **Retrofit & OkHttp & Moshi** | Apache-2.0 | Networking & JSON Serialization | https://square.github.io/okhttp/ |
+| **Conscrypt (`2.10.0`)** | Apache-2.0 | TLS 1.3 & Hybrid PQC (`X25519MLKEM768`) | https://github.com/google/conscrypt |
+| **ZXing Core (`3.5.3`)** | Apache-2.0 | QR Code Decoding | https://github.com/zxing/zxing |
+| **Coil Compose** | Apache-2.0 | Image Loading | https://coil-kt.github.io/coil/ |
+| **glass-icon-reveal** *(shader/timeline port)* | MIT | Liquid Glass Logo Reveal GLSL/Spring Logic | https://github.com/zanwei/glass-icon-reveal |
+| **Mappls Android SDK** | Proprietary (Mappls Terms) | Interactive Map & SDK Integration | https://www.mappls.com |
+| **Google Play Services Location / Firebase App Check** | Proprietary (Google Terms) | Location & App Check | https://developers.google.com/android |
+
 ---
 
 ## 📜 Full License Texts (Attributions)

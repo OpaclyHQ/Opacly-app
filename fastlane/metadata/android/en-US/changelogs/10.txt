@@ -1,0 +1,4 @@
+- Added interactive thermal-style parking receipt dialog with reference copy and sharing on every booking card.
+- Added one-tap Copy Coords and Google Maps Directions actions in facility details.
+- Added WhatsApp Channel, Instagram (@opacly.india), and LinkedIn under Community & Channels in Profile.
+- Added F-Droid Fastlane metadata and disabled Play dependency metadata block in APK/bundle builds.

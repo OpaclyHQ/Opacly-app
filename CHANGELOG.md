@@ -4,6 +4,24 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.5.2] - 2026-12-28
+
+### Summary
+Added F-Droid Fastlane metadata, disabled the Play dependency block in APK/bundle builds, added an F-Droid release guide and YAML recipe template, and ported the latest `d:\opacly` website features (thermal parking receipt, one-tap copy coordinates/directions, and WhatsApp/Instagram/LinkedIn social channels) to Android.
+
+### Added & Changed
+- **F-Droid Readiness:**
+  - Added `dependenciesInfo { includeInApk = false; includeInBundle = false }` in `app/build.gradle.kts` (`versionCode = 10`, `versionName = "1.5.2"`).
+  - Added `fastlane/metadata/android/en-US/` (`title.txt`, `short_description.txt`, `full_description.txt`, `changelogs/9.txt`, `changelogs/10.txt`, `images/icon.png` 512x512).
+  - Added `docs/fdroid/io.opacly.app.yml` and `docs/FDROID_RELEASE_GUIDE.md` documenting official F-Droid requirements, current license/proprietary SDK blockers, self-hosted F-Droid repository setup, and Obtainium support.
+- **Website Parity (`d:\opacly` `8952f21`, `1b7518f`, `32d4388`, `1a073af`):**
+  - Added `ParkingReceiptDialog.kt` (thermal-paper serrated receipt dialog with animated feed reveal, reference copy, and `ACTION_SEND` sharing using real booking data only) and wired a `View Receipt` button on `BookingCard` in `DriverBookingsScreen.kt`.
+  - Added one-tap `Copy Coords` and `Directions` (strictly validated finite non-zero coordinates opening Google Maps directions) in `FacilityDetails.kt`.
+  - Upgraded Profile's LinkedIn button into a **Community & Channels** card in `DriverProfileScreen.kt` with WhatsApp Channel, Instagram (`@opacly.india`), and LinkedIn.
+  - Added `WebsiteParityFeaturesTest.kt`.
+
+---
+
 ## [1.5.1] - 2026-12-28
 
 ### Summary

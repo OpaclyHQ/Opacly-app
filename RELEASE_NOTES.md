@@ -312,7 +312,7 @@ This version (Version 1.3.2) introduces the official repository security guideli
 ### 🔒 Repository Security Policy (`SECURITY.md`)
 Created our secure vulnerability disclosure and support system:
 * **Active Support Registry**: Declared active support windows for versions 1.2.x and 1.3.x.
-* **Reporting Protocol**: Outlined simple directions for researchers to securely report potential issues directly to our secure inbox (`opacly.main.1@gmail.com`), committing to a 48-hour response and 5-day triage SLA.
+* **Reporting Protocol**: Outlined simple directions for researchers to securely report potential issues directly to our security inbox (`opacly.main.1@gmail.com`), committing to a 48-hour response and 5-day triage SLA.
 
 ---
 

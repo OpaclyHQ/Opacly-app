@@ -4,6 +4,7 @@ Opacly Core Database Seeding Script.
 Generates the exact four authorized system and demo accounts in the server database.
 
 Usage:
+  export SEED_ADMIN_EMAIL="admin@example.com"
   export SEED_ADMIN_PASSWORD="super-secret-admin-pass"
   export SEED_DEMO_ADMIN_PASSWORD="demo-admin-pass"
   export SEED_DEMO_CUSTOMER_PASSWORD="demo-customer-pass"
@@ -21,7 +22,7 @@ import sys
 # Four Required Accounts definitions
 ACCOUNTS_TO_SEED = [
     {
-        "email": "opacly.main.1@gmail.com",
+        "email": os.getenv("SEED_ADMIN_EMAIL", "admin@example.com"),
         "name": "Primary Administrator",
         "role": "ADMIN",
         "env_var": "SEED_ADMIN_PASSWORD",

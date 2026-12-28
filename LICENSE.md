@@ -54,10 +54,12 @@ Except as explicitly authorized in a prior, separate, written agreement signed b
 
 5. PERMITTED USE
 5.1. Unless explicitly authorized in writing by OPACLY:
-  - Access to the Software is limited strictly to authorized viewing within approved staging environments.
-  - No copying, downloading, modifying, or redistributing is allowed.
+  - Public visibility of this repository is granted solely for inspection, security review, and authorized evaluation. It does not constitute an open-source license grant or waiver of any rights under Sections 1 through 4.
+  - No copying, downloading for redistribution, modifying, or redistributing is allowed.
   - No commercial, educational, or experimental distribution is permitted.
   - No reuse of assets, prompts, architecture, or design motifs is allowed.
+5.2. Third-Party Open-Source Components: Open-source libraries and shader ports (including `zanwei/glass-icon-reveal` under the MIT License) included or adapted in this Software remain governed by their respective licenses. See `docs/legal/THIRD_PARTY_NOTICES.md` for full attributions.
+5.3. App Store & F-Droid Distribution Note: Official F-Droid repository inclusion requires a separate OSI-approved open-source license grant executed in writing by OPACLY. Self-hosted distribution and official GitHub Release downloads remain governed exclusively by OPACLY.
 
 6. DISCLAIMER OF WARRANTIES AND LIMITATION OF LIABILITY
 6.1. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.

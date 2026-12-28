@@ -380,20 +380,56 @@ fun DriverProfileScreen(
             }
         }
 
-        GlassButton(
-            text = "Follow OPACLY on LinkedIn",
-            onClick = {
-                try {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.linkedin.com/company/opacly/"))
-                    context.startActivity(intent)
-                } catch (e: Exception) {
-                    Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Community & Channels",
+                fontFamily = GeistFontFamily,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            val channels = listOf(
+                Triple("WhatsApp Channel", "https://whatsapp.com/channel/0029VbCaXxEH5JM7DYf1YF0l", "whatsapp_button_profile"),
+                Triple("Instagram (@opacly.india)", "https://www.instagram.com/opacly.india", "instagram_button_profile"),
+                Triple("LinkedIn (OPACLY)", "https://www.linkedin.com/company/opacly/", "linkedin_button_profile")
+            )
+            channels.forEachIndexed { index, (title, url, tag) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(tag)
+                        .clickable {
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary
+                    )
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "Open $title",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
-            },
-            isOutlined = true,
-            testTag = "linkedin_button_profile",
-            modifier = Modifier.fillMaxWidth()
-        )
+                if (index < channels.lastIndex) {
+                    HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
+                }
+            }
+        }
 
         Button(
             onClick = { viewModel.logOut { onLogOut() } },

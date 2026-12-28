@@ -1,0 +1,102 @@
+package io.opacly.app
+
+import android.app.Application
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import io.opacly.app.data.Booking
+import io.opacly.app.ui.components.ParkingReceiptDialog
+import io.opacly.app.ui.components.formatParkingReceiptText
+import io.opacly.app.ui.driver.formatDisplayCoordinates
+import io.opacly.app.ui.driver.googleMapsDirectionsUrl
+import io.opacly.app.ui.driver.hasValidCoordinates
+import io.opacly.app.ui.theme.OpaclyAppTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class WebsiteParityFeaturesTest {
+    @get:Rule val compose = createComposeRule()
+
+    private fun sampleBooking(vehicleNo: String = "DL01AB1234", serverId: Long? = 42L) = Booking(
+        id = 7L,
+        parkingId = "10",
+        parkingName = "Metro Bay",
+        vehicleNo = vehicleNo,
+        fromTime = "10:00",
+        toTime = "12:00",
+        amount = 120.0,
+        status = "ACTIVE",
+        isEscrow = true,
+        dateStr = "2026-12-28",
+        accountId = "driver@example.test",
+        serverId = serverId,
+        paymentStatus = "paid"
+    )
+
+    @Test
+    fun coordinateValidationRejectsZeroNaNAndOutOfRange() {
+        assertFalse(hasValidCoordinates(0.0, 0.0))
+        assertFalse(hasValidCoordinates(Double.NaN, 77.2))
+        assertFalse(hasValidCoordinates(28.6, Double.POSITIVE_INFINITY))
+        assertFalse(hasValidCoordinates(95.0, 77.2))
+        assertFalse(hasValidCoordinates(28.6, 190.0))
+        assertTrue(hasValidCoordinates(28.6139, 77.2090))
+
+        assertNull(googleMapsDirectionsUrl(0.0, 0.0))
+        assertEquals(
+            "https://www.google.com/maps/dir/?api=1&destination=28.613900,77.209000",
+            googleMapsDirectionsUrl(28.6139, 77.2090)
+        )
+        assertEquals("28.6139° N, 77.2090° E", formatDisplayCoordinates(28.6139, 77.2090))
+        assertEquals("33.8688° S, 151.2093° E", formatDisplayCoordinates(-33.8688, 151.2093))
+    }
+
+    @Test
+    fun receiptTextFormatsRealBookingFieldsAndEmptyVehicleFallback() {
+        val text = formatParkingReceiptText(
+            booking = sampleBooking(vehicleNo = ""),
+            listingName = "Metro Bay",
+            listingAddress = "Connaught Place",
+            escrowLabel = "ESCROW LOCKED"
+        )
+        assertTrue(text.contains("Facility: Metro Bay"))
+        assertTrue(text.contains("Address: Connaught Place"))
+        assertTrue(text.contains("Reference: Booking #42"))
+        assertTrue(text.contains("Vehicle: No vehicle added"))
+        assertTrue(text.contains("Escrow: ESCROW LOCKED"))
+        assertTrue(text.contains("Total: ₹120.00"))
+    }
+
+    @Test
+    fun receiptDialogRendersBookingSummaryAndActions() {
+        compose.setContent {
+            OpaclyAppTheme(darkTheme = false) {
+                ParkingReceiptDialog(
+                    booking = sampleBooking(),
+                    listingName = "Metro Bay",
+                    listingAddress = "Connaught Place",
+                    escrowLabel = "ESCROW LOCKED",
+                    onDismiss = {}
+                )
+            }
+        }
+
+        compose.onNodeWithTag("parking_receipt_dialog").assertIsDisplayed()
+        compose.onNodeWithText("OPACLY RECEIPT").assertIsDisplayed()
+        compose.onNodeWithText("Metro Bay").assertIsDisplayed()
+        compose.onNodeWithText("#42").assertIsDisplayed()
+        compose.onNodeWithText("₹120.00").assertIsDisplayed()
+        compose.onNodeWithTag("receipt_copy_ref_button").assertIsDisplayed()
+        compose.onNodeWithTag("receipt_share_button").assertIsDisplayed()
+    }
+}

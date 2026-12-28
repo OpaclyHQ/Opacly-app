@@ -1,0 +1,11 @@
+OPACLY is a smart parking platform built for urban drivers and parking operators.
+
+Features:
+- Explore nearby parking bays with live slot availability, distance labels, one-tap coordinate copying, and turn-by-turn directions.
+- Book parking spaces with transparent INR pricing and server-confirmed escrow tracking.
+- Fast gate verification using built-in CameraX QR scanning for entry and exit.
+- Printable-style thermal parking receipt view with booking reference copy and sharing.
+- Manage your saved vehicle garage (Car, SUV, Bike) and view real-time wallet ledger transactions.
+- Optional biometric lock, TLS 1.3 security, privacy controls, and full Light and Dark themes.
+- Native OpenGL ES 3.0 Liquid Glass launch welcome reveal with reduced-motion fallback.
+- Dedicated Operator and Admin portals for role-authorized accounts.

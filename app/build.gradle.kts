@@ -27,8 +27,8 @@ android {
     applicationId = "io.opacly.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.5.1"
+    versionCode = 10
+    versionName = "1.5.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -93,6 +93,11 @@ android {
     compose = true
     buildConfig = true
     resValues = true
+  }
+  dependenciesInfo {
+    // Strip Google Play's proprietary dependency metadata block for F-Droid / IzzyOnDroid compatibility.
+    includeInApk = false
+    includeInBundle = false
   }
   packaging {
     jniLibs {

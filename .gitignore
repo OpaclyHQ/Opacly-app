@@ -14,10 +14,43 @@
 .externalNativeBuild
 .cxx
 local.properties
+# Environment files (only .env.example is committed)
 .env
-debug.keystore
+.env.*
+!.env.example
 
-# Mappls Config files
+# Keystores, signing keys, and certificates
+debug.keystore
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+my-upload-key.jks
+
+# Cloud, Firebase, and API credentials
+google-services.json
+firebase-applet-config.json
+service-account*.json
+*credentials*.json
+
+# Mappls proprietary config files
 *.a.conf
 *.a.olf
+
+# Local databases, build outputs, logs, and Fastlane artifacts
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+*.hprof
+app/release/
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/test_output/
+.vscode/
+Thumbs.db
 

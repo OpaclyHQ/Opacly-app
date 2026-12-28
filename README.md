@@ -1,162 +1,147 @@
-# OPACLY: AI-Powered Smart Parking Ecosystem
+# OPACLY for Android
 
-[![Android Release Pipeline](https://github.com/OpaclyHQ/Opacly-app/actions/workflows/android.yml/badge.svg)](https://github.com/OpaclyHQ/Opacly-app/actions/workflows/android.yml) [![Latest Release](https://img.shields.io/badge/release-v1.0--beta-blue)](https://github.com/OpaclyHQ/Opacly-app/releases) [![License](https://img.shields.io/badge/license-Proprietary-red)](LICENSE.md) ![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white) ![Min SDK](https://img.shields.io/badge/minSdk-24-blue) ![Target SDK](https://img.shields.io/badge/targetSdk-36-blue) ![Kotlin](https://img.shields.io/badge/kotlin-2.1.0-7F52FF?logo=kotlin&logoColor=white) ![Last Commit](https://img.shields.io/badge/last--commit-active-blue)
+[![Android Release Pipeline](https://github.com/OpaclyHQ/Opacly-app/actions/workflows/android.yml/badge.svg)](https://github.com/OpaclyHQ/Opacly-app/actions/workflows/android.yml)
+[![Android TLS 1.3 & PQC Audit](https://github.com/OpaclyHQ/Opacly-app/actions/workflows/android-tls-pqc-audit.yml/badge.svg)](https://github.com/OpaclyHQ/Opacly-app/actions/workflows/android-tls-pqc-audit.yml)
+[![Latest Release](https://img.shields.io/badge/release-v1.5.2-4D3280)](https://github.com/OpaclyHQ/Opacly-app/releases/latest)
+[![License](https://img.shields.io/badge/license-Proprietary-B91C1C)](LICENSE.md)
+![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)
+![Min SDK](https://img.shields.io/badge/minSdk-24-0D9488)
+![Target SDK](https://img.shields.io/badge/targetSdk-36-0D9488)
+![Kotlin](https://img.shields.io/badge/kotlin-2.1.0-7F52FF?logo=kotlin&logoColor=white)
+![Compose](https://img.shields.io/badge/Jetpack%20Compose-2024.09.00-4285F4?logo=jetpackcompose&logoColor=white)
 
-OPACLY is a production-grade, offline-first Android application designed to modernize urban parking navigation, reservation management, and automated escrow-driven space booking. Built entirely with **Kotlin**, **Jetpack Compose**, and **Material Design 3**, OPACLY leverages advanced **Google Gemini APIs** to deliver low-latency parking support, search/map grounding, and high-thinking logistical assistance.
-
----
-
-## 🚀 Key Architectural & Functional Highlights
-
-OPACLY delivers a complete ecosystem divided across three key real-world user roles: **Drivers**, **Parking Space Owners**, and **System Administrators**.
-
-### 1. Multi-Role Ecosystem
-* **Driver Portal:**
-  * **Interactive Map Exploration:** Browse registered parking slots, see dynamic AI-estimated rates, and check live availability status.
-  * **Secure Escrow Booking:** Lock parking reservations with local escrow payment verification. Generates dual-sided entry and exit cryptographic OTPs for secure gate authorization.
-  * **Driver Wallet:** Safe local transaction register for adding money, monitoring active escrow holds, and checking transaction histories.
-  * **Driver AI Assistant:** Interactive chat powered by multiple specialized Gemini LLM routing configurations (Low-Latency, High-Thinking, Map Grounding).
-  * **Security Settings:** Instant biometric lock control and offline notification feed logs.
-* **Owner Portal:**
-  * **Smart Asset Dashboard:** Add, edit, or remove parking listings directly from the field.
-  * **Dynamic AI Pricing Engine:** Enable automated price updates that respond to spot density and peak utilization.
-  * **Real-time Metrics:** Overview of aggregate earnings, average slot occupancy rates, and active check-ins.
-* **Admin Portal:**
-  * **Global Auditing:** View system-wide transaction histories, verify security metrics, and modify platform settings.
-  * **Listing Censorship:** Manage or prune listings violating safety and usage guidelines.
-
-### 2. Sophisticated Gemini API Integration
-The app implements robust REST-level integration with the official Google Generative AI endpoints, supporting:
-* **Low-Latency Chat (`gemini-3.1-flash-lite-preview`):** Fast, conversational responses for quick queries.
-* **High-Thinking Mode (`gemini-3.1-pro-preview`):** Advanced logical reasoning utilizing the model's inner **Thinking Process** (`thinkingLevel = HIGH`) rendered inline in the UI.
-* **Maps/Search Grounding (`gemini-3.5-flash`):** Uses Google Maps & Google Search grounding tools to provide real-time location-aware assistance.
+**OPACLY** is a native Kotlin and Jetpack Compose Android application for urban smart parking: live slot discovery, escrow-protected INR bookings, CameraX QR gate verification, thermal-style receipts, and multi-role operations for **Drivers**, **Parking Operators**, and **Administrators**.
 
 ---
 
-## 📂 Project Structure & Package Organization
+## Highlights
 
-The codebase complies strictly with **Clean Architecture** principles and the standard **MVVM (Model-View-ViewModel)** design pattern.
+- **Native Liquid Glass Launch Reveal:** Single-pass OpenGL ES 3.0 fragment shader (`LiquidGlassLogoReveal.kt`) using a pure-Kotlin TinySDF `512×512` `R16F` field of the OPACLY architectural bay emblem, Snell's-law refraction, 20-sample spectral dispersion, sheen sweep, reduced-motion support, and Compose fallback.
+- **Role-Based Portals (Server-Verified):**
+  - **Driver Portal:** Explore map (Mappls SDK + free Photon geocoding fallback), one-tap **Copy Coords** & **Directions**, booking setup, authoritative bookings list with **View Receipt** thermal receipt modal (copy ref & share), INR wallet & UPI checkout status tracking, saved vehicle garage (with Snackbar undo), biometric lock, legal disclosures, and official community channels (WhatsApp Channel, Instagram `@opacly.india`, LinkedIn).
+  - **Operator Portal:** Facility listings, live availability, booking status tracking, revenue view, and server-backed dynamic pricing review (`PricingRecommendationService.kt`).
+  - **Admin Portal:** Feature-flag management, user governance, facility oversight, and system telemetry/latency view.
+- **CameraX + ZXing QR Gate Scanner:** Live frame analysis (`GateFrameAnalyzer.kt`, `GateCodeDecoder.kt`) with single-flight submission guards (`GateSubmissionGuard.kt`). Gate OTPs are never persisted in local SQLite cache.
+- **Authoritative Offline-First Sync:** Room schema v7 (`opacly_database`) with explicit migrations (`MIGRATION_3_4` through `MIGRATION_6_7`), atomic wallet/escrow ledger reconciliation in integer paise, `CircuitBreaker`, pure-Kotlin `NetworkTelemetry` (W3C `traceparent`, `X-Request-ID`, redacted JSON logs, rolling p50/p95 latency), and 60-second background cache renewal.
+- **Editorial & Liquid Glass Design System:**
+  - **Light Mode (Default):** `#FAF8F2` canvas, `#FFFFFF` surfaces, `#4D3280` brand purple, `#D5F329` chartreuse, `#0D9488` teal.
+  - **Dark Mode:** `#0A0912` / `#090B10` canvas, `#11151F` surfaces, `#6A44BF` purple, `#DCF734` chartreuse, `#10B981` emerald.
+  - **Typography:** `Geist` (headings & numerals), `Inter` (body & controls), `JetBrains Mono` (badges, IDs, plates, receipts).
+  - **Geometry:** Crisp architectural corners (`6.dp`–`14.dp`).
 
+---
+
+## Project Structure
+
+```text
+app/src/main/java/io/opacly/app/
+├── MainActivity.kt              # Edge-to-edge host, deep-link validation, Liquid Glass welcome overlay
+├── OpaclyApplication.kt         # Conscrypt provider setup & crash metadata handler
+├── data/
+│   ├── Database.kt              # Room v7 schema, entities, DAOs, migrations 3→7
+│   ├── ParkingRepository.kt     # Account-scoped offline cache & sync orchestration
+│   ├── BookingCache.kt / BookingSync.kt
+│   ├── FacilitySync.kt / VehicleSync.kt / NotificationSync.kt
+│   ├── WalletLedger.kt / WalletSync.kt
+│   ├── GeminiService.kt         # Server-proxied pricing recommendation validator (PricingRecommendationService)
+│   ├── network/                 # RetrofitClient, OpaclyApi, FacilityApi, TlsSecurityConfig,
+│   │                            # CircuitBreaker, NetworkTelemetry, GeocodingService, DeviceConnectivity
+│   └── security/                # SecureStorage (AES-256-GCM), CryptoAgileKeyManager,
+│                                # AndroidBiometricVerifier, BiometricGate, GateCodeDecoder, PasswordPolicy
+└── ui/
+    ├── ParkingViewModel.kt      # Immutable StateFlow engine & verified session lifecycle
+    ├── Screens.kt               # Biometric gate, feature-flag banner, AnimatedContent routing
+    ├── auth/WelcomeScreen.kt    # Sign in & registration with live password policy checklist
+    ├── components/              # GlassComponents, OpaclyLogo, LiquidGlassLogoReveal,
+    │                            # ParkingReceiptDialog, LegalDocuments
+    ├── driver/                  # DriverPortal, DriverExploreScreen, FacilityDetails,
+    │                            # BookingSetupScreen, DriverBookingsScreen, DriverWalletScreen, DriverProfileScreen
+    ├── owner/OwnerPortal.kt     # Operator workspace & pricing approval
+    ├── admin/AdminPortal.kt     # Admin controls & telemetry
+    ├── scanner/                 # CameraX preview, permission flow, ZXing decoder, guard
+    └── theme/                   # Color.kt, Type.kt, Spacing.kt, Theme.kt
 ```
-/app/src/main/java/io/opacly/app
-│
-├── MainActivity.kt           # Standard entry-point, initializes edge-to-edge UI & routes
-│
-├── data/                     # Data Layer (Entities, DAOs, Repositories, APIs)
-│   ├── Database.kt           # Room DB specification, Entities, and individual DAOs
-│   ├── GeminiService.kt      # OkHttp REST client for Gemini 3.1/3.5 models
-│   └── ParkingRepository.kt  # Repository pattern mapping Local DB with initial pre-population
-│
-└── ui/                       # Presentation Layer (ViewModels, Jetpack Compose UI)
-    ├── ParkingViewModel.kt   # Unified state management, network listener, and UI Actions
-    ├── Screens.kt            # Visual screens (Welcome, Map, Booking, Portals, Scanner, Chat)
-    └── theme/
-        ├── Color.kt          # Opacly Custom Theme Colors (OpaclyPrimary, Accent, etc.)
-        └── Theme.kt          # Material 3 Theme setup supporting Light/Dark schemes
-```
 
 ---
 
-## 💾 Local Persistence & Room DB Schema
+## Security Architecture
 
-OPACLY implements robust **Room Database** caching to secure persistent local state and guarantee offline functionality.
+OPACLY uses defense-in-depth transport, storage, and session controls:
 
-| Entity | Primary Key | Description |
-| :--- | :--- | :--- |
-| **`ParkingListing`** | `id` (String) | Details parking slot metadata, geographical coordinates, rates, and AI dynamic pricing states. |
-| **`Booking`** | `id` (Long, Auto) | Stores active and historic reservations, cryptographic OTPs, and escrow states. |
-| **`Vehicle`** | `licensePlate` (String)| Stores registered driver vehicle profiles and categories (SUV, Car, Bike). |
-| **`WalletTransaction`**| `id` (Long, Auto) | Detailed transaction ledger (Credit, Debit, Escrow Hold, Escrow Release). |
-| **`NotificationItem`** | `id` (Long, Auto) | Stores offline alerts, system push notifications, and transaction warnings. |
-| **`UserProfile`** | `email` (String) | User state caching wallet balances, biometric preferences, and active persona status. |
+- **TLS 1.3 & Hybrid PQC (`X25519MLKEM768`):** Bundles **Conscrypt `2.10.0`** at security provider priority `1` (`minSdk 24+`). `TlsSecurityConfig` enforces TLS 1.3 AEAD suites; `network_security_config.xml` disables cleartext traffic globally, enables Certificate Transparency (`API 36+`), and avoids static ECDSA P-256 pins ahead of the March 15, 2027 CA rotation deadline.
+- **Origin-Locked HTTP Client:** `RetrofitClient` disables redirects, validates the API origin, strips `Authorization` headers on endpoints without `@RequiresSession`, strips Retrofit invocation tags on auth endpoints, injects `Cache-Control: no-store` on `GET`, and attaches CSRF tokens when cookie-backed.
+- **Device Storage & Key Policy:** `SecureStorage` encrypts auth tokens with **AES-256-GCM** backed by `AndroidKeyStore`. `CryptoAgileKeyManager` restricts key generation to **ML-DSA-65** and **ECDSA P-384** (`secp384r1`). Cloud backup and device transfer rules (`backup_rules.xml`, `data_extraction_rules.xml`) exclude session preferences and SQLite databases.
+- **Build & Secret Hygiene:** The Secrets Gradle Plugin allows **only** `BACKEND_BASE_URL` into `BuildConfig`. Release signing reads exclusively from environment variables (`KEYSTORE_FILE`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`).
+- **Continuous Audits:** Verified by `TlsPqcSecurityTest` and weekly endpoint checks via `scripts/verify-api-pqc-tls.sh` ([android-tls-pqc-audit.yml](.github/workflows/android-tls-pqc-audit.yml)).
 
----
-
-## 🎨 Visual Identity & Material 3 Styling
-
-OPACLY adheres to modern Material Design 3 guidelines:
-* **Edge-to-Edge:** Native `enableEdgeToEdge()` integration with strict safety inset mappings on dynamic bottom nav bars and action sheets.
-* **Modern Geometry:** Incorporates elegant `CircleShape` buttons, high-contrast input components, and responsive cards (`RoundedCornerShape(28.dp)`).
-* **Tone & Contrast:** Uses modern color mappings:
-  * **Primary Deep Purples (`Color(0xFF211333)`)** combined with bright, modern neon secondary triggers for high visibility.
-  * Spacious negative spacing on screen boundaries for maximum scanning and professional structure.
+See **[Android Security Architecture](docs/ANDROID_SECURITY_ARCHITECTURE.md)** and **[SECURITY.md](SECURITY.md)** for full details and vulnerability reporting.
 
 ---
 
-## 🛠️ Build and Dependency Specifications
+## Setup & Building Locally
 
-Standard library and compiler configurations are maintained in `/gradle/libs.versions.toml` and `/app/build.gradle.kts`.
+**Prerequisites:** JDK 21, Android SDK 36 (minor 1), and the checked-in Gradle wrapper. Use `.\gradlew.bat` on Windows.
 
-### Core Dependencies:
-* **Jetpack Compose:** Fully declarative, type-safe navigation, and interactive UI component framework.
-* **Room Database:** High-performance local SQL caching layer.
-* **Coroutines & Flows:** Non-blocking reactive programming handling background database streams and REST operations smoothly.
-* **OkHttp3:** Solid HTTP stack powering raw JSON calls to Google Generative APIs.
-* **Robolectric and Compose:** Local JVM regression tests for portal navigation and UI state.
-
----
-
-## 🔑 Environment Configuration
-
-API keys are managed securely and must not be hardcoded in the codebase. OPACLY utilizes the **Secrets Gradle Plugin** to read environmental properties at compile time.
-
-### Configuration Steps:
-1. In your root project directory, copy the template environment file:
+1. **Copy environment template:**
    ```bash
    cp .env.example .env
    ```
-2. Open your new `.env` file and enter your official Gemini API Key:
+   `.env.example` contains only the public API gateway origin:
    ```env
-   GEMINI_API_KEY=AIzaSy...your_real_api_key_here...
+   BACKEND_BASE_URL=https://opacly.vercel.app/
    ```
-3. The keys will automatically map to `BuildConfig.GEMINI_API_KEY` when compilation is triggered.
+   *(No client-side AI, database, or private API keys belong in this app. Mappls `.a.olf` / `.a.conf` files are optional, gitignored, and proprietary.)*
+
+2. **Run JVM/Robolectric unit tests, instrumentation compile check, and Android Lint:**
+   ```bash
+   ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug
+   ```
+
+3. **Build Debug APK & run connected tests (with one API 24+ device/emulator attached):**
+   ```bash
+   ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+   ./gradlew :app:connectedDebugAndroidTest
+   ```
+
+4. **Build R8-minified Release APK (requires release keystore env vars or explicit test flag):**
+   ```bash
+   ./gradlew assembleRelease
+   ```
 
 ---
 
-## 🧪 Testing and Verification
+## Downloads, F-Droid & Distribution
 
-Use JDK 21, Android SDK 36.1, platform tools and the checked-in Gradle wrapper. Set `ANDROID_HOME` to the SDK directory. On Windows use `.\gradlew.bat` in place of `./gradlew`.
-
-- `app/src/test/java/io/opacly/app` contains JVM and Robolectric tests. `PortalWireTest` signs in through Compose, exercises the production Retrofit and Moshi adapters with in-memory OkHttp replies, and checks the verified session and Room rows. The feature contract suites, migration tests and navigation tests cover individual boundaries.
-- `app/src/androidTest/java/io/opacly/app` contains connected tests for Explore selection, generated QR frames and the biometric switch with a controlled verifier. These require an unlocked API 24+ device or emulator for execution. Compilation alone does not run them.
-
-Run the host checks without a device.
-
-```bash
-./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug
-```
-
-Debug packaging uses the standard Android debug key at `debug.keystore` in the repository root. Use a local debug keystore and keep it out of Git. CI generates an ephemeral key. With one test device visible in `adb devices`, run the following commands.
-
-```bash
-./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
-./gradlew :app:connectedDebugAndroidTest
-```
-
-PR verification runs the connected suite on an offline API 35 emulator. No backend account, provider keys, payment, camera feed or enrolled fingerprint is required. Check physical camera focus, low-light scanning, biometric enrollment changes and hardware-backed key invalidation on a real device separately.
+- **GitHub Releases:** Download the latest `app-release.apk` from [Releases](https://github.com/OpaclyHQ/Opacly-app/releases/latest) *(currently debug-signed for testing/sideloading until repository upload keystore secrets are configured)*.
+- **Obtainium:** Add `https://github.com/OpaclyHQ/Opacly-app` to auto-update from tagged releases.
+- **F-Droid:** Fastlane metadata (`fastlane/metadata/android/en-US/`), `dependenciesInfo` stripping (`app/build.gradle.kts`), and the recipe template ([docs/fdroid/io.opacly.app.yml](docs/fdroid/io.opacly.app.yml)) are ready. See **[F-Droid Release Guide](docs/FDROID_RELEASE_GUIDE.md)** for official `fdroiddata` blockers (license & proprietary SDKs) and self-hosted F-Droid repository setup.
 
 ---
 
-## 📋 Documentation, Change-logs, and Technical Architecture
+## Documentation Index
 
-To ensure high reliability, architectural transparency, and rapid onboarding, we maintain an updated suite of official project records:
-
-1. **[Architecture Overview (`/ARCHITECTURE.md`)](./ARCHITECTURE.md):** Conceptual guide detailing the Clean Architecture layout, data flows, database entity definitions, and OkHttp REST patterns.
-2. **[Engineering Log (`/ENGINEERING_LOG.md`)](./ENGINEERING_LOG.md):** Formal chronological record of code-level changes, refactor paths, bug resolutions, and technical milestones.
-3. **[Changelog (`/CHANGELOG.md`)](./CHANGELOG.md):** Append-only semantic history tracking user-facing enhancements, feature updates, and platform fixes.
-4. **[Release Notes (`/RELEASE_NOTES.md`)](./RELEASE_NOTES.md):** High-level operational summary describing the features, capabilities, and dependencies introduced in the newest release.
-5. **[Error Log (`/error-log.md`)](./error-log.md):** Register tracking all historic compile-time exceptions, Gradle build issues, and Android Lint failures along with their technical resolutions.
+| Document | Purpose |
+| :--- | :--- |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Clean Architecture / MVVM layout, Room v7 cache schema, and API contracts |
+| [docs/ANDROID_SECURITY_ARCHITECTURE.md](docs/ANDROID_SECURITY_ARCHITECTURE.md) | TLS 1.3, Conscrypt PQC, keystore policy, and audit results |
+| [SECURITY.md](SECURITY.md) | Supported versions and private vulnerability reporting |
+| [docs/FDROID_RELEASE_GUIDE.md](docs/FDROID_RELEASE_GUIDE.md) | Fastlane metadata, F-Droid blockers, self-hosted repo & Obtainium steps |
+| [CHANGELOG.md](CHANGELOG.md) | Append-only semantic release history |
+| [RELEASE_NOTES.md](RELEASE_NOTES.md) | Release summaries |
+| [docs/rules.md](docs/rules.md) | Android engineering, security, and privacy rules |
+| [docs/legal/](docs/legal/) | Privacy Policy, Terms, Refund Policy, DPDP Matrix, Third-Party Notices |
 
 ---
 
-## 🛡️ Security Architecture (Post-Quantum Cryptography & Modern TLS 1.3)
+## Channels
 
-OPACLY enforces a defense-in-depth transport and device-storage security architecture designed against Harvest-Now-Decrypt-Later (HNDL) adversaries and aligned with the **March 15, 2027** ECDSA P-256 CA distrust deadline:
+- **Website:** [opacly.vercel.app](https://opacly.vercel.app)
+- **WhatsApp Channel:** [Follow OPACLY on WhatsApp](https://whatsapp.com/channel/0029VbCaXxEH5JM7DYf1YF0l)
+- **Instagram:** [@opacly.india](https://www.instagram.com/opacly.india)
+- **LinkedIn:** [OPACLY on LinkedIn](https://www.linkedin.com/company/opacly/)
 
-- **Bundled Conscrypt (`2.10.0`) & Hybrid PQC (`X25519MLKEM768`):** Registered at security provider priority `1` in `OpaclyApplication` so all Android versions (`minSdk 24+`) negotiate **TLS 1.3** and `X25519MLKEM768` consistently.
-- **Strict TLS 1.3 & Network Security Config:** `RetrofitClient` and `GeminiService` enforce `STRICT_TLS_1_3_SPEC` (TLS 1.3 AEAD suites only), while `app/src/main/res/xml/network_security_config.xml` blocks cleartext globally, enables Certificate Transparency (`API 36+`), and avoids brittle static P-256 certificate pins.
-- **Crypto-Agile Local Keystore:** `SecureStorage` enforces **AES-256-GCM** backed by `AndroidKeyStore`, and `CryptoAgileKeyManager` prefers hardware-backed **ML-DSA-65** with fallback to **ECDSA P-384** (`secp384r1`), excluding RSA and ECDSA P-256.
-- **Automated Verification & CI:** Verified via `TlsPqcSecurityTest` and weekly endpoint audits (`scripts/verify-api-pqc-tls.sh` via `.github/workflows/android-tls-pqc-audit.yml`).
+---
 
-For full threat modeling, live endpoint audit results, Mermaid architecture diagrams, and troubleshooting, read **[Android Security Architecture (`docs/ANDROID_SECURITY_ARCHITECTURE.md`)](./docs/ANDROID_SECURITY_ARCHITECTURE.md)**.
+## License
 
+Copyright © 2026–Present **OPACLY**. All Rights Reserved. See [LICENSE.md](LICENSE.md) for full terms and [docs/legal/THIRD_PARTY_NOTICES.md](docs/legal/THIRD_PARTY_NOTICES.md) for open-source library attributions.

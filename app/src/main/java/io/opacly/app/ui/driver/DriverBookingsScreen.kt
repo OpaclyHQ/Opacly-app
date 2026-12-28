@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ConfirmationNumber
+import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +23,7 @@ import io.opacly.app.data.inrMinor
 import io.opacly.app.ui.ParkingViewModel
 import io.opacly.app.ui.components.GlassButton
 import io.opacly.app.ui.components.GlassCard
+import io.opacly.app.ui.components.ParkingReceiptDialog
 import io.opacly.app.ui.theme.*
 
 @Composable
@@ -124,11 +126,13 @@ fun DriverBookingsScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(bookings, key = { it.id }) { booking ->
-                    val listingName = listings.find { it.id == booking.parkingId }?.name
+                    val matchedListing = listings.find { it.id == booking.parkingId }
+                    val listingName = matchedListing?.name
                         ?: booking.parkingName.ifBlank { booking.parkingId }
                     BookingCard(
                         booking = booking,
                         listingName = listingName,
+                        listingAddress = matchedListing?.address,
                         viewModel = viewModel,
                         onScanEntry = { onScanEntry(booking) },
                         onScanExit = { onScanExit(booking) }
@@ -145,9 +149,11 @@ fun BookingCard(
     listingName: String,
     viewModel: ParkingViewModel,
     onScanEntry: () -> Unit,
-    onScanExit: () -> Unit
+    onScanExit: () -> Unit,
+    listingAddress: String? = null
 ) {
     val colors = OpaclyTheme.colors
+    var showReceipt by remember(booking.id) { mutableStateOf(false) }
     val serverId = booking.serverId?.takeIf { it > 0L }
     val paid = booking.paymentStatus.equals("paid", ignoreCase = true)
     val statusColor = when (booking.status) {
@@ -256,6 +262,39 @@ fun BookingCard(
                     )
                 }
             }
+        }
+
+        if (showReceipt) {
+            ParkingReceiptDialog(
+                booking = booking,
+                listingName = listingName,
+                listingAddress = listingAddress,
+                escrowLabel = escrowLabel,
+                onDismiss = { showReceipt = false }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        TextButton(
+            onClick = { showReceipt = true },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("booking_receipt_btn_${booking.id}")
+        ) {
+            Icon(
+                imageVector = Icons.Default.Receipt,
+                contentDescription = null,
+                tint = colors.interactiveDefault,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "View Receipt",
+                fontFamily = InterFontFamily,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.interactiveDefault
+            )
         }
 
         if (booking.status == "PENDING" || booking.status == "ACTIVE") {

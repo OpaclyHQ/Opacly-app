@@ -1,0 +1,1 @@
+Smart parking booking, QR gate access, and wallet escrow for drivers.
