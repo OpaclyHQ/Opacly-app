@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import io.opacly.app.data.Booking
 import io.opacly.app.ui.components.ParkingReceiptDialog
 import io.opacly.app.ui.components.formatParkingReceiptText
@@ -95,8 +96,8 @@ class WebsiteParityFeaturesTest {
         compose.onNodeWithText("OPACLY RECEIPT").assertIsDisplayed()
         compose.onNodeWithText("Metro Bay").assertIsDisplayed()
         compose.onNodeWithText("#42").assertIsDisplayed()
-        compose.onNodeWithText("₹120.00").assertIsDisplayed()
-        compose.onNodeWithTag("receipt_copy_ref_button").assertIsDisplayed()
-        compose.onNodeWithTag("receipt_share_button").assertIsDisplayed()
+        compose.onNodeWithText("₹120.00").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("receipt_copy_ref_button").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("receipt_share_button").performScrollTo().assertIsDisplayed()
     }
 }
