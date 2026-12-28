@@ -1,0 +1,2 @@
+- feat(ci): add automated test-gated push-to-release pipeline and upgrade README
+- ci(fdroid): add automated self-hosted F-Droid repository workflow and guide
