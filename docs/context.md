@@ -1060,3 +1060,9 @@
 - **What Changed:**
   - Added `.github/workflows/fdroid-repo.yml` to automatically download the latest GitHub Release APK, pull `fastlane/metadata/android/en-US/`, build a signed F-Droid repository index (`fdroidserver` + `index-v2.json` + landing page), and deploy to GitHub Pages when `FDROID_KEYSTORE_*` secrets are configured (otherwise uploads a dry-run preview artifact without deploying a rotating key).
   - Added `docs/fdroid/config.yml.example` and updated `docs/FDROID_RELEASE_GUIDE.md` §4 with exact one-time setup commands for Path B alongside the existing Path A checklist.
+
+## [2026-12-28T23:32:27+05:30] Professional README & Automated Push-to-Release Architecture
+- **What Changed:**
+  - Upgraded `README.md` with full CI/release/stack/social badges (dynamic latest release, downloads, stars, Kotlin/Compose/Room/GLES3/TLS 1.3+PQC), prominent Website (`opacly.vercel.app`), WhatsApp Channel, Instagram (`@opacly.india`), and LinkedIn links, distribution matrix, and Mermaid release-architecture diagram.
+  - Added `scripts/bump_version.py` (Conventional Commits SemVer + `versionCode` bumper updating `app/build.gradle.kts`, Fastlane changelog `<= 500` chars, and `CHANGELOG.md`).
+  - Added `.github/workflows/auto-release.yml` (test-gated on `:app:testDebugUnitTest :app:lintDebug`, loop-protected, commits/tags with `[skip ci]`, builds R8-minified APK with SHA-256 checksum, publishes GitHub Release marked Latest, and triggers `fdroid-repo.yml`).
