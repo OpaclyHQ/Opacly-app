@@ -1055,3 +1055,8 @@
   - Rewrote `README.md` to accurately reflect `v1.5.2` (removed stale v1.0-beta badge, removed deleted Gemini AI chat/API key instructions, updated Editorial/Liquid Glass design tokens, added Liquid Glass welcome reveal, thermal receipts, directions, social channels, security architecture, F-Droid/Obtainium distribution, and documentation index).
   - Updated `ARCHITECTURE.md` and `docs/ANDROID_SECURITY_ARCHITECTURE.md` to remove stale direct-Gemini / `DriverWalletAndAi.kt` references and document Room schema v7, `CircuitBreaker`, `NetworkTelemetry`, `LiquidGlassLogoReveal`, `ParkingReceiptDialog`, and `FacilityDetails`.
   - Strengthened `LICENSE.md` Section 5 with explicit Public Repository Visibility, Third-Party Open-Source Attribution (`THIRD_PARTY_NOTICES.md` & MIT port credit), and F-Droid Licensing Status clauses while preserving OPACLY's copyright and proprietary terms intact.
+
+## [2026-12-28T23:26:06+05:30] Automated Self-Hosted F-Droid Repository (Path B) & Path A Guide
+- **What Changed:**
+  - Added `.github/workflows/fdroid-repo.yml` to automatically download the latest GitHub Release APK, pull `fastlane/metadata/android/en-US/`, build a signed F-Droid repository index (`fdroidserver` + `index-v2.json` + landing page), and deploy to GitHub Pages when `FDROID_KEYSTORE_*` secrets are configured (otherwise uploads a dry-run preview artifact without deploying a rotating key).
+  - Added `docs/fdroid/config.yml.example` and updated `docs/FDROID_RELEASE_GUIDE.md` §4 with exact one-time setup commands for Path B alongside the existing Path A checklist.

@@ -64,22 +64,37 @@ Official **F-Droid (`f-droid/fdroiddata`)** builds apps from source on Debian se
 
 ---
 
-## 4. Path B: Self-Hosted F-Droid Repository (Works Immediately)
+## 4. Path B: Self-Hosted F-Droid Repository (Automated via GitHub Actions)
 
-If you want to keep `LICENSE.md` proprietary and keep Mappls/Firebase while still letting users install and auto-update OPACLY inside the **F-Droid app**:
+A complete automated workflow is ready at **[.github/workflows/fdroid-repo.yml](../.github/workflows/fdroid-repo.yml)**. It downloads the latest `app-release.apk` from GitHub Releases, pulls `fastlane/metadata/android/en-US/`, builds the signed F-Droid index (`index-v2.json` + landing page), and deploys it to **GitHub Pages** (`https://opaclyhq.github.io/Opacly-app/fdroid/repo`).
 
-1. Install `fdroidserver` (`pip install fdroidserver` or Docker image `registry.gitlab.com/fdroid/fdroidserver:latest`).
-2. Create a separate repo directory (or `gh-pages` branch):
+### One-Time Activation Steps (takes ~2 minutes)
+
+1. **Make the repository public** (required for free GitHub Pages):
+   - **GitHub -> Settings -> General -> Danger Zone -> Change repository visibility -> Public**
+2. **Enable GitHub Pages:**
+   - **GitHub -> Settings -> Pages -> Source -> GitHub Actions**
+3. **Generate one permanent F-Droid repository signing key** (separate from your APK upload key; store a backup safely, never commit it):
    ```bash
-   mkdir opacly-fdroid && cd opacly-fdroid
-   fdroid init
-   mkdir -p repo
-   cp /path/to/app-release.apk repo/OPACLY-1.5.2.apk
-   fdroid update --create-metadata
+   keytool -genkeypair -storetype PKCS12 -keystore fdroid-repo.p12 \
+     -alias opacly-fdroid -keyalg RSA -keysize 4096 -validity 10000 \
+     -dname "CN=OPACLY F-Droid Repo,O=OPACLY,C=IN"
    ```
-3. Copy `fastlane/metadata/android/en-US/*` into `metadata/io.opacly.app/en-US/`.
-4. Host the generated `repo/` directory over HTTPS (for example GitHub Pages or Cloudflare Pages).
-5. Users add `https://your-host/fdroid/repo?fingerprint=<SHA256>` in the F-Droid client (**Settings -> Repositories -> Add**).
+4. **Upload the 4 secrets to GitHub Actions** (using `gh` CLI or **Settings -> Secrets and variables -> Actions**):
+   - PowerShell (Windows):
+     ```powershell
+     $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("fdroid-repo.p12"))
+     $b64 | gh secret set FDROID_KEYSTORE_BASE64
+     gh secret set FDROID_KEY_ALIAS --body "opacly-fdroid"
+     gh secret set FDROID_KEYSTORE_PASSWORD
+     gh secret set FDROID_KEY_PASSWORD
+     ```
+   - *(Delete `fdroid-repo.p12` from your working folder afterwards and keep an offline backup.)*
+5. **Run the workflow:**
+   - Run **Actions -> Publish Self-Hosted F-Droid Repository -> Run workflow** (or publish any new `v*` release).
+   - Open `https://opaclyhq.github.io/Opacly-app/` to copy your permanent `repo?fingerprint=<SHA256>` URL for F-Droid (**Settings -> Repositories -> Add**).
+
+*(If you ever prefer running `fdroidserver` locally instead of GitHub Actions, see the template at [docs/fdroid/config.yml.example](fdroid/config.yml.example).)*
 
 ---
 

@@ -1,0 +1,231 @@
+name: Publish Self-Hosted F-Droid Repository
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/fdroid-repo.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "fdroid-pages"
+  cancel-in-progress: false
+
+jobs:
+  build-repo:
+    name: Build F-Droid Repository Index
+    runs-on: ubuntu-latest
+    outputs:
+      deploy_ready: ${{ steps.signing.outputs.has_keystore }}
+      repo_url: ${{ steps.meta.outputs.repo_url }}
+      fingerprint: ${{ steps.meta.outputs.fingerprint }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install fdroidserver and dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends aapt apksigner python3-pip
+          pip install --no-cache-dir fdroidserver pillow
+
+      - name: Check F-Droid repository signing secrets
+        id: signing
+        env:
+          FDROID_KEYSTORE_BASE64: ${{ secrets.FDROID_KEYSTORE_BASE64 }}
+          FDROID_KEYSTORE_PASSWORD: ${{ secrets.FDROID_KEYSTORE_PASSWORD }}
+          FDROID_KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
+          FDROID_KEY_PASSWORD: ${{ secrets.FDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${FDROID_KEYSTORE_BASE64}" ] && [ -n "${FDROID_KEYSTORE_PASSWORD}" ] && [ -n "${FDROID_KEY_ALIAS}" ] && [ -n "${FDROID_KEY_PASSWORD}" ]; then
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+            echo "Permanent F-Droid repo keystore secrets detected."
+          else
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::F-Droid repo signing secrets are not configured. Building a dry-run preview artifact only (not deploying to GitHub Pages)."
+          fi
+
+      - name: Download latest release APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p fdroid-work/repo fdroid-work/metadata/io.opacly.app/en-US
+          LATEST_TAG="$(gh release view --json tagName --jq '.tagName')"
+          echo "LATEST_TAG=${LATEST_TAG}" >> "$GITHUB_ENV"
+          echo "Downloading APK from release ${LATEST_TAG}..."
+          gh release download "${LATEST_TAG}" --pattern '*.apk' --dir fdroid-work/repo --clobber
+          mv fdroid-work/repo/app-release.apk "fdroid-work/repo/OPACLY-${LATEST_TAG}.apk"
+          ls -lh fdroid-work/repo/
+
+      - name: Prepare Fastlane metadata and config.yml
+        env:
+          FDROID_KEYSTORE_BASE64: ${{ secrets.FDROID_KEYSTORE_BASE64 }}
+          FDROID_KEYSTORE_PASSWORD: ${{ secrets.FDROID_KEYSTORE_PASSWORD }}
+          FDROID_KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
+          FDROID_KEY_PASSWORD: ${{ secrets.FDROID_KEY_PASSWORD }}
+          HAS_KEYSTORE: ${{ steps.signing.outputs.has_keystore }}
+        run: |
+          cp -r fastlane/metadata/android/en-US/* fdroid-work/metadata/io.opacly.app/en-US/
+          cp fastlane/metadata/android/en-US/images/icon.png fdroid-work/repo/icon.png
+
+          cat > fdroid-work/metadata/io.opacly.app.yml << 'EOF'
+          Categories:
+            - Navigation
+            - Money
+          License: Proprietary
+          AuthorName: OPACLY
+          AuthorEmail: opacly.main.1@gmail.com
+          WebSite: https://opacly.vercel.app
+          SourceCode: https://github.com/OpaclyHQ/Opacly-app
+          IssueTracker: https://github.com/OpaclyHQ/Opacly-app/issues
+          Changelog: https://github.com/OpaclyHQ/Opacly-app/blob/main/CHANGELOG.md
+          AutoName: OPACLY
+          EOF
+
+          if [ "${HAS_KEYSTORE}" = "true" ]; then
+            echo "${FDROID_KEYSTORE_BASE64}" | base64 -d > fdroid-work/keystore.p12
+            REPO_ALIAS="${FDROID_KEY_ALIAS}"
+            KEYSTORE_PASS="${FDROID_KEYSTORE_PASSWORD}"
+            KEY_PASS="${FDROID_KEY_PASSWORD}"
+          else
+            KEYSTORE_PASS="previewpass123"
+            KEY_PASS="previewpass123"
+            REPO_ALIAS="opacly-fdroid"
+            keytool -genkeypair -v \
+              -storetype PKCS12 \
+              -keystore fdroid-work/keystore.p12 \
+              -storepass "${KEYSTORE_PASS}" \
+              -alias "${REPO_ALIAS}" \
+              -keypass "${KEY_PASS}" \
+              -keyalg RSA \
+              -keysize 4096 \
+              -validity 10000 \
+              -dname "CN=OPACLY F-Droid Repo Preview,O=OPACLY,C=IN"
+          fi
+
+          cat > fdroid-work/config.yml << EOF
+          repo_url: "https://opaclyhq.github.io/Opacly-app/fdroid/repo"
+          repo_name: "OPACLY F-Droid Repository"
+          repo_icon: "icon.png"
+          repo_description: "Official self-hosted F-Droid repository for OPACLY Android releases."
+          archive_older: 3
+          make_current_version_link: true
+          keystore: "keystore.p12"
+          repo_keyalias: "${REPO_ALIAS}"
+          keystorepass: "${KEYSTORE_PASS}"
+          keypass: "${KEY_PASS}"
+          EOF
+          chmod 600 fdroid-work/config.yml fdroid-work/keystore.p12
+
+      - name: Build signed F-Droid index
+        id: meta
+        env:
+          FDROID_KEYSTORE_PASSWORD: ${{ secrets.FDROID_KEYSTORE_PASSWORD }}
+          FDROID_KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
+          HAS_KEYSTORE: ${{ steps.signing.outputs.has_keystore }}
+        run: |
+          cd fdroid-work
+          fdroid update --use-date-from-apk --pretty
+          PASS="${FDROID_KEYSTORE_PASSWORD:-previewpass123}"
+          ALIAS="${FDROID_KEY_ALIAS:-opacly-fdroid}"
+          FP="$(keytool -list -v -keystore keystore.p12 -storepass "${PASS}" -alias "${ALIAS}" \
+            | awk '/SHA256:/ { gsub(/:/, "", $2); print $2; exit }')"
+          REPO_URL="https://opaclyhq.github.io/Opacly-app/fdroid/repo"
+          echo "repo_url=${REPO_URL}" >> "$GITHUB_OUTPUT"
+          echo "fingerprint=${FP}" >> "$GITHUB_OUTPUT"
+
+          mkdir -p ../site/fdroid
+          cp -r repo ../site/fdroid/repo
+          cp repo/icon.png ../site/icon.png
+
+          cat > ../site/index.html << HTML
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width,initial-scale=1" />
+            <title>OPACLY F-Droid Repository</title>
+            <style>
+              body { font-family: system-ui, -apple-system, sans-serif; background: #0A0912; color: #F8FAFC; max-width: 640px; margin: 48px auto; padding: 0 20px; line-height: 1.6; }
+              .card { background: #11151F; border: 1px solid #1E293B; border-radius: 12px; padding: 24px; }
+              h1 { margin: 0 0 8px; font-size: 24px; }
+              code { display: block; background: #090B10; border: 1px solid #1E293B; padding: 10px 12px; border-radius: 8px; word-break: break-all; font-size: 13px; color: #DCF734; }
+              a.btn { display: inline-block; margin-top: 14px; margin-right: 10px; padding: 10px 16px; border-radius: 8px; background: #6A44BF; color: #DCF734; text-decoration: none; font-weight: 600; font-size: 14px; }
+              a.secondary { background: transparent; border: 1px solid #334155; color: #E2E8F0; }
+              .muted { color: #94A3B8; font-size: 13px; }
+            </style>
+          </head>
+          <body>
+            <div class="card">
+              <img src="icon.png" alt="OPACLY" width="64" height="64" style="border-radius:12px" />
+              <h1>OPACLY F-Droid Repository</h1>
+              <p class="muted">Add this repository URL in F-Droid (<strong>Settings → Repositories → Add</strong>) for automatic updates. Latest release: <strong>${LATEST_TAG}</strong>.</p>
+              <p class="muted" style="margin-bottom:4px">Repository URL:</p>
+              <code>${REPO_URL}?fingerprint=${FP}</code>
+              <a class="btn" href="fdroid/repo/OPACLY-${LATEST_TAG}.apk">Download ${LATEST_TAG} APK</a>
+              <a class="btn secondary" href="https://github.com/OpaclyHQ/Opacly-app/releases/latest">GitHub Releases</a>
+            </div>
+          </body>
+          </html>
+          HTML
+
+          {
+            echo "### F-Droid Repository Status"
+            if [ "${HAS_KEYSTORE}" = "true" ]; then
+              echo "- Deployed URL: \`${REPO_URL}?fingerprint=${FP}\`"
+              echo "- Latest APK: \`OPACLY-${LATEST_TAG}.apk\`"
+            else
+              echo "- **Preview only** (not deployed to GitHub Pages because signing secrets are missing)."
+              echo "- Add these 4 GitHub Secrets once, then re-run this workflow:"
+              echo "  - \`FDROID_KEYSTORE_BASE64\`"
+              echo "  - \`FDROID_KEYSTORE_PASSWORD\`"
+              echo "  - \`FDROID_KEY_ALIAS\`"
+              echo "  - \`FDROID_KEY_PASSWORD\`"
+              echo "- See \`docs/FDROID_RELEASE_GUIDE.md\` §4 for the exact setup commands."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload preview artifact when secrets are missing
+        if: steps.signing.outputs.has_keystore != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: OPACLY-FDroid-Repo-Preview
+          path: site/
+
+      - name: Upload Pages artifact
+        if: steps.signing.outputs.has_keystore == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/
+
+  deploy-pages:
+    name: Deploy F-Droid Repository to GitHub Pages
+    if: needs.build-repo.outputs.deploy_ready == 'true'
+    needs: build-repo
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
