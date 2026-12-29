@@ -1,0 +1,2 @@
+- fix(ci): remove Robolectric sdk=34 override and serialize full/foss KSP schema export
+- chore(fdroid): add 4 real Compose phone screenshots for Fastlane metadata

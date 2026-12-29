@@ -4,6 +4,14 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.7.1] - 2026-12-29
+
+### Changes
+- fix(ci): remove Robolectric sdk=34 override and serialize full/foss KSP schema export
+- chore(fdroid): add 4 real Compose phone screenshots for Fastlane metadata
+
+---
+
 ## [1.7.0] - 2026-12-29
 
 ### Changes
