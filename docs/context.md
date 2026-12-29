@@ -1083,3 +1083,9 @@
   - Isolated `MapplsInitializer`, `MapplsSurface`, and `FusedLocationSource` into `app/src/full/` (with `MapplsGeoJsonTest.kt` in `app/src/testFull/`), and added pure-Android `LocationManager` (`AndroidLocationSource`), `FossUnavailableMapSurface`, and `MapplsInitializer` stub in `app/src/foss/`.
   - Updated all 5 GitHub Actions workflows for flavored Gradle tasks (`Full` / `Foss`), multi-APK release upload with SHA-256 table, and FOSS APK selection in `fdroid-repo.yml`.
   - Updated `docs/fdroid/io.opacly.app.yml` (`Categories: [Navigation]`, `License: Apache-2.0`, `gradle: [foss]`, `fossOnly=true`, full 40-char commit SHA, LF line endings), `README.md`, and `docs/FDROID_RELEASE_GUIDE.md`.
+
+## [2026-12-29T23:55:00+05:30] Real Fastlane Phone Screenshots & FacilityDetails UI Polish
+- **What Changed:**
+  - Added `app/src/test/java/io/opacly/app/FastlaneScreenshotsTest.kt` and `.github/workflows/capture-screenshots.yml` rendering real Compose UI screenshots via Roborazzi at `w412dp-h915dp-420dpi`.
+  - Visual inspection caught narrow title wrapping in `FacilityDetails.kt` and missing spacing next to the `My location` icon in `ExploreLocation.kt`; fixed both cleanly and re-captured all 4 PNGs (`1.png`–`4.png`).
+  - Added `fastlane/metadata/android/en-US/images/phoneScreenshots/{1,2,3,4}.png` (Welcome Light, Welcome Dark, Explore & Facility Details, Thermal Parking Receipt).
