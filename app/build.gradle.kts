@@ -170,6 +170,14 @@ tasks.matching { it.name.contains("MapplsServices") }.configureEach {
   }
 }
 
+// Serialize Room schema export across full and foss KSP tasks to avoid racing on the shared JSON file.
+tasks.matching { it.name == "kspFossDebugKotlin" }.configureEach {
+  mustRunAfter(tasks.matching { it.name == "kspFullDebugKotlin" })
+}
+tasks.matching { it.name == "kspFossReleaseKotlin" }.configureEach {
+  mustRunAfter(tasks.matching { it.name == "kspFullReleaseKotlin" })
+}
+
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   if (!fossOnly) {

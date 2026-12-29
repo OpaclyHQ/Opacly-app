@@ -1089,3 +1089,8 @@
   - Added `app/src/test/java/io/opacly/app/FastlaneScreenshotsTest.kt` and `.github/workflows/capture-screenshots.yml` rendering real Compose UI screenshots via Roborazzi at `w412dp-h915dp-420dpi`.
   - Visual inspection caught narrow title wrapping in `FacilityDetails.kt` and missing spacing next to the `My location` icon in `ExploreLocation.kt`; fixed both cleanly and re-captured all 4 PNGs (`1.png`–`4.png`).
   - Added `fastlane/metadata/android/en-US/images/phoneScreenshots/{1,2,3,4}.png` (Welcome Light, Welcome Dark, Explore & Facility Details, Thermal Parking Receipt).
+
+## [2026-12-30T00:11:05+05:30] Fix CI Failures (Roborazzi Conscrypt Clash & Parallel KSP Schema Race)
+- **What Changed:**
+  - Removed hardcoded `sdk = [34]` from `FastlaneScreenshotsTest.kt` so Robolectric reuses the default cached SDK instead of attempting an HTTPS download after `TlsPqcSecurityTest` registers Conscrypt at priority `1` (fixes `OpenSSLXDHKeyPairGenerator` / `InvalidAlgorithmParameterException` in `testFullDebugUnitTest`).
+  - Added `mustRunAfter` ordering between `kspFull*Kotlin` and `kspFoss*Kotlin` in `app/build.gradle.kts` to eliminate concurrent writes to the shared Room schema JSON (`7.json`) during parallel CI builds.
