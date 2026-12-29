@@ -109,51 +109,65 @@ internal fun FacilityDetails(
                 )
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = listing.name,
-                        fontFamily = GeistFontFamily,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = listing.name,
+                            fontFamily = GeistFontFamily,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close details", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
                     Text(
                         text = "${listing.address}$distanceLabel",
                         fontFamily = InterFontFamily,
                         fontSize = 12.sp,
                         color = colors.textSecondary,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp)
                     )
-                }
-
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "₹${String.format(Locale.US, "%.2f", listing.ratePerHour)}/hr",
-                        fontFamily = GeistFontFamily,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.interactiveDefault
-                    )
-                    if (listing.isAiPricingEnabled) {
-                        Surface(
-                            shape = OpaclyShapes.BadgeShape,
-                            color = colors.brandPurpleLight,
-                            modifier = Modifier.padding(top = 4.dp)
-                        ) {
-                            Text(
-                                text = "AI DYNAMIC",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 9.sp,
-                                color = colors.brandPurpleText,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Text(
+                            text = "₹${String.format(Locale.US, "%.2f", listing.ratePerHour)}/hr",
+                            fontFamily = GeistFontFamily,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.interactiveDefault
+                        )
+                        if (listing.isAiPricingEnabled) {
+                            Surface(
+                                shape = OpaclyShapes.BadgeShape,
+                                color = colors.brandPurpleLight
+                            ) {
+                                Text(
+                                    text = "DYNAMIC",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 9.sp,
+                                    color = colors.brandPurpleText,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close details", tint = colors.textSecondary)
                 }
             }
 
