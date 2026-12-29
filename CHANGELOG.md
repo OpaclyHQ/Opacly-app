@@ -4,6 +4,13 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.7.0] - 2026-12-29
+
+### Changes
+- feat(fdroid): switch to Apache-2.0, add foss flavor & ABI splits, remove unused Firebase
+
+---
+
 ## [1.5.2] - 2026-12-28
 
 ### Summary
