@@ -1,18 +1,12 @@
-# F-Droid metadata recipe template for OPACLY (io.opacly.app)
-# IMPORTANT: Do NOT submit this to official f-droid/fdroiddata until BOTH blockers are resolved:
-#   1. License: LICENSE.md is currently Proprietary / All Rights Reserved.
-#      F-Droid requires an OSI-approved license (e.g., GPL-3.0-only, Apache-2.0, MIT).
-#   2. Non-free dependencies: Remove or isolate behind a `foss` product flavor:
-#      - com.mappls.sdk:mappls-android-sdk + com.mappls.services.android + .a.olf/.conf blobs
-#      - com.google.firebase:firebase-appcheck-recaptcha + com.google.gms.google-services
-#      - com.google.android.gms:play-services-location
-#
-# See docs/FDROID_RELEASE_GUIDE.md for both Official F-Droid and Self-Hosted F-Droid repo steps.
+# F-Droid metadata recipe for OPACLY (io.opacly.app)
+# Ready for official f-droid/fdroiddata submission once:
+#   - 2-4 phone screenshots are added under fastlane/metadata/android/en-US/images/phoneScreenshots/
+#   - The commit hash below matches your latest tagged release
+#   - (Optional) Reproducible Builds: configure permanent upload keystore secrets and add `Binaries:`
 
 Categories:
   - Navigation
-  - Money
-License: Proprietary  # REPLACE with SPDX ID (e.g. GPL-3.0-only or Apache-2.0) before official submission
+License: Apache-2.0
 AuthorName: OPACLY
 AuthorEmail: opacly.main.1@gmail.com
 WebSite: https://opacly.vercel.app
@@ -26,20 +20,19 @@ RepoType: git
 Repo: https://github.com/OpaclyHQ/Opacly-app.git
 
 Builds:
-  - versionName: 1.5.2
-    versionCode: 10
-    commit: v1.5.2
+  - versionName: 1.6.1
+    versionCode: 12
+    commit: 26f99a62bc7c240895265142e8c065c256176291
     subdir: app
     gradle:
-      - yes
-    # When a `foss` product flavor is added, switch `gradle:` to:
-    # gradle:
-    #   - foss
+      - foss
+    gradleprops:
+      - fossOnly=true
     prebuild:
       - cp ../.env.example ../.env
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
 UpdateCheckData: app/build.gradle.kts|versionCode\s*=\s*(\d+)|.|versionName\s*=\s*"([^"]+)"
-CurrentVersion: 1.5.2
-CurrentVersionCode: 10
+CurrentVersion: 1.6.1
+CurrentVersionCode: 12

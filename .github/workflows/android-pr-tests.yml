@@ -31,11 +31,11 @@ jobs:
         id: wrapper
         run: chmod +x gradlew
 
-      - name: Run debug unit tests
+      - name: Run debug unit tests (full & foss)
         env:
           # Execute the tests on this PR even when a cached result exists.
           GRADLE_OPTS: -Dorg.gradle.caching=false
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ./gradlew :app:testFullDebugUnitTest :app:testFossDebugUnitTest --stacktrace
 
       - name: Summarize JVM tests
         if: ${{ !cancelled() && steps.wrapper.outcome == 'success' }}
@@ -44,7 +44,7 @@ jobs:
           from pathlib import Path
           from xml.etree import ElementTree
 
-          reports = sorted(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+          reports = sorted(Path("app/build/test-results/testFossDebugUnitTest").glob("TEST-*.xml"))
           if not reports:
               raise SystemExit("No debug unit test reports found")
           for report in reports:
@@ -56,11 +56,11 @@ jobs:
               print(f"{suite.get('name')}  {passed}/{tests} passed, {failures} failed, {errors} errors, {skipped} skipped")
 
       - name: Compile debug instrumentation tests
-        run: ./gradlew :app:compileDebugAndroidTestKotlin --stacktrace
+        run: ./gradlew :app:compileFullDebugAndroidTestKotlin --stacktrace
 
       - name: Run Android lint
         if: ${{ !cancelled() && steps.wrapper.outcome == 'success' }}
-        run: ./gradlew :app:lintDebug --stacktrace
+        run: ./gradlew :app:lintFossDebug --stacktrace
 
       - name: Upload test and lint reports
         if: failure()
@@ -68,9 +68,9 @@ jobs:
         with:
           name: android-debug-reports
           path: |
-            app/build/test-results/testDebugUnitTest/*.xml
-            app/build/reports/tests/testDebugUnitTest/
-            app/build/reports/lint-results-debug.*
+            app/build/test-results/test*DebugUnitTest/*.xml
+            app/build/reports/tests/test*DebugUnitTest/
+            app/build/reports/lint-results-*Debug.*
 
   connected:
     name: Debug APK and connected tests
@@ -102,7 +102,7 @@ jobs:
           keytool -genkeypair -keystore debug.keystore -alias androiddebugkey \
             -storepass android -keypass android -keyalg RSA -keysize 2048 \
             -validity 30 -dname "CN=Android Debug,O=Android,C=US"
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+          ./gradlew :app:assembleFullDebug :app:assembleFullDebugAndroidTest --stacktrace
 
       - name: Run connected tests on an offline API 35 emulator
         run: |
@@ -143,7 +143,7 @@ jobs:
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell svc data disable
-          ./gradlew :app:connectedDebugAndroidTest --stacktrace
+          ./gradlew :app:connectedFullDebugAndroidTest --stacktrace
 
       - name: Verify connected test execution
         shell: python

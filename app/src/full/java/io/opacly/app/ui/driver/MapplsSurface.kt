@@ -24,6 +24,8 @@ internal fun FacilityPin.feature(): Feature =
 
 internal fun List<Feature>.facilityId(): String? = firstOrNull()?.getStringProperty(FACILITY_ID)
 
+internal fun createPlatformMapSurface(context: Context): ExploreMapSurface = MapplsSurface(context)
+
 internal class MapplsSurface(context: Context) : ExploreMapSurface, OnMapReadyCallback {
     override val view = MapView(context)
     private var map: MapplsMap? = null

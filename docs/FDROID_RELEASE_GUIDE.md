@@ -25,24 +25,22 @@ This guide explains what is already configured in this repository, what blocks o
 
 ---
 
-## 2. Official F-Droid Blockers (Must Be Resolved First)
+## 2. Official F-Droid Readiness Status
 
-Official **F-Droid (`f-droid/fdroiddata`)** builds apps from source on Debian servers and enforces strict free-software rules. Two blockers currently exist in `d:\Opacly-app`:
+Resolved in this repository:
+- **License:** Switched [LICENSE.md](../LICENSE.md) to **`Apache-2.0`** (with explicit OPACLY trademark protection under Section 6).
+- **100% FOSS product flavor (`foss`):**
+  - Removed unused `firebase-bom`, `firebase-appcheck-recaptcha`, and `com.google.gms.google-services`.
+  - Isolated `com.mappls.sdk:mappls-android-sdk`, `com.mappls.services.android`, `maven.mappls.com`, and `com.google.android.gms:play-services-location` strictly behind the `full` flavor (skipped completely when building `foss` or passing `-PfossOnly=true`).
+  - Added pure-Android `LocationManager` (`src/foss/.../PlatformLocationSource.kt`) and unavailable map fallback (`src/foss/.../PlatformMapSurface.kt`) so the `foss` build retains live Photon geocoding search, facility listing, coordinate copy, and turn-by-turn directions.
+- **ABI Splits:** Configured `armeabi-v7a`, `arm64-v8a`, `x86_64`, plus `universal` APKs in `app/build.gradle.kts`.
+- **Category & Recipe:** Updated [docs/fdroid/io.opacly.app.yml](fdroid/io.opacly.app.yml) with `Categories: [Navigation]`, `License: Apache-2.0`, `gradle: [foss]`, `fossOnly=true`, and LF line endings.
 
-1. **License (`LICENSE.md`):**
-   - Currently **Proprietary / All Rights Reserved**.
-   - Official F-Droid **rejects** proprietary licenses. You must adopt an OSI-approved SPDX license (such as `GPL-3.0-only`, `Apache-2.0`, or `MIT`) and update `LICENSE.md` + `docs/fdroid/io.opacly.app.yml`.
-2. **Proprietary SDKs & Binary Blobs (`app/build.gradle.kts` & `settings.gradle.kts`):**
-   - `com.mappls.sdk:mappls-android-sdk` and `com.mappls.services.android` plugin (`maven.mappls.com`) plus proprietary `.a.olf`/`.conf` files
-   - `com.google.firebase:firebase-appcheck-recaptcha` and `com.google.gms.google-services` plugin
-   - `com.google.android.gms:play-services-location`
-   - To pass F-Droid's scanner (`fdroid checkupdates` / `fdroid lint`), add a `foss` product flavor that:
-     - Uses Android's built-in `LocationManager` instead of `play-services-location`
-     - Uses an open map stack (e.g. `osmdroid` / OpenStreetMap tiles or Photon geocoding) instead of Mappls
-     - Excludes Firebase App Check / reCAPTCHA and `google-services` plugin on the `foss` flavor
-     - Does not rely on `maven.mappls.com` during `foss` resolution
-
-*(Note: **IzzyOnDroid** also requires an OSI-approved open-source license and rejects Google Play Services/Firebase tracking, though it hosts pre-built APKs directly from GitHub Releases.)*
+Remaining items before opening the `fdroiddata` Merge Request:
+1. Add 2–4 real phone screenshots under `fastlane/metadata/android/en-US/images/phoneScreenshots/`.
+2. Configure permanent APK signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) if enabling Reproducible Builds.
+3. Wait until the repo reaches 6 months public history (first commit `2026-07-03`), or declare an exception in the MR description.
+4. Update `commit:` in `docs/fdroid/io.opacly.app.yml` to the latest full 40-char tag SHA.
 
 ---
 

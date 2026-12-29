@@ -64,16 +64,19 @@ jobs:
             echo "::warning::F-Droid repo signing secrets are not configured. Building a dry-run preview artifact only (not deploying to GitHub Pages)."
           fi
 
-      - name: Download latest release APK
+      - name: Download latest FOSS release APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p fdroid-work/repo fdroid-work/metadata/io.opacly.app/en-US
           LATEST_TAG="$(gh release view --json tagName --jq '.tagName')"
           echo "LATEST_TAG=${LATEST_TAG}" >> "$GITHUB_ENV"
-          echo "Downloading APK from release ${LATEST_TAG}..."
-          gh release download "${LATEST_TAG}" --pattern '*.apk' --dir fdroid-work/repo --clobber
-          mv fdroid-work/repo/app-release.apk "fdroid-work/repo/OPACLY-${LATEST_TAG}.apk"
+          echo "Downloading FOSS APK from release ${LATEST_TAG}..."
+          if ! gh release download "${LATEST_TAG}" --pattern 'app-foss-universal-release.apk' --dir fdroid-work/repo --clobber; then
+            gh release download "${LATEST_TAG}" --pattern '*.apk' --dir fdroid-work/repo --clobber
+          fi
+          SRC_APK="$(ls fdroid-work/repo/*.apk | head -n 1)"
+          mv "${SRC_APK}" "fdroid-work/repo/OPACLY-${LATEST_TAG}-foss.apk"
           ls -lh fdroid-work/repo/
 
       - name: Prepare Fastlane metadata and config.yml
@@ -90,8 +93,7 @@ jobs:
           cat > fdroid-work/metadata/io.opacly.app.yml << 'EOF'
           Categories:
             - Navigation
-            - Money
-          License: Proprietary
+          License: Apache-2.0
           AuthorName: OPACLY
           AuthorEmail: opacly.main.1@gmail.com
           WebSite: https://opacly.vercel.app
@@ -181,7 +183,7 @@ jobs:
               <p class="muted">Add this repository URL in F-Droid (<strong>Settings → Repositories → Add</strong>) for automatic updates. Latest release: <strong>${LATEST_TAG}</strong>.</p>
               <p class="muted" style="margin-bottom:4px">Repository URL:</p>
               <code>${REPO_URL}?fingerprint=${FP}</code>
-              <a class="btn" href="fdroid/repo/OPACLY-${LATEST_TAG}.apk">Download ${LATEST_TAG} APK</a>
+              <a class="btn" href="fdroid/repo/OPACLY-${LATEST_TAG}-foss.apk">Download ${LATEST_TAG} FOSS APK</a>
               <a class="btn secondary" href="https://github.com/OpaclyHQ/Opacly-app/releases/latest">GitHub Releases</a>
             </div>
           </body>
@@ -192,7 +194,7 @@ jobs:
             echo "### F-Droid Repository Status"
             if [ "${HAS_KEYSTORE}" = "true" ]; then
               echo "- Deployed URL: \`${REPO_URL}?fingerprint=${FP}\`"
-              echo "- Latest APK: \`OPACLY-${LATEST_TAG}.apk\`"
+              echo "- Latest APK: \`OPACLY-${LATEST_TAG}-foss.apk\`"
             else
               echo "- **Preview only** (not deployed to GitHub Pages because signing secrets are missing)."
               echo "- Add these 4 GitHub Secrets once, then re-run this workflow:"

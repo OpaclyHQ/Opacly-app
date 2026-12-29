@@ -66,7 +66,7 @@ internal fun ExploreContent(
     onQuery: (String) -> Unit,
     onRefresh: () -> Unit,
     onBookListing: (ParkingListing) -> Unit,
-    mapFactory: (Context) -> ExploreMapSurface = ::MapplsSurface,
+    mapFactory: (Context) -> ExploreMapSurface = ::createPlatformMapSurface,
     locationControl: @Composable ((MapPoint) -> Unit) -> Unit = { ExploreLocationControl(it) }
 ) {
     val colors = OpaclyTheme.colors

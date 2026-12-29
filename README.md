@@ -12,7 +12,7 @@
 [![F-Droid Repo](https://github.com/OpaclyHQ/Opacly-app/actions/workflows/fdroid-repo.yml/badge.svg)](https://github.com/OpaclyHQ/Opacly-app/actions/workflows/fdroid-repo.yml)
 [![Latest Release](https://img.shields.io/github/v/release/OpaclyHQ/Opacly-app?label=release&color=4D3280&style=flat)](https://github.com/OpaclyHQ/Opacly-app/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/OpaclyHQ/Opacly-app/total?color=0D9488&style=flat)](https://github.com/OpaclyHQ/Opacly-app/releases)
-[![License](https://img.shields.io/badge/license-Proprietary-B91C1C?style=flat)](LICENSE.md)
+[![License](https://img.shields.io/badge/license-Apache--2.0-10B981?style=flat)](LICENSE.md)
 
 <!-- Platform & Tech Stack Badges -->
 ![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)
@@ -166,7 +166,7 @@ cp .env.example .env
 | **GitHub Releases** | Download `app-release.apk` from [Releases (Latest)](https://github.com/OpaclyHQ/Opacly-app/releases/latest) |
 | **Obtainium** | Add `https://github.com/OpaclyHQ/Opacly-app` for automatic updates from tagged releases |
 | **Self-Hosted F-Droid** | Automated via [fdroid-repo.yml](.github/workflows/fdroid-repo.yml) — activate in ~2 min per [F-Droid Release Guide §4](docs/FDROID_RELEASE_GUIDE.md) |
-| **Official F-Droid** | Fastlane metadata & `dependenciesInfo` ready; requires OSI license + `foss` flavor per [F-Droid Release Guide §3](docs/FDROID_RELEASE_GUIDE.md) |
+| **Official F-Droid** | `Apache-2.0` + `foss` flavor (no Mappls/GMS/Firebase) + ABI splits + Fastlane metadata ready — add phone screenshots per [F-Droid Release Guide §3](docs/FDROID_RELEASE_GUIDE.md) |
 
 ---
 
@@ -197,7 +197,7 @@ cp .env.example .env
 
 <div align="center">
 
-Copyright © 2026–Present **OPACLY**. All Rights Reserved.
-See [LICENSE.md](LICENSE.md) for terms and [docs/legal/THIRD_PARTY_NOTICES.md](docs/legal/THIRD_PARTY_NOTICES.md) for open-source attributions.
+Licensed under the **Apache License, Version 2.0** — Copyright © 2026–Present **OPACLY**.
+See [LICENSE.md](LICENSE.md) for terms & trademark scope, and [docs/legal/THIRD_PARTY_NOTICES.md](docs/legal/THIRD_PARTY_NOTICES.md) for third-party attributions.
 
 </div>

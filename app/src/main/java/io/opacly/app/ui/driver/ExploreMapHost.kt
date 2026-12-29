@@ -54,7 +54,7 @@ internal fun ExploreMapHost(
     focus: MapFocus?,
     onSelect: (String?) -> Unit,
     modifier: Modifier = Modifier,
-    factory: (Context) -> ExploreMapSurface = ::MapplsSurface
+    factory: (Context) -> ExploreMapSurface = ::createPlatformMapSurface
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current

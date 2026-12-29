@@ -1,7 +1,11 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 buildscript {
+  val fossOnly = providers.gradleProperty("fossOnly").isPresent ||
+    (gradle.startParameter.taskNames.isNotEmpty() && gradle.startParameter.taskNames.all { it.contains("foss", ignoreCase = true) })
   dependencies {
-    classpath("com.mappls.services:mappls-services:1.0.1")
+    if (!fossOnly) {
+      classpath("com.mappls.services:mappls-services:1.0.1")
+    }
   }
 }
 
@@ -11,5 +15,4 @@ plugins {
   alias(libs.plugins.google.devtools.ksp) apply false
   alias(libs.plugins.roborazzi) apply false
   alias(libs.plugins.secrets) apply false
-  alias(libs.plugins.google.services) apply false
 }

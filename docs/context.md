@@ -1074,3 +1074,12 @@
   - Confirmed all remaining `MessageDigest("SHA-256")` / `SHA-384` sites inside the Android client are non-password digests (`AndroidKeyStore` alias derivation, opaque bearer-token lookup key, device consent fingerprint, ECDSA P-384 signing, TLS 1.3 cipher suites, and APK release checksums).
   - Updated `app/src/main/assets/legal/{privacy,security}.txt`, `docs/PRD.md`, `docs/architecture.md`, `docs/database.md`, `docs/security.md`, `docs/memory.md`, `docs/legal/{DPDP_COMPLIANCE_MATRIX,PRIVACY_POLICY,TERMS_AND_CONDITIONS,THIRD_PARTY_NOTICES}.md` (replacing `Passlib (Bcrypt)` with `argon2-cffi` MIT).
 - **Important Note:** The live backend repository (`d:\opacly`) manages runtime server-side password hashing and should be migrated to Argon2id separately to maintain production parity.
+
+## [2026-12-29T12:10:21+05:30] Apache-2.0 License, FOSS Product Flavor & ABI Splits for Official F-Droid
+- **What Changed:**
+  - Replaced `LICENSE.md` with the exact canonical **Apache License 2.0** text plus OPACLY Copyright, Scope, and Section 6 Trademark Notice.
+  - Removed unused `firebase-bom`, `firebase-appcheck-recaptcha`, and `com.google.gms.google-services` from `build.gradle.kts`, `app/build.gradle.kts`, and `gradle/libs.versions.toml`.
+  - Added `full` and `foss` product flavors (`flavorDimensions += "distribution"`), gated `maven.mappls.com` and `com.mappls.services.android` behind `!fossOnly`, and added `splits { abi { armeabi-v7a, arm64-v8a, x86_64, universal } }`.
+  - Isolated `MapplsInitializer`, `MapplsSurface`, and `FusedLocationSource` into `app/src/full/` (with `MapplsGeoJsonTest.kt` in `app/src/testFull/`), and added pure-Android `LocationManager` (`AndroidLocationSource`), `FossUnavailableMapSurface`, and `MapplsInitializer` stub in `app/src/foss/`.
+  - Updated all 5 GitHub Actions workflows for flavored Gradle tasks (`Full` / `Foss`), multi-APK release upload with SHA-256 table, and FOSS APK selection in `fdroid-repo.yml`.
+  - Updated `docs/fdroid/io.opacly.app.yml` (`Categories: [Navigation]`, `License: Apache-2.0`, `gradle: [foss]`, `fossOnly=true`, full 40-char commit SHA, LF line endings), `README.md`, and `docs/FDROID_RELEASE_GUIDE.md`.

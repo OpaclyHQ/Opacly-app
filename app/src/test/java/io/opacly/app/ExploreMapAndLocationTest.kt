@@ -13,20 +13,16 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import com.mappls.sdk.geojson.Point
 import io.opacly.app.data.ParkingListing
 import io.opacly.app.data.network.GeocodePlace
 import io.opacly.app.ui.FacilityState
 import io.opacly.app.ui.FeaturePolicy
 import io.opacly.app.ui.driver.ExploreContent
 import io.opacly.app.ui.driver.MapPoint
-import io.opacly.app.ui.driver.facilityId
-import io.opacly.app.ui.driver.feature
 import io.opacly.app.ui.driver.matchingFacilities
 import io.opacly.app.ui.driver.pin
 import io.opacly.app.ui.theme.OpaclyAppTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -76,16 +72,6 @@ class ExploreMapAndLocationTest {
             compose.runOnIdle { map.ready() }
             compose.waitForIdle()
         }
-    }
-
-    @Test fun geoJsonKeepsLongitudeLatitudeOrderAndRemoteIdsRegardlessOfInputOrder() {
-        val first = listOf(north, south).map { requireNotNull(it.pin()).feature() }
-        val point = first[1].geometry() as Point
-        assertEquals(south.longitude, point.longitude(), 0.000001)
-        assertEquals(south.latitude, point.latitude(), 0.000001)
-        assertEquals("a", first.facilityId())
-        assertEquals("b", first.reversed().facilityId())
-        assertNull(first.take(0).facilityId())
     }
 
     @Test fun invalidCoordinatesStaySearchableWithoutPinsOrFictitiousDistances() {

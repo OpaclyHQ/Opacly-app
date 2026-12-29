@@ -1,4 +1,4 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import com.android.build.api.variant.BuildConfigField
 
 plugins {
   alias(libs.plugins.android.application)
@@ -6,8 +6,13 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.roborazzi)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
-  id("com.mappls.services.android")
+}
+
+val fossOnly = providers.gradleProperty("fossOnly").isPresent ||
+  (gradle.startParameter.taskNames.isNotEmpty() && gradle.startParameter.taskNames.all { it.contains("foss", ignoreCase = true) })
+
+if (!fossOnly) {
+  apply(plugin = "com.mappls.services.android")
 }
 
 ksp {
@@ -33,6 +38,27 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  flavorDimensions += "distribution"
+  productFlavors {
+    create("full") {
+      dimension = "distribution"
+      buildConfigField("boolean", "MAPPLS_CONFIGURED", commonMappls.toString())
+    }
+    create("foss") {
+      dimension = "distribution"
+      buildConfigField("boolean", "MAPPLS_CONFIGURED", "false")
+    }
+  }
+
+  splits {
+    abi {
+      isEnable = true
+      reset()
+      include("armeabi-v7a", "arm64-v8a", "x86_64")
+      isUniversalApk = true
+    }
+  }
+
   signingConfigs {
     create("release") {
       val keystorePath = System.getenv("KEYSTORE_FILE") ?: System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
@@ -51,7 +77,6 @@ android {
 
   buildTypes {
     release {
-      buildConfigField("boolean", "MAPPLS_CONFIGURED", releaseMappls.toString())
       isCrunchPngs = false
       isMinifyEnabled = true
       isShrinkResources = true
@@ -81,7 +106,6 @@ android {
       signingConfig = signingConfigs.getByName("debugConfig")
     }
     debug {
-      buildConfigField("boolean", "MAPPLS_CONFIGURED", debugMappls.toString())
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
@@ -107,6 +131,16 @@ android {
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }
 
+androidComponents {
+  onVariants(selector().withFlavor("distribution" to "full")) { variant ->
+    val enabled = if (variant.buildType == "debug") debugMappls else releaseMappls
+    variant.buildConfigFields?.put(
+      "MAPPLS_CONFIGURED",
+      BuildConfigField("boolean", enabled.toString(), "Whether Mappls config blob is present")
+    )
+  }
+}
+
 // Only public client configuration belongs in BuildConfig and manifest placeholders.
 secrets {
   propertiesFileName = ".env"
@@ -116,33 +150,33 @@ secrets {
 
 // Exercise the actual release fields in JVM CI without building or signing an APK.
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-  val releaseConfig = tasks.named("generateReleaseBuildConfig")
+  val releaseTaskName = if (name.contains("Foss", ignoreCase = true)) {
+    "generateFossReleaseBuildConfig"
+  } else {
+    "generateFullReleaseBuildConfig"
+  }
+  val releaseConfig = tasks.named(releaseTaskName)
   inputs.files(releaseConfig, rootProject.file(".env.example"))
   systemProperty("opacly.releaseConfig", releaseConfig.get().outputs.files.asPath)
   systemProperty("opacly.excludedKeys", secrets.ignoreList.joinToString("|") { "(?:$it)" })
   systemProperty("opacly.moduleDir", projectDir)
 }
 
-googleServices {
-  missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN
+tasks.matching { it.name.contains("MapplsServices") }.configureEach {
+  enabled = when {
+    name.contains("Foss", ignoreCase = true) -> false
+    name.contains("Debug", ignoreCase = true) -> debugMappls
+    else -> releaseMappls
+  }
 }
 
-tasks.matching { it.name == "processReleaseMapplsServices" }.configureEach {
-  enabled = releaseMappls
-}
-
-tasks.matching { it.name == "processDebugMapplsServices" }.configureEach {
-  enabled = debugMappls
-}
-
-
-// Some unused dependencies are commented out below instead of being removed.
-// This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
-  implementation(platform("com.mappls.sdk:mappls-bom:2.0.3"))
-  implementation("com.mappls.sdk:mappls-android-sdk")
+  if (!fossOnly) {
+    "fullImplementation"(platform("com.mappls.sdk:mappls-bom:2.0.3"))
+    "fullImplementation"("com.mappls.sdk:mappls-android-sdk")
+    "fullImplementation"(libs.play.services.location)
+  }
   implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.biometric)
@@ -167,13 +201,11 @@ dependencies {
   implementation(libs.coil.compose)
   implementation(libs.conscrypt.android)
   implementation(libs.converter.moshi)
-  implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.logging.interceptor)
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
-  implementation(libs.play.services.location)
   implementation(libs.retrofit)
   implementation(libs.zxing.core)
   testImplementation(libs.androidx.compose.ui.test.junit4)

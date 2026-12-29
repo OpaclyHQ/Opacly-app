@@ -79,4 +79,4 @@ jobs:
       - name: Run Android Security, Unit Tests & Lint
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:lintDebug --stacktrace
+          ./gradlew :app:testFullDebugUnitTest :app:testFossDebugUnitTest :app:lintFossDebug --stacktrace

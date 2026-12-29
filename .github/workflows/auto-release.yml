@@ -55,8 +55,8 @@ jobs:
       - name: Grant execute permission
         run: chmod +x gradlew
 
-      - name: Verify unit tests and Android Lint before releasing
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --stacktrace
+      - name: Verify full + foss unit tests and FOSS lint before releasing
+        run: ./gradlew :app:testFullDebugUnitTest :app:testFossDebugUnitTest :app:lintFossDebug --stacktrace
 
       - name: Bump version, Fastlane changelog, and CHANGELOG.md
         id: bump
@@ -99,20 +99,17 @@ jobs:
             fi
           fi
 
-      - name: Build R8-minified release APK
+      - name: Build R8-minified Full & FOSS release APKs (with ABI splits)
         env:
           KEYSTORE_FILE: my-upload-key.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           ALLOW_DEBUG_SIGNING_FOR_RELEASE: ${{ steps.signing.outputs.allow_debug }}
-        run: ./gradlew assembleRelease
+        run: ./gradlew assembleFullRelease assembleFossRelease
 
-      - name: Compose release notes with SHA-256 checksum
+      - name: Compose release notes with SHA-256 checksums
         run: |
-          APK_PATH="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
-          SHA256="$(sha256sum "${APK_PATH}" | awk '{print $1}')"
-          SIZE_BYTES="$(stat -c%s "${APK_PATH}")"
           {
             echo "## OPACLY ${{ steps.bump.outputs.tag }} (\`versionCode = ${{ steps.bump.outputs.version_code }}\`)"
             echo ""
@@ -121,18 +118,28 @@ jobs:
             echo "### Changes (${{ steps.bump.outputs.bump }} bump)"
             cat "${{ steps.bump.outputs.notes_path }}"
             echo ""
-            echo "### Verification & Checksum"
-            echo "- Automated CI gate: \`:app:testDebugUnitTest\`, \`:app:lintDebug\`, and R8-minified \`:app:assembleRelease\` passed."
-            echo "- APK size: \`${SIZE_BYTES}\` bytes"
-            echo "- SHA-256: \`${SHA256}\`"
+            echo "### Verification & Checksums"
+            echo "- Automated CI gate: \`:app:testFullDebugUnitTest\`, \`:app:testFossDebugUnitTest\`, \`:app:lintFossDebug\`, and R8-minified \`:app:assembleFullRelease\` / \`:app:assembleFossRelease\` passed."
+            echo ""
+            echo "| APK | Size | SHA-256 |"
+            echo "| :--- | ---: | :--- |"
+            for apk in app/build/outputs/apk/full/release/*.apk app/build/outputs/apk/foss/release/*.apk; do
+              [ -f "$apk" ] || continue
+              NAME="$(basename "$apk")"
+              SIZE="$(stat -c%s "$apk")"
+              SHA="$(sha256sum "$apk" | awk '{print $1}')"
+              echo "| \`${NAME}\` | ${SIZE} B | \`${SHA}\` |"
+            done
           } > release_body.md
           rm -f "${{ steps.bump.outputs.notes_path }}"
 
-      - name: Upload APK artifact
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: OPACLY-Release-APK-${{ steps.bump.outputs.tag }}
-          path: app/build/outputs/apk/release/*.apk
+          name: OPACLY-Release-APKs-${{ steps.bump.outputs.tag }}
+          path: |
+            app/build/outputs/apk/full/release/*.apk
+            app/build/outputs/apk/foss/release/*.apk
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -141,7 +148,9 @@ jobs:
           name: OPACLY ${{ steps.bump.outputs.tag }}
           body_path: release_body.md
           make_latest: "true"
-          files: app/build/outputs/apk/release/*.apk
+          files: |
+            app/build/outputs/apk/full/release/*.apk
+            app/build/outputs/apk/foss/release/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

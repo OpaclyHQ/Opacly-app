@@ -3,9 +3,7 @@ package io.opacly.app.ui.driver
 import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.location.Location
-import android.location.LocationManager
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
@@ -30,17 +28,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
-import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.android.gms.location.CurrentLocationRequest
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationTokenSource
 import io.opacly.app.ui.theme.InterFontFamily
 import io.opacly.app.ui.theme.OpaclyTheme
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -49,7 +40,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 
 private const val TIMEOUT_MS = 12_000L
@@ -61,47 +51,6 @@ internal interface ExploreLocationSource {
     fun grant(): LocationGrant
     fun enabled(): Boolean
     suspend fun locate(): Location?
-}
-
-private class FusedLocationSource(private val context: Context) : ExploreLocationSource {
-    override fun grant() = when {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED -> LocationGrant.PRECISE
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED -> LocationGrant.APPROXIMATE
-        else -> LocationGrant.NONE
-    }
-
-    override fun enabled() = context.getSystemService(LocationManager::class.java)
-        ?.let { LocationManagerCompat.isLocationEnabled(it) } == true
-
-    override suspend fun locate(): Location? = suspendCancellableCoroutine { continuation ->
-        val priority = if (grant() == LocationGrant.PRECISE) {
-            Priority.PRIORITY_HIGH_ACCURACY
-        } else {
-            Priority.PRIORITY_BALANCED_POWER_ACCURACY
-        }
-        // Permit a recent fused fix, never an unbounded last-known location.
-        val request = CurrentLocationRequest.Builder()
-            .setPriority(priority)
-            .setMaxUpdateAgeMillis(MAX_AGE_MS)
-            .setDurationMillis(TIMEOUT_MS)
-            .build()
-        val cancellation = CancellationTokenSource()
-        continuation.invokeOnCancellation { cancellation.cancel() }
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) !=
-            PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            throw SecurityException()
-        }
-        LocationServices.getFusedLocationProviderClient(context)
-            .getCurrentLocation(request, cancellation.token)
-            .addOnCompleteListener { task ->
-                if (continuation.isActive) continuation.resume(if (task.isSuccessful) task.result else null)
-            }
-    }
 }
 
 internal enum class LocateState(val message: String, val action: String = "My location") {
@@ -230,7 +179,7 @@ internal fun ExploreLocationControl(onLocated: (MapPoint) -> Unit, modifier: Mod
     val scope = rememberCoroutineScope()
     val latestCallback by rememberUpdatedState(onLocated)
     val locator = remember(context, scope) {
-        ExploreLocator(FusedLocationSource(context.applicationContext), scope, { latestCallback(it) })
+        ExploreLocator(createPlatformLocationSource(context.applicationContext), scope, { latestCallback(it) })
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         // A dismissed dialog returns no decisions. Let the user ask again.
