@@ -1,0 +1,1 @@
+- security(auth): migrate password hashing exclusively to Argon2id and update docs
