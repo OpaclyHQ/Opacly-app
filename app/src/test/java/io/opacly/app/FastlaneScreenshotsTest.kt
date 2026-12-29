@@ -42,7 +42,7 @@ class FastlaneScreenshotsTest {
     private val outDir = "../fastlane/metadata/android/en-US/images/phoneScreenshots"
 
     private fun shouldRecord(): Boolean =
-        System.getProperty("opacly.captureScreenshots") == "true"
+        System.getenv("OPACLY_CAPTURE_SCREENSHOTS") == "true"
 
     @Test
     fun captureWelcomeLight() {

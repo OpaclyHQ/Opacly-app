@@ -33,11 +33,12 @@ jobs:
         run: chmod +x gradlew
 
       - name: Render real Compose screenshots via Roborazzi
+        env:
+          OPACLY_CAPTURE_SCREENSHOTS: "true"
         run: |
           mkdir -p fastlane/metadata/android/en-US/images/phoneScreenshots
           ./gradlew :app:recordRoborazziFossDebug \
             --tests "io.opacly.app.FastlaneScreenshotsTest" \
-            -Dopacly.captureScreenshots=true \
             -PfossOnly=true \
             --stacktrace
           ls -lh fastlane/metadata/android/en-US/images/phoneScreenshots/
@@ -47,3 +48,4 @@ jobs:
         with:
           name: OPACLY-Phone-Screenshots
           path: fastlane/metadata/android/en-US/images/phoneScreenshots/*.png
+          if-no-files-found: error
