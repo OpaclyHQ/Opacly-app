@@ -1066,3 +1066,11 @@
   - Upgraded `README.md` with full CI/release/stack/social badges (dynamic latest release, downloads, stars, Kotlin/Compose/Room/GLES3/TLS 1.3+PQC), prominent Website (`opacly.vercel.app`), WhatsApp Channel, Instagram (`@opacly.india`), and LinkedIn links, distribution matrix, and Mermaid release-architecture diagram.
   - Added `scripts/bump_version.py` (Conventional Commits SemVer + `versionCode` bumper updating `app/build.gradle.kts`, Fastlane changelog `<= 500` chars, and `CHANGELOG.md`).
   - Added `.github/workflows/auto-release.yml` (test-gated on `:app:testDebugUnitTest :app:lintDebug`, loop-protected, commits/tags with `[skip ci]`, builds R8-minified APK with SHA-256 checksum, publishes GitHub Release marked Latest, and triggers `fdroid-repo.yml`).
+
+## [2026-12-29T11:05:01+05:30] Migrated Password Hashing Exclusively to Argon2id
+- **What Changed:**
+  - Audited every file in `d:\Opacly-app` for hashing algorithms (`scrypt`, `bcrypt`, `argon2`, `pbkdf2`, `md5`, `SHA-*`, `HMAC`, `MessageDigest`, `hashlib`).
+  - Replaced `hashlib.scrypt` completely in `seed_accounts.py` with RFC 9106 **Argon2id** via `argon2-cffi` (`m=65536 KiB`, `t=3`, `p=4`, `hash_len=32`, `salt_len=16`, `$argon2id$` PHC encoding), removing all `scrypt` / `hmac` / `hashlib` code and rejecting non-`$argon2id$` hashes strictly. Added `scripts/requirements.txt` (`argon2-cffi>=23.1.0`).
+  - Confirmed all remaining `MessageDigest("SHA-256")` / `SHA-384` sites inside the Android client are non-password digests (`AndroidKeyStore` alias derivation, opaque bearer-token lookup key, device consent fingerprint, ECDSA P-384 signing, TLS 1.3 cipher suites, and APK release checksums).
+  - Updated `app/src/main/assets/legal/{privacy,security}.txt`, `docs/PRD.md`, `docs/architecture.md`, `docs/database.md`, `docs/security.md`, `docs/memory.md`, `docs/legal/{DPDP_COMPLIANCE_MATRIX,PRIVACY_POLICY,TERMS_AND_CONDITIONS,THIRD_PARTY_NOTICES}.md` (replacing `Passlib (Bcrypt)` with `argon2-cffi` MIT).
+- **Important Note:** The live backend repository (`d:\opacly`) manages runtime server-side password hashing and should be migrated to Argon2id separately to maintain production parity.

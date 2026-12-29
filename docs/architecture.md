@@ -19,7 +19,7 @@ The OPACLY ecosystem is built on a modern full-stack web architecture utilizing 
   - *Note:* The system prioritizes PostgreSQL in production if `DATABASE_URL` or `SQL_HOST` is configured. If the configuration is missing, the code gracefully falls back to SQLite with a logged warning, suitable for pilot/preview deployments but not intended for horizontally scaled production instances.
 
 ## Authentication, Authorization, and Sessions
-- **Authentication:** End-users (Customers, Vendors) authenticate via Firebase on the client. The Firebase token is verified on the backend to establish an `HttpOnly` opaque session cookie (`opacly_session`). Admins authenticate directly via the SQL database using `scrypt` hashing.
+- **Authentication:** End-users (Customers, Vendors) authenticate via Firebase on the client. The Firebase token is verified on the backend to establish an `HttpOnly` opaque session cookie (`opacly_session`). Admins authenticate directly via the SQL database using `Argon2id` hashing.
 - **Authorization:** Server-side Role-Based Access Control (RBAC). A custom double-submit CSRF cookie complements the session logic.
 - **Sessions:** Tracked in the `active_sessions` database table. Includes session invalidation and limits.
 
@@ -51,8 +51,8 @@ The OPACLY ecosystem is built on a modern full-stack web architecture utilizing 
 *(Appended in accordance with DPDP Act 2023 Guidelines)*
 
 ### 1. Dual-Tier Credential Protection
-- **Driver & Vendor Authentication:** Handled via Firebase Auth on Google Cloud Identity infrastructure, enforcing scrypt/bcrypt password hashing at rest with zero plaintext leakage.
-- **Administrative Authentication:** Handled natively in the Express/SQLite/Postgres BFF layer using Node.js `crypto.scryptSync` with a 16-byte cryptographically secure random salt, 64-byte derived key, and `crypto.timingSafeEqual` evaluation to eliminate timing side-channels.
+- **Driver & Vendor Authentication:** Platform-managed passwords use `Argon2id` hashing at rest with zero plaintext leakage.
+- **Administrative Authentication:** Handled natively using `Argon2id` (RFC 9106: `64 MiB` memory, `3` iterations, `4` lanes, 16-byte cryptographically secure random salt, 32-byte derived hash, `$argon2id$` PHC format) with constant-time verification to eliminate timing side-channels. Legacy password hashing algorithms are disallowed.
 - **Password Complexity Engine:** Centralized in `src/shared/functions/passwordPolicy.js` and enforced by Zod schemas in `src/shared/schemas.ts`, requiring minimum 8 characters with uppercase, lowercase, numbers, and symbols.
 
 ### 2. Cascading Erasure Architecture (DPDP Section 12)

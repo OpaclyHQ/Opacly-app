@@ -26,7 +26,7 @@ OPACLY does not sell personal data. We share necessary data strictly with author
 
 ## 4. Data Security
 OPACLY employs enterprise-grade security protocols:
-* **Encryption:** Passwords are mathematically hashed using a strong memory-hard key derivation function (scrypt). Access is managed via secure, cryptographically random opaque session tokens.
+* **Encryption:** Passwords are mathematically hashed using a strong memory-hard key derivation function (Argon2id). Access is managed via secure, cryptographically random opaque session tokens.
 * **Data Masking:** Automated log sanitization strips sensitive fields (OTPs, tokens, keys) before persistence.
 * **Zero-Trust Access:** Strict Role-Based Access Control (RBAC) separates Customer, Vendor, and Administrative data planes.
 
@@ -54,8 +54,8 @@ Data Principals hold the unconditional right to correct inaccurate data and perm
 * **Statutory Financial Retention:** In compliance with Section 8(7) of the DPDP Act 2023 and Reserve Bank of India (RBI) payment and tax audit mandates, immutable transaction settlement ledgers are retained for mandatory audit periods and are strictly sealed from commercial operations.
 
 ### 7.4 Cryptographic Credential Security
-* **Password Hashing:** All passwords are mathematically derived using the `scrypt` key derivation function with 16-byte cryptographically secure random salts and 64-byte key lengths.
-* **Timing-Safe Evaluation:** Password verifications are evaluated using constant-time buffer comparisons (`crypto.timingSafeEqual`) to prevent timing side-channel attacks.
+* **Password Hashing:** All passwords are derived exclusively using **Argon2id** (RFC 9106: `64 MiB` memory, `3` iterations, `4` lanes, 16-byte cryptographically secure random salts, and 32-byte hash outputs).
+* **Timing-Safe Evaluation:** Password verifications execute in constant time to prevent timing side-channel attacks.
 * **Password Policy:** Self-service password modifications require minimum 8 characters with mixed uppercase, lowercase, numbers, and special symbols.
 
 ### 7.5 Right to Nominate (Section 14)

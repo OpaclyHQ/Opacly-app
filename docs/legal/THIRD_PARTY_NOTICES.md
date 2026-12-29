@@ -29,7 +29,7 @@ OPACLY utilizes the following third-party dependencies. All packages are used un
 | **SQLAlchemy** | MIT | Database Object-Relational Mapper | https://www.sqlalchemy.org |
 | **Pydantic** | MIT | Python Data Schema Validations | https://docs.pydantic.dev |
 | **Python JOSE** | MIT | Cryptographic JWT Handlers | https://github.com/mpdavis/python-jose |
-| **Passlib (Bcrypt)** | BSD | Enterprise-Grade Password Hashing | https://passlib.readthedocs.io |
+| **argon2-cffi** | MIT | Memory-Hard Argon2id Password Hashing | https://github.com/hynek/argon2-cffi |
 
 ### Android Client Dependencies (`io.opacly.app`)
 
@@ -51,7 +51,7 @@ OPACLY utilizes the following third-party dependencies. All packages are used un
 ## 📜 Full License Texts (Attributions)
 
 ### 1. The MIT License (MIT)
-*Applies to: React, React-DOM, React-Router-DOM, Framer Motion, Recharts, Radix UI, Date-Fns, Lodash, Moment, Zod, Stripe React SDK, Tailwind CSS, FastAPI, SQLAlchemy, Pydantic, Python-JOSE.*
+*Applies to: React, React-DOM, React-Router-DOM, Framer Motion, Recharts, Radix UI, Date-Fns, Lodash, Moment, Zod, Stripe React SDK, Tailwind CSS, FastAPI, SQLAlchemy, Pydantic, Python-JOSE, argon2-cffi, glass-icon-reveal.*
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -71,7 +71,7 @@ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH RE
 ```
 
 ### 3. The Simplified BSD License (3-Clause)
-*Applies to: Passlib (Bcrypt).*
+*Applies to: Third-party BSD-licensed components as applicable.*
 
 ```
 Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:

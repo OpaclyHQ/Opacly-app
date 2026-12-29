@@ -1,7 +1,7 @@
 # OPACLY Security Documentation
 
 ## Authentication & Authorization
-- **Authentication:** End-users (Customers, Vendors) authenticate via Firebase on the client. Admin users authenticate natively using a `scrypt` hashed password stored in the `admin_auth` table.
+- **Authentication:** End-users (Customers, Vendors) authenticate via Firebase on the client. Admin users authenticate natively using an `Argon2id` hashed password stored in the `admin_auth` table.
 - **Sessions:** The backend verifies Firebase tokens or native credentials and issues an `HttpOnly` opaque session cookie (`opacly_session`), avoiding JWT exposure in local storage.
 - **CSRF Protection:** A custom double-submit cookie (`opacly_csrf_token`) is required for all state-mutating requests.
 - **Role-Based Access Control (RBAC):** Middleware on the server strictly validates roles (e.g., `requireRole(['ADMIN'])`) before granting access to sensitive routes.
@@ -28,14 +28,15 @@
 *(Appended in accordance with DPDP Act 2023 and NIST SP 800-63B Guidelines)*
 
 ### Password Hashing & Key Derivation Architecture
-- **Cryptographic Algorithm:** Passwords across native and admin tiers are derived using `scrypt` (memory-hard, GPU/ASIC-resistant key derivation function). Client user credentials are managed via Google Cloud Identity Platform with scrypt/bcrypt hashing.
-- **Salt Generation:** 16 bytes of cryptographically secure pseudo-random entropy generated per password hash via `crypto.randomBytes(16)`.
-- **Timing-Safe Verification:** Password verification strictly utilizes `crypto.timingSafeEqual` across byte buffers, eliminating timing side-channel vulnerabilities.
+- **Cryptographic Algorithm:** All passwords are derived exclusively using **Argon2id** (RFC 9106 memory-hard, GPU/ASIC-resistant password hashing function: `64 MiB` memory, `3` iterations, `4` lanes, 32-byte derived hash, `$argon2id$` PHC encoding). Legacy password hashing algorithms are removed and rejected on verification.
+- **Salt Generation:** 16 bytes of cryptographically secure pseudo-random entropy generated per password hash.
+- **Timing-Safe Verification:** Password verification uses constant-time comparison inside `argon2-cffi` / `libargon2`, eliminating timing side-channel vulnerabilities.
+- **Non-Password Digests:** Deterministic `SHA-256` / `SHA-384` digests remain strictly for non-password purposes (AndroidKeyStore alias derivation, opaque bearer-token lookup keys, device consent fingerprint, ECDSA P-384 signatures, TLS 1.3 cipher suites, and APK release checksums).
 - **Zero Plaintext:** Plaintext passwords are never logged, stored in application state, or included in telemetry/traces.
 - **Complexity Standards:** Mandatory validation requires minimum 8 characters with at least one uppercase letter, one lowercase letter, one numeric digit, and one special symbol (`[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]`).
 
 ### Self-Service Password Management
-- Authenticated endpoints `/api/v1/auth/admin/change-password` and `/api/v1/auth/user/change-password` validate complexity rules, verify current credentials, derive new scrypt hashes, update `password_last_changed` timestamps, and write immutable audit records to `security_audit_logs`.
+- Authenticated endpoints `/api/v1/auth/admin/change-password` and `/api/v1/auth/user/change-password` validate complexity rules, verify current credentials, derive new Argon2id hashes, update `password_last_changed` timestamps, and write immutable audit records to `security_audit_logs`.
 
 ### Automated Cascading Account Erasure (DPDP Act Section 12)
 - **Endpoint:** `POST /api/v1/auth/user/delete-account` with explicit `confirm: true` check.

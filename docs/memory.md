@@ -23,7 +23,7 @@
 
 ## Recent Fixes
 - Consolidated and cleaned repository root to enforce `AGENTS.md` hygiene rules.
-- Rectified technical inaccuracies in privacy policies regarding hashing algorithms (corrected to `scrypt`) and token types (opaque session tokens).
+- Rectified technical inaccuracies in privacy policies regarding hashing algorithms (standardized on `Argon2id`) and token types (opaque session tokens).
 
 ## Current Roadmap & Next Tasks
 - Proceed with Phase 2 Pilot testing.
@@ -37,7 +37,7 @@
 
 ## Completed DPDP Act 2023 & Password Security Implementation
 *(Appended in accordance with DPDP Act 2023 Guidelines)*
-- **Password Hashing & Constant-Time Security:** Hardened all authentication stores using memory-hard `scrypt` hashing with 16-byte random salts, 64-byte key lengths, and `crypto.timingSafeEqual` comparison.
+- **Password Hashing & Constant-Time Security:** Standardized password hashing exclusively on memory-hard `Argon2id` (RFC 9106: `64 MiB` memory, `3` iterations, `4` lanes, 16-byte random salts, 32-byte derived hash, `$argon2id$` PHC prefix) with constant-time verification. Legacy password hashing algorithms are removed.
 - **Self-Service Credential Changes:** Implemented across all user portals:
   - Customer: `CustomerSecurityPrivacyView` and `/api/v1/auth/user/change-password`
   - Vendor: `VendorSecurityPrivacyView` and `/api/v1/auth/user/change-password`

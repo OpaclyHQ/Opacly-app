@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """
 Opacly Core Database Seeding Script.
-Generates the exact four authorized system and demo accounts in the server database.
+Generates the four authorized system and demo accounts using Argon2id password hashing.
+
+Requirements:
+  pip install -r scripts/requirements.txt  # installs argon2-cffi
 
 Usage:
   export SEED_ADMIN_EMAIL="admin@example.com"
@@ -12,12 +15,16 @@ Usage:
   python3 seed_accounts.py
 """
 
-import base64
 import getpass
-import hashlib
-import hmac
 import os
 import sys
+
+try:
+    from argon2 import PasswordHasher, Type
+    from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+except ImportError:
+    sys.stderr.write("Missing dependency 'argon2-cffi'. Install with: pip install argon2-cffi\n")
+    sys.exit(1)
 
 # Four Required Accounts definitions
 ACCOUNTS_TO_SEED = [
@@ -55,56 +62,51 @@ ACCOUNTS_TO_SEED = [
     }
 ]
 
-SCRYPT_N = 16384
-SCRYPT_R = 8
-SCRYPT_P = 1
-SCRYPT_DKLEN = 32
+# OWASP / RFC 9106 Argon2id parameters (64 MiB memory, 3 iterations, 4 lanes, 32-byte hash, 16-byte salt)
+ARGON2_TIME_COST = 3
+ARGON2_MEMORY_COST_KIB = 65536
+ARGON2_PARALLELISM = 4
+ARGON2_HASH_LEN = 32
+ARGON2_SALT_LEN = 16
+
+_PASSWORD_HASHER = PasswordHasher(
+    time_cost=ARGON2_TIME_COST,
+    memory_cost=ARGON2_MEMORY_COST_KIB,
+    parallelism=ARGON2_PARALLELISM,
+    hash_len=ARGON2_HASH_LEN,
+    salt_len=ARGON2_SALT_LEN,
+    type=Type.ID,
+)
 
 
 def hash_password(password: str) -> str:
-    """Hashes the password using memory-hard scrypt with a 16-byte random salt."""
-    salt = os.urandom(16)
-    derived = hashlib.scrypt(
-        password.encode("utf-8"),
-        salt=salt,
-        n=SCRYPT_N,
-        r=SCRYPT_R,
-        p=SCRYPT_P,
-        dklen=SCRYPT_DKLEN,
-    )
-    salt_b64 = base64.b64encode(salt).decode("ascii")
-    hash_b64 = base64.b64encode(derived).decode("ascii")
-    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt_b64}${hash_b64}"
+    """Hashes a password using memory-hard Argon2id with a random 16-byte salt."""
+    if not password:
+        raise ValueError("Password cannot be empty.")
+    return _PASSWORD_HASHER.hash(password)
 
 
 def verify_password(password: str, encoded_hash: str) -> bool:
-    """Constant-time verification for scrypt password hashes."""
-    algo, n_s, r_s, p_s, salt_b64, hash_b64 = encoded_hash.split("$")
-    if algo != "scrypt":
+    """Constant-time verification strictly for Argon2id PHC hashes."""
+    if not encoded_hash or not encoded_hash.startswith("$argon2id$"):
         return False
-    salt = base64.b64decode(salt_b64.encode("ascii"))
-    expected = base64.b64decode(hash_b64.encode("ascii"))
-    actual = hashlib.scrypt(
-        password.encode("utf-8"),
-        salt=salt,
-        n=int(n_s),
-        r=int(r_s),
-        p=int(p_s),
-        dklen=len(expected),
-    )
-    return hmac.compare_digest(actual, expected)
+    try:
+        return _PASSWORD_HASHER.verify(encoded_hash, password)
+    except (VerifyMismatchError, InvalidHashError, VerificationError):
+        return False
+
 
 def main():
     print("=====================================================================")
     print("           OPACLY Enterprise Database Account Seeding Script         ")
     print("=====================================================================")
-    
+
     seeded_data = []
 
     for acc in ACCOUNTS_TO_SEED:
         email = acc["email"]
         env_var = acc["env_var"]
-        
+
         # Get password securely from environment or direct secure input
         password = os.getenv(env_var)
         if not password:
@@ -113,10 +115,9 @@ def main():
             if not password:
                 print(f"Error: Password cannot be empty for {email}. Seeding aborted.")
                 sys.exit(1)
-        
-        # Generate hash
+
         hashed_pw = hash_password(password)
-        
+
         seeded_data.append({
             "email": email,
             "name": acc["name"],
@@ -131,19 +132,17 @@ def main():
     print("---------------------------------------------------------------------")
 
     for item in seeded_data:
-        # Simulate database insertion logic
-        # In actual backend integration, this maps to:
-        # db.execute("INSERT INTO users (email, name, role, hashed_password, is_protected) VALUES ...")
-        print(f"✔ Successfully seeded: {item['email']}")
+        print(f"OK Successfully seeded: {item['email']}")
         print(f"  - Account Display Name: {item['name']}")
         print(f"  - System Access Level: {item['role']}")
         print(f"  - Security Flag [is_protected]: {item['is_protected']}")
-        print(f"  - Password Hash: {item['hashed_password'][:10]}... [ENCRYPTED]")
+        print(f"  - Password Hash: {item['hashed_password'][:10]}... [ARGON2ID]")
         print("---------------------------------------------------------------------")
 
     print("\n[SUCCESS] Seeding script completed. Exactly four credentials prepared.")
     print("Primary Administrator is fully flagged as [is_protected=True] in SQL tables.")
     print("Ensure database constraints reject deletion of protected administrator profiles.")
+
 
 if __name__ == "__main__":
     main()

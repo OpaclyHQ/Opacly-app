@@ -21,7 +21,7 @@
 | Requirement | Status | Notes |
 | :--- | :--- | :--- |
 | Personal Data Breach Reporting | IMPLEMENTED | Schema `dpdp_breach_incidents` records breaches. (Requires Legal Review for Board notification timelines). |
-| Reasonable Security Safeguards | IMPLEMENTED | Hardened via `scrypt` hashing, opaque session tokens, encryption at rest. |
+| Reasonable Security Safeguards | IMPLEMENTED | Hardened via `Argon2id` hashing, opaque session tokens, encryption at rest. |
 | Data Retention Limits | PARTIALLY IMPLEMENTED | Requires runtime CRON implementation for auto-purging inactive accounts. |
 | Processor Agreements (DPA) | REQUIRES LEGAL REVIEW | Processor inventory maps entities. Legal team must verify signed DPAs for cloud providers. |
 
@@ -38,7 +38,7 @@
 
 | Capability / Requirement | Section / Provision | Status | Implementation Details |
 | :--- | :--- | :--- | :--- |
-| **Password Hashing & Cryptographic Storage** | Reasonable Security Safeguards (Sec 8(5)) | **IMPLEMENTED** | All passwords mathematically derived using memory-hard `scrypt` key derivation function with 16-byte cryptographically secure random salt, 64-byte key output, and `crypto.timingSafeEqual` comparison to eliminate timing side-channel attacks. Client identity layer utilizes Google Cloud Identity scrypt hashing. Zero plain-text passwords stored or logged. |
+| **Password Hashing & Cryptographic Storage** | Reasonable Security Safeguards (Sec 8(5)) | **IMPLEMENTED** | All passwords derived exclusively using memory-hard `Argon2id` (RFC 9106: `64 MiB` memory, `3` iterations, `4` lanes, 16-byte cryptographically secure random salt, 32-byte hash output, `$argon2id$` PHC encoding) with constant-time verification to eliminate timing side-channel attacks. Zero plain-text passwords stored or logged. |
 | **Self-Service Password Changes** | Reasonable Security Safeguards (Sec 8(5)) | **IMPLEMENTED** | Self-service password modification forms integrated into Driver (`CustomerSecurityPrivacyView`), Host (`VendorSecurityPrivacyView`), and Admin (`AdminSecurity`) portals. Dynamic strength meter enforces 8+ characters, uppercase, lowercase, numbers, and symbols. Server routes `/api/v1/auth/admin/change-password` and `/api/v1/auth/user/change-password`. |
 | **Cascaded Account Erasure (Right to Erasure)** | Right to Correction and Erasure (Sec 12) | **IMPLEMENTED** | Upgraded from partial to fully automated cascading erasure via `/api/v1/auth/user/delete-account`. Executes atomic cascade: (1) Sets `status = 'WITHDRAWN'` in `dpdp_consent_logs` with timestamp; (2) Logs resolution in `dpdp_data_rights_requests` as `RESOLVED`; (3) Revokes all active user sessions in `active_sessions`; (4) Purges nominations, waitlist, and contact submissions; (5) Deletes Firebase Auth credentials; (6) Unlists active parking bays. Financial escrow transaction ledgers preserved strictly for RBI statutory tax compliance per Sec 8(7). |
 | **Data Access & Portability** | Right to Access Information (Sec 11) | **IMPLEMENTED** | One-click "Export My Data Archive" generates structured JSON package via `/api/v1/privacy/export-data` containing personal identifiers, consents, vehicles, and booking history. |

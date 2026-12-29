@@ -11,7 +11,7 @@ The schema is dynamically initialized on application startup via `server.ts`.
 ### Tables
 
 - `active_sessions`: Manages HTTP-only authenticated sessions for Admin, Customer, and Vendor roles. Includes session invalidation.
-- `admin_auth`: Stores administrator credentials with scrypt hashing.
+- `admin_auth`: Stores administrator credentials with Argon2id hashing.
 - `session_sync`: Tracks synchronized sessions across environments.
 - `waitlist_submissions`: Captures leads for early access.
 - `contact_submissions`: Captures user inquiries.
@@ -45,7 +45,7 @@ Schema initialization is handled procedurally in `server.ts` on startup. The abs
 - `dpdp_nominations`: Implements DPDP Act Section 14 (Right to Nominate).
   - Columns: `id TEXT PRIMARY KEY`, `user_id TEXT NOT NULL`, `nominee_name TEXT NOT NULL`, `nominee_email TEXT NOT NULL`, `relationship TEXT NOT NULL`, `timestamp INTEGER NOT NULL`.
 - `admin_auth`:
-  - Columns: `id INTEGER PRIMARY KEY`, `email TEXT UNIQUE`, `password_hash TEXT NOT NULL` (prefixed with `scrypt:` algorithm identifier), `password_last_changed INTEGER DEFAULT (Date.now())`. Enforces 90-day password expiration policy.
+  - Columns: `id INTEGER PRIMARY KEY`, `email TEXT UNIQUE`, `password_hash TEXT NOT NULL` (PHC-encoded `$argon2id$` algorithm identifier), `password_last_changed INTEGER DEFAULT (Date.now())`. Enforces 90-day password expiration policy.
 
 ### 2. Cascaded Data Erasure Queries (DPDP Section 12)
 When an account erasure request is processed:

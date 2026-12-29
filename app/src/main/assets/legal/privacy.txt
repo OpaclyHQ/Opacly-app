@@ -19,7 +19,7 @@ OPACLY does not sell personal data. Necessary data is shared only with:
 - Mapping services (Mappls / OpenStreetMap) for discovery and routing.
 
 4. Data Security
-- Passwords are hashed using memory-hard scrypt with random salts.
+- Passwords are hashed using memory-hard Argon2id with random 16-byte salts.
 - Sensitive tokens on Android are stored in EncryptedSharedPreferences.
 - Strict Role-Based Access Control (RBAC) separates Driver, Operator, and Admin data.
 

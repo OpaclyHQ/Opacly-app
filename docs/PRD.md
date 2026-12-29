@@ -68,7 +68,7 @@
 *(Appended in accordance with DPDP Act 2023 & Security Standards)*
 
 ### 1. Credential Security & Password Hashing
-- **Cryptographic Hashing:** Every stored password must be derived via memory-hard `scrypt` key derivation function with a 16-byte cryptographically secure random salt, 64-byte key output, and evaluated using constant-time comparison (`crypto.timingSafeEqual`) to prevent timing side-channel attacks.
+- **Cryptographic Hashing:** Every stored password must be derived via memory-hard `Argon2id` (RFC 9106: `64 MiB` memory, `3` iterations, `4` lanes, 16-byte cryptographically secure random salt, 32-byte hash output, `$argon2id$` PHC encoding) and verified in constant time to prevent timing side-channel attacks. Legacy password hashing algorithms are prohibited.
 - **Complexity Enforcement:** Centralized validation via `validatePasswordStrength` requiring minimum 8 characters with uppercase, lowercase, numbers, and symbols.
 - **Self-Service Modification:** Dedicated password change workflows provided across Customer (`CustomerSecurityPrivacyView`), Vendor (`VendorSecurityPrivacyView`), and Admin (`AdminSecurity`) portals with immediate backend synchronization (`/api/v1/auth/user/change-password` and `/api/v1/auth/admin/change-password`).
 

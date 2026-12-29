@@ -42,6 +42,6 @@ Email: opacly.main.1@gmail.com
 *(Appended in compliance with the Digital Personal Data Protection Act, 2023)*
 * **Data Principal Rights:** Users retain the absolute right to manage consent, request structured data exports, correct inaccuracies, and trigger irrevocable account erasure under Section 12 of the DPDP Act 2023.
 * **Account Erasure:** Executing an account erasure request cascades through all active databases, revoking authentication credentials, sessions, and listings. Financial settlement records remain sealed under mandatory RBI statutory retention requirements (Section 8(7) DPDP Act).
-* **Credential Security:** All account passwords are encrypted using `scrypt` key derivation with random salts. OPACLY enforces strict password complexity standards across all user tiers.
+* **Credential Security:** All account passwords are protected using `Argon2id` password hashing with random 16-byte salts. OPACLY enforces strict password complexity standards across all user tiers.
 * **Grievance Redressal:** Disputes regarding personal data may be escalated directly to the OPACLY Data Protection Officer at `opacly.main.1@gmail.com` with statutory 30-day resolution adherence.
 

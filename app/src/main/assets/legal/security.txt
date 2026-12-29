@@ -14,7 +14,7 @@ Effective Date: July 2026 | Jurisdiction: Republic of India
 - Note: The optional OpenStreetMap Photon geocoding fallback (photon.komoot.io) currently supports TLS 1.2 only and sends unauthenticated search queries without cookies or auth headers.
 
 3. Credential & Ledger Protection
-- Backend passwords use memory-hard scrypt hashing with 16-byte random salts and constant-time verification.
+- Backend passwords use memory-hard Argon2id hashing (64 MiB memory, 3 iterations, 4 lanes, 16-byte random salts, 32-byte output) with constant-time verification.
 - Sensitive fields (OTPs, tokens, API keys) are redacted from logs.
 
 4. Responsible Disclosure
