@@ -4,6 +4,13 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.9.0] - 2026-12-31
+
+### Changes
+- feat(observability): add DSN-gated Sentry (full flavor) and backend Redis X-Cache telemetry
+
+---
+
 ## [1.8.0] - 2026-12-31
 
 ### Changes

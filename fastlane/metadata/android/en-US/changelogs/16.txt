@@ -1,0 +1,1 @@
+- feat(observability): add DSN-gated Sentry (full flavor) and backend Redis X-Cache telemetry
