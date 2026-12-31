@@ -17,6 +17,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -29,6 +30,7 @@ import io.opacly.app.data.NotificationItem
 import io.opacly.app.data.UserProfile
 import io.opacly.app.data.security.BiometricResult
 import io.opacly.app.ui.admin.AdminPortal
+import io.opacly.app.ui.auth.DemoDriverPortalScreen
 import io.opacly.app.ui.auth.WelcomeScreen
 import io.opacly.app.ui.driver.BookingSetupScreen
 import io.opacly.app.ui.driver.DriverPortal
@@ -143,6 +145,10 @@ fun AppNavigation(
     val profile = (session as? SessionStatus.Verified)?.profile?.takeIf {
         role != null && it.email == viewModel.userProfile.value?.email
     }
+    var demoPreviewActive by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(profile) {
+        if (profile != null && demoPreviewActive) demoPreviewActive = false
+    }
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val admin by viewModel.adminState.collectAsStateWithLifecycle()
     val announcement by viewModel.announcement.collectAsStateWithLifecycle()
@@ -193,6 +199,7 @@ fun AppNavigation(
                 }
             }
             val destination = when {
+                profile == null && demoPreviewActive -> "demo"
                 profile == null -> "welcome"
                 role == "DRIVER" -> "driver"
                 role == "OWNER" -> "owner"
@@ -211,10 +218,11 @@ fun AppNavigation(
                 label = "PortalRouteTransition"
             ) { target ->
                 when (target) {
+                    "demo" -> DemoDriverPortalScreen(onExit = { demoPreviewActive = false })
                     "driver" -> DriverRoute(viewModel, navigation, gateTarget)
                     "owner" -> OwnerPortal(viewModel, onLogOut = {})
                     "admin" -> AdminPortal(viewModel, onLogOut = {})
-                    else -> WelcomeScreen(viewModel)
+                    else -> WelcomeScreen(viewModel, onTryDemo = { demoPreviewActive = true })
                 }
             }
         }

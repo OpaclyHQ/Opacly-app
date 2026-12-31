@@ -63,7 +63,10 @@ internal fun allowedSignInPresets(debugBuild: Boolean, quickFillEnabled: Boolean
 private data class AuthFeedback(val message: String, val accepted: Boolean = false)
 
 @Composable
-fun WelcomeScreen(viewModel: ParkingViewModel) {
+fun WelcomeScreen(
+    viewModel: ParkingViewModel,
+    onTryDemo: (() -> Unit)? = null
+) {
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val policy by viewModel.featurePolicy.collectAsStateWithLifecycle()
     val failure by viewModel.sessionFailure.collectAsStateWithLifecycle()
@@ -82,7 +85,8 @@ fun WelcomeScreen(viewModel: ParkingViewModel) {
         onForgotPassword = viewModel::requestPasswordReset,
         sessionFailure = failure,
         canRetrySession = canRetrySession,
-        onRetry = viewModel::retrySession
+        onRetry = viewModel::retrySession,
+        onTryDemo = onTryDemo
     )
 }
 
@@ -100,6 +104,7 @@ internal fun WelcomeContent(
     onForgotPassword: ((String, (Boolean, String) -> Unit) -> Unit)? = null,
     authPending: Boolean = false,
     canRetrySession: Boolean = false,
+    onTryDemo: (() -> Unit)? = null,
     onLoginSuccess: (String, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
@@ -832,6 +837,44 @@ internal fun WelcomeContent(
                         )
                     }
                 }
+            }
+        }
+
+        if (onTryDemo != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = OpaclyShapes.CardShape,
+                containerColor = colors.surfaceDefault,
+                borderColor = colors.borderDefault
+            ) {
+                OutlinedButton(
+                    onClick = onTryDemo,
+                    enabled = !isAuthenticating,
+                    shape = OpaclyShapes.ButtonShape,
+                    border = BorderStroke(1.dp, colors.interactiveDefault.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("try_demo_driver_button")
+                ) {
+                    Text(
+                        text = "Try Demo Driver Account (16 Spaces)",
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.interactiveDefault
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Opens an isolated preview profile with 16 parking spaces. Never touches real accounts or payments.",
+                    fontFamily = InterFontFamily,
+                    fontSize = 11.sp,
+                    color = colors.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 

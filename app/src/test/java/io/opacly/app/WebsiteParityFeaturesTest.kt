@@ -9,6 +9,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.semantics.SemanticsProperties
 import io.opacly.app.data.Booking
+import io.opacly.app.ui.auth.DemoDriverPortalScreen
+import io.opacly.app.ui.auth.DemoDriverSandbox
 import io.opacly.app.ui.auth.WatcherMood
 import io.opacly.app.ui.auth.WelcomeContent
 import io.opacly.app.ui.auth.resolveWatcherErrorQuote
@@ -155,5 +157,59 @@ class WebsiteParityFeaturesTest {
         assertFalse(passwordNode.fetchSemanticsNode().config.contains(SemanticsProperties.Password))
         compose.onNodeWithTag("password_visibility_toggle").performClick()
         assertTrue(passwordNode.fetchSemanticsNode().config.contains(SemanticsProperties.Password))
+    }
+
+    @Test
+    fun demoDriverSandboxStartsWithSixteenSpacesAndSupportsPreviewBooking() {
+        val initial = DemoDriverSandbox.initialState()
+        assertEquals(16, initial.spots.size)
+        assertEquals(2500.0, initial.walletBalance, 0.001)
+        assertTrue(initial.bookings.any { it.entryOtp.length == 6 && it.entryOtp.all(Char::isDigit) })
+
+        val booked = DemoDriverSandbox.reserve(initial, "demo-spot-01", 2, "dl 01 xy 9999").getOrThrow()
+        assertEquals(2420.0, booked.walletBalance, 0.001)
+        assertEquals(17, booked.spots.first { it.id == "demo-spot-01" }.availableSlots)
+        assertEquals("DL 01 XY 9999", booked.bookings.first().vehicleNo)
+        assertTrue(booked.bookings.first().entryOtp.length == 6)
+
+        assertTrue(DemoDriverSandbox.reserve(booked, "demo-spot-16", 1, "").isFailure)
+        assertTrue(DemoDriverSandbox.reserve(booked, "demo-spot-06", 72, "").isFailure)
+
+        val topped = DemoDriverSandbox.topUpWallet(booked, 500.0).getOrThrow()
+        assertEquals(2920.0, topped.walletBalance, 0.001)
+    }
+
+    @Test
+    fun welcomeScreenShowsDemoButtonAndInvokesCallback() {
+        var enteredDemo = false
+        compose.setContent {
+            OpaclyAppTheme(darkTheme = false) {
+                WelcomeContent(
+                    isDarkMode = false,
+                    onToggleTheme = {},
+                    quickFillEnabled = false,
+                    onRegister = { _, _ -> },
+                    onLogin = { _, _, _ -> },
+                    onTryDemo = { enteredDemo = true }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("try_demo_driver_button").performScrollTo().assertIsDisplayed().performClick()
+        assertTrue(enteredDemo)
+    }
+
+    @Test
+    fun demoDriverPortalRendersBannerAndExitsCleanly() {
+        var exited = false
+        compose.setContent {
+            OpaclyAppTheme(darkTheme = false) {
+                DemoDriverPortalScreen(onExit = { exited = true })
+            }
+        }
+
+        compose.onNodeWithTag("demo_mode_banner").assertIsDisplayed()
+        compose.onNodeWithTag("exit_demo_button").performClick()
+        assertTrue(exited)
     }
 }
