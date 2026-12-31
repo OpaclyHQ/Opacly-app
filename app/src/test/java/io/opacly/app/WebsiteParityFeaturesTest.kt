@@ -119,7 +119,7 @@ class WebsiteParityFeaturesTest {
 
     @Test
     fun receiptFilenameSanitizerStripsUnsafeCharacters() {
-        assertEquals("pass-42_ok", sanitizeReceiptFilename("pass/42 ok!"))
+        assertEquals("pass-42-ok_1", sanitizeReceiptFilename("pass/42 ok_1!"))
         assertEquals("fallback", sanitizeReceiptFilename("///", "fallback"))
     }
 

@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.testTag as semanticsTestTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -256,8 +257,7 @@ fun LoginWatcher(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clearAndSetSemantics {}
-            .testTag("login_watcher"),
+            .clearAndSetSemantics { semanticsTestTag = "login_watcher" },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Glass quote bubble above the portrait
