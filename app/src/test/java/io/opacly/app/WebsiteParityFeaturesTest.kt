@@ -5,10 +5,17 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.semantics.SemanticsProperties
 import io.opacly.app.data.Booking
+import io.opacly.app.ui.auth.WatcherMood
+import io.opacly.app.ui.auth.WelcomeContent
+import io.opacly.app.ui.auth.resolveWatcherErrorQuote
+import io.opacly.app.ui.auth.resolveWatcherQuote
 import io.opacly.app.ui.components.ParkingReceiptDialog
 import io.opacly.app.ui.components.formatParkingReceiptText
+import io.opacly.app.ui.components.sanitizeReceiptFilename
 import io.opacly.app.ui.driver.formatDisplayCoordinates
 import io.opacly.app.ui.driver.googleMapsDirectionsUrl
 import io.opacly.app.ui.driver.hasValidCoordinates
@@ -28,7 +35,11 @@ import org.robolectric.annotation.Config
 class WebsiteParityFeaturesTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun sampleBooking(vehicleNo: String = "DL01AB1234", serverId: Long? = 42L) = Booking(
+    private fun sampleBooking(
+        vehicleNo: String = "DL01AB1234",
+        serverId: Long? = 42L,
+        entryOtp: String = "482913"
+    ) = Booking(
         id = 7L,
         parkingId = "10",
         parkingName = "Metro Bay",
@@ -39,6 +50,7 @@ class WebsiteParityFeaturesTest {
         status = "ACTIVE",
         isEscrow = true,
         dateStr = "2026-12-28",
+        entryOtp = entryOtp,
         accountId = "driver@example.test",
         serverId = serverId,
         paymentStatus = "paid"
@@ -74,6 +86,7 @@ class WebsiteParityFeaturesTest {
         assertTrue(text.contains("Address: Connaught Place"))
         assertTrue(text.contains("Reference: Booking #42"))
         assertTrue(text.contains("Vehicle: No vehicle added"))
+        assertTrue(text.contains("Entry OTP: 482913"))
         assertTrue(text.contains("Escrow: ESCROW LOCKED"))
         assertTrue(text.contains("Total: ₹120.00"))
     }
@@ -96,8 +109,51 @@ class WebsiteParityFeaturesTest {
         compose.onNodeWithText("OPACLY RECEIPT").assertIsDisplayed()
         compose.onNodeWithText("Metro Bay").assertIsDisplayed()
         compose.onNodeWithText("#42").assertIsDisplayed()
+        compose.onNodeWithText("482913").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("₹120.00").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("receipt_save_png_button").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("receipt_save_pdf_button").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("receipt_copy_ref_button").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("receipt_share_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun receiptFilenameSanitizerStripsUnsafeCharacters() {
+        assertEquals("pass-42_ok", sanitizeReceiptFilename("pass/42 ok!"))
+        assertEquals("fallback", sanitizeReceiptFilename("///", "fallback"))
+    }
+
+    @Test
+    fun loginWatcherQuotesCoverModesAndErrors() {
+        assertEquals("Hi, welcome again!", resolveWatcherQuote(WatcherMood.IDLE, isRegisterMode = false))
+        assertEquals("Hi, are you new here? Welcome aboard!", resolveWatcherQuote(WatcherMood.IDLE, isRegisterMode = true))
+        assertEquals("Eyes shut! Your secret is safe.", resolveWatcherQuote(WatcherMood.PASSWORD, isRegisterMode = false))
+        assertEquals("Peeking just to catch any typos...", resolveWatcherQuote(WatcherMood.PEEK, isRegisterMode = false))
+        assertEquals("Hmm, check your email address.", resolveWatcherErrorQuote("Invalid email address"))
+        assertEquals("Oh... wrong password. Try again.", resolveWatcherErrorQuote("Sign-in was rejected."))
+        assertEquals("Make it a little stronger for safety.", resolveWatcherErrorQuote("Password is too weak"))
+    }
+
+    @Test
+    fun welcomeScreenShowsLoginWatcherAndPasswordVisibilityToggle() {
+        compose.setContent {
+            OpaclyAppTheme(darkTheme = false) {
+                WelcomeContent(
+                    isDarkMode = false,
+                    onToggleTheme = {},
+                    quickFillEnabled = false,
+                    onRegister = { _, _ -> },
+                    onLogin = { _, _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("login_watcher").performScrollTo().assertIsDisplayed()
+        val passwordNode = compose.onNodeWithTag("password_input")
+        assertTrue(passwordNode.fetchSemanticsNode().config.contains(SemanticsProperties.Password))
+        compose.onNodeWithTag("password_visibility_toggle").performScrollTo().performClick()
+        assertFalse(passwordNode.fetchSemanticsNode().config.contains(SemanticsProperties.Password))
+        compose.onNodeWithTag("password_visibility_toggle").performClick()
+        assertTrue(passwordNode.fetchSemanticsNode().config.contains(SemanticsProperties.Password))
     }
 }

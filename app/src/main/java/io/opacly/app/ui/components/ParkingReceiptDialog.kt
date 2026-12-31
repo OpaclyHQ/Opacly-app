@@ -3,6 +3,8 @@ package io.opacly.app.ui.components
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -24,6 +26,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,7 +39,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -60,6 +68,9 @@ import io.opacly.app.ui.theme.InterFontFamily
 import io.opacly.app.ui.theme.JetBrainsMonoFontFamily
 import io.opacly.app.ui.theme.OpaclyShapes
 import io.opacly.app.ui.theme.OpaclyTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Formats a plain-text parking receipt from real booking data only.
@@ -73,6 +84,7 @@ internal fun formatParkingReceiptText(
     val ref = booking.serverId?.takeIf { it > 0L }?.let { "Booking #$it" } ?: "Archived booking"
     val vehicle = booking.vehicleNo.ifBlank { "No vehicle added" }
     val amount = inrMinor(booking.amount)?.let(::formatInr) ?: "Amount unavailable"
+    val otpValue = booking.entryOtp.trim().takeIf { it.length == 6 && it.all(Char::isDigit) }
     val lines = buildList {
         add("OPACLY Parking Receipt")
         add("Facility: ${listingName.ifBlank { "OPACLY Parking" }}")
@@ -82,6 +94,7 @@ internal fun formatParkingReceiptText(
         add("Window: ${booking.fromTime} to ${booking.toTime}")
         add("Vehicle: $vehicle")
         add("Payment: ${booking.paymentStatus?.uppercase() ?: "PENDING"}")
+        otpValue?.let { add("Entry OTP: $it") }
         escrowLabel?.let { add("Escrow: $it") }
         add("Total: $amount")
     }
@@ -102,18 +115,66 @@ fun ParkingReceiptDialog(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     val colors = OpaclyTheme.colors
+    var exporting by remember { mutableStateOf(false) }
     val paperColor = if (colors.isDark) Color(0xFF151923) else Color(0xFFFFFFFF)
     val inkPrimary = if (colors.isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
     val inkMuted = if (colors.isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
     val dividerColor = if (colors.isDark) Color(0xFF2B3242) else Color(0xFFD6DCE6)
 
     val reference = booking.serverId?.takeIf { it > 0L }?.let { "#$it" } ?: "LOCAL-${booking.id}"
+    val fileSlug = remember(reference) { sanitizeReceiptFilename(reference.removePrefix("#"), "pass") }
+    val otpValue = booking.entryOtp.trim().takeIf { it.length == 6 && it.all(Char::isDigit) }
     val vehicleLabel = booking.vehicleNo.ifBlank { "No vehicle added" }
     val amountLabel = inrMinor(booking.amount)?.let(::formatInr) ?: "Amount unavailable"
     val paymentLabel = booking.paymentStatus?.uppercase() ?: "UNCONFIRMED"
     val shareText = remember(booking, listingName, listingAddress, escrowLabel) {
         formatParkingReceiptText(booking, listingName, listingAddress, escrowLabel)
+    }
+
+    val savePngLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/png")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        exporting = true
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = renderReceiptPngBytes(booking, listingName, listingAddress, escrowLabel)
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: error("Unable to open output stream")
+                }.isSuccess
+            }
+            exporting = false
+            Toast.makeText(
+                context,
+                if (saved) "Saved PNG receipt." else "Could not save PNG receipt.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        exporting = true
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = renderReceiptPdfBytes(booking, listingName, listingAddress, escrowLabel)
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: error("Unable to open output stream")
+                }.isSuccess
+            }
+            exporting = false
+            Toast.makeText(
+                context,
+                if (saved) "Saved PDF receipt." else "Could not save PDF receipt.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     val reducedMotion = remember(context) {
@@ -229,6 +290,9 @@ fun ParkingReceiptDialog(
                         ReceiptLine("WINDOW", "${booking.fromTime} to ${booking.toTime}", inkPrimary, inkMuted)
                         ReceiptLine("VEHICLE", vehicleLabel, inkPrimary, inkMuted)
                         ReceiptLine("PAYMENT", paymentLabel, inkPrimary, inkMuted)
+                        if (otpValue != null) {
+                            ReceiptLine("ENTRY OTP", otpValue, colors.brandTeal, inkMuted)
+                        }
                         if (escrowLabel != null) {
                             ReceiptLine("ESCROW", escrowLabel, inkPrimary, inkMuted)
                         }
@@ -270,6 +334,50 @@ fun ParkingReceiptDialog(
                         )
 
                         Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { savePngLauncher.launch("opacly-receipt-$fileSlug.png") },
+                                enabled = !exporting,
+                                shape = OpaclyShapes.ButtonShapeSmall,
+                                border = BorderStroke(1.dp, dividerColor),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("receipt_save_png_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Image,
+                                    contentDescription = null,
+                                    tint = inkPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save PNG", fontFamily = InterFontFamily, color = inkPrimary, fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { savePdfLauncher.launch("opacly-receipt-$fileSlug.pdf") },
+                                enabled = !exporting,
+                                shape = OpaclyShapes.ButtonShapeSmall,
+                                border = BorderStroke(1.dp, dividerColor),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("receipt_save_pdf_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PictureAsPdf,
+                                    contentDescription = null,
+                                    tint = inkPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save PDF", fontFamily = InterFontFamily, color = inkPrimary, fontSize = 12.sp)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),

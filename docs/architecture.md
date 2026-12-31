@@ -51,8 +51,10 @@ The OPACLY ecosystem is built on a modern full-stack web architecture utilizing 
 *(Appended in accordance with DPDP Act 2023 Guidelines)*
 
 ### 1. Dual-Tier Credential Protection
-- **Driver & Vendor Authentication:** Platform-managed passwords use `Argon2id` hashing at rest with zero plaintext leakage.
-- **Administrative Authentication:** Handled natively using `Argon2id` (RFC 9106: `64 MiB` memory, `3` iterations, `4` lanes, 16-byte cryptographically secure random salt, 32-byte derived hash, `$argon2id$` PHC format) with constant-time verification to eliminate timing side-channels. Legacy password hashing algorithms are disallowed.
+- **Driver & Vendor Authentication:** Platform-managed passwords use `Argon2id` hashing at rest (`64 MiB / t=3`, optional `OPACLY_PASSWORD_PEPPER`, transparent `needsRehash()` upgrades on sign-in) with zero plaintext leakage.
+- **Portal Subroutes & Admin Isolation:** Web portals expose clean, bookmarkable subroutes under `/customer/*` and `/vendor/*` (`/login`, `/register`, `/signup` redirect to `/customer/*`), immutable signed customer workspace/pass URLs (`/customer/u/:opaqueToken`, `/customer/pass/:signedPassToken`), and opaque Admin node codes (`/ops/c-924a7511cdfe12f33f92/n01..n15`). On Android, only `opacly://login` is exposed as a public deep link.
+- **Administrative Authentication:** Handled natively using `Argon2id` (RFC 9106: `64 MiB` memory, `3` iterations, `p=1` native Node.js OpenSSL 3.5+ / `p=4` in `seed_accounts.py`, 16-byte CSPRNG salt, 32-byte tag, `$argon2id$` PHC format) with constant-time verification to eliminate timing side-channels. Legacy password hashing algorithms are disallowed.
+- **Encryption v2 & Shared WAF:** Backend field/phone encryption uses `enc:v2:` / `enc2:` AES-256-GCM with HKDF-SHA-384 subkeys, AAD domain binding, and rotated `kid` values. Edge (Cloudflare Worker), Express, and Vercel enforce shared `src/utils/firewall.ts` WAF rules.
 - **Password Complexity Engine:** Centralized in `src/shared/functions/passwordPolicy.js` and enforced by Zod schemas in `src/shared/schemas.ts`, requiring minimum 8 characters with uppercase, lowercase, numbers, and symbols.
 
 ### 2. Cascading Erasure Architecture (DPDP Section 12)

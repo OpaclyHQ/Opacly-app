@@ -1094,3 +1094,13 @@
 - **What Changed:**
   - Removed hardcoded `sdk = [34]` from `FastlaneScreenshotsTest.kt` so Robolectric reuses the default cached SDK instead of attempting an HTTPS download after `TlsPqcSecurityTest` registers Conscrypt at priority `1` (fixes `OpenSSLXDHKeyPairGenerator` / `InvalidAlgorithmParameterException` in `testFullDebugUnitTest`).
   - Added `mustRunAfter` ordering between `kspFull*Kotlin` and `kspFoss*Kotlin` in `app/build.gradle.kts` to eliminate concurrent writes to the shared Room schema JSON (`7.json`) during parallel CI builds.
+
+## [2026-12-31T11:36:00+05:30] Align Android App with Current Website State (`d:\opacly` `d4bd30d`)
+- **What Changed:**
+  - **Interactive Auth Concierge & Password Toggle:** Added native Jetpack Compose `LoginWatcher.kt` (`WatcherMood`, `resolveWatcherQuote`, `resolveWatcherErrorQuote`, multi-stop shaded portrait + glass quote bubble, reduced-motion & `clearAndSetSemantics {}` support) above the login card in `WelcomeScreen.kt`, plus accessible `48.dp` show/hide password toggles on Sign In and Register password fields (masked by default; auto-clears visibility on submit/tab switch).
+  - **PNG & PDF Receipt Export:** Added zero-dependency `ParkingReceiptExport.kt` (`3x` HiDPI serrated thermal-paper bitmap + `PdfDocument` export, filename sanitization) and wired `Save PNG` / `Save PDF` actions via Storage Access Framework (`CreateDocument`) into `ParkingReceiptDialog.kt`.
+  - **Gate Entry OTP Display:** Surfaced in-memory verified 6-digit `Booking.entryOtp` (hidden when empty, never persisted to Room) with one-tap copy on `BookingCard` (`DriverBookingsScreen.kt`) and in `ParkingReceiptDialog.kt` / plain-text share output.
+  - **Welcome Splash Calmness & Skip:** Updated `LiquidGlassSettings.hold` to `0.65f` and added a zero-pill top-right `SKIP` button in `LiquidGlassWelcomeOverlay` once `isAppReady`.
+  - **Docs Alignment:** Updated `app/src/main/assets/legal/security.txt`, `docs/security.md`, and `docs/architecture.md` to match current website backend standards (Argon2id `64 MiB / t=3` + optional `OPACLY_PASSWORD_PEPPER` + `needsRehash()`, `enc:v2:` / `enc2:` HKDF-SHA-384 subkeys with AAD, shared `firewall.ts` WAF, portal subroutes & opaque admin nodes).
+  - **Tests:** Expanded `WebsiteParityFeaturesTest.kt` to cover `LoginWatcher` quotes, `sanitizeReceiptFilename`, `entryOtp` + `Save PNG`/`Save PDF` receipt controls, and password visibility toggle semantics.
+- **Unresolved:** Local Gradle build/test requires JDK + Android SDK; verified on GitHub Actions CI upon push.

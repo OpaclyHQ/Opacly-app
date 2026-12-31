@@ -17,11 +17,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,20 +110,42 @@ internal fun WelcomeContent(
     // Sign In states (empty by default; never pre-fill demo credentials)
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
 
     // Register states
     var regEmail by remember { mutableStateOf("") }
     var regPassword by remember { mutableStateOf("") }
+    var showRegPassword by remember { mutableStateOf(false) }
     var regName by remember { mutableStateOf("") }
     var regRole by remember { mutableStateOf("DRIVER") }
     var regVendorType by remember { mutableStateOf("Independent") }
     var regAcceptedTerms by remember { mutableStateOf(false) }
     var regError by remember { mutableStateOf<String?>(null) }
 
+    // Interactive LoginWatcher concierge focus & mood tracking
+    var watcherFocus by remember { mutableStateOf("idle") }
+
     var showLegalDialog by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<AuthFeedback?>(null) }
     var submitting by remember { mutableStateOf(false) }
     val isAuthenticating = submitting || authPending
+
+    val activeErrorText = when {
+        !isRegisterMode -> authError?.takeIf { it.isNotBlank() } ?: feedback?.takeIf { !it.accepted }?.message
+        else -> regError?.takeIf { it.isNotBlank() }
+    }
+    val watcherMood = when {
+        isAuthenticating -> WatcherMood.LOADING
+        activeErrorText != null -> WatcherMood.ERROR
+        watcherFocus == "password" -> if (if (isRegisterMode) showRegPassword else showPassword) {
+            WatcherMood.PEEK
+        } else {
+            WatcherMood.PASSWORD
+        }
+        watcherFocus == "watching" -> WatcherMood.WATCHING
+        feedback?.accepted == true && !isRegisterMode -> WatcherMood.SUCCESS
+        else -> WatcherMood.IDLE
+    }
 
     fun clearFeedback() {
         feedback = null
@@ -230,7 +256,13 @@ internal fun WelcomeContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LoginWatcher(
+            mood = watcherMood,
+            isRegisterMode = isRegisterMode,
+            errorText = activeErrorText
+        )
 
         // Sign In / Register Card
         GlassCard(
@@ -290,6 +322,9 @@ internal fun WelcomeContent(
                                 if (isRegisterMode != registerTab) {
                                     password = ""
                                     regPassword = ""
+                                    showPassword = false
+                                    showRegPassword = false
+                                    watcherFocus = "idle"
                                     regError = null
                                     clearFeedback()
                                     isRegisterMode = registerTab
@@ -334,6 +369,7 @@ internal fun WelcomeContent(
                     shape = OpaclyShapes.InputShape,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onFocusChanged { if (it.isFocused) watcherFocus = "watching" else if (watcherFocus == "watching") watcherFocus = "idle" }
                         .testTag("email_input"),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     singleLine = true
@@ -353,9 +389,25 @@ internal fun WelcomeContent(
                     shape = OpaclyShapes.InputShape,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onFocusChanged { if (it.isFocused) watcherFocus = "password" else if (watcherFocus == "password") watcherFocus = "idle" }
                         .testTag("password_input"),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showPassword = !showPassword },
+                            enabled = !isAuthenticating,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("password_visibility_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showPassword) "Hide password" else "Show password",
+                                tint = colors.textSecondary
+                            )
+                        }
+                    },
                     singleLine = true
                 )
 
@@ -390,6 +442,7 @@ internal fun WelcomeContent(
                             clearFeedback()
                             val submittedPassword = password
                             password = ""
+                            showPassword = false
                             if (email.isBlank() || submittedPassword.isBlank()) {
                                 feedback = AuthFeedback("Enter your email address and password.")
                                 return@Button
@@ -466,7 +519,10 @@ internal fun WelcomeContent(
                     label = { Text("Email Address", fontFamily = InterFontFamily) },
                     colors = fieldColors,
                     shape = OpaclyShapes.InputShape,
-                    modifier = Modifier.fillMaxWidth().testTag("register_email"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { if (it.isFocused) watcherFocus = "watching" else if (watcherFocus == "watching") watcherFocus = "idle" }
+                        .testTag("register_email"),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     singleLine = true
                 )
@@ -480,7 +536,10 @@ internal fun WelcomeContent(
                     label = { Text("Full Name", fontFamily = InterFontFamily) },
                     colors = fieldColors,
                     shape = OpaclyShapes.InputShape,
-                    modifier = Modifier.fillMaxWidth().testTag("register_name"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { if (it.isFocused) watcherFocus = "watching" else if (watcherFocus == "watching") watcherFocus = "idle" }
+                        .testTag("register_name"),
                     singleLine = true
                 )
 
@@ -493,9 +552,27 @@ internal fun WelcomeContent(
                     label = { Text("Password", fontFamily = InterFontFamily) },
                     colors = fieldColors,
                     shape = OpaclyShapes.InputShape,
-                    modifier = Modifier.fillMaxWidth().testTag("register_password"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { if (it.isFocused) watcherFocus = "password" else if (watcherFocus == "password") watcherFocus = "idle" }
+                        .testTag("register_password"),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (showRegPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showRegPassword = !showRegPassword },
+                            enabled = !isAuthenticating,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("register_password_visibility_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (showRegPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showRegPassword) "Hide password" else "Show password",
+                                tint = colors.textSecondary
+                            )
+                        }
+                    },
                     singleLine = true
                 )
 
@@ -719,6 +796,7 @@ internal fun WelcomeContent(
                             )
                             submitting = true
                             regPassword = ""
+                            showRegPassword = false
                             onRegister(request) { result ->
                                 submitting = false
                                 Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()

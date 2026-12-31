@@ -13,8 +13,10 @@ Effective Date: July 2026 | Jurisdiction: Republic of India
 - Authorization is enforced server-side via verified Role-Based Access Control (DRIVER, OWNER, ADMIN).
 - Note: The optional OpenStreetMap Photon geocoding fallback (photon.komoot.io) currently supports TLS 1.2 only and sends unauthenticated search queries without cookies or auth headers.
 
-3. Credential & Ledger Protection
-- Backend passwords use memory-hard Argon2id hashing (64 MiB memory, 3 iterations, 4 lanes, 16-byte random salts, 32-byte output) with constant-time verification.
+3. Credential, Data & Edge Protection
+- Backend passwords use memory-hard Argon2id hashing (64 MiB memory, 3 iterations, 16-byte random salts, 32-byte output) with optional server-side HMAC-SHA-256 peppering, transparent rehash upgrades on sign-in, and constant-time verification.
+- Sensitive backend PII and phone fields use versioned AES-256-GCM envelopes (enc:v2: / enc2:) with HKDF-SHA-384 subkey separation, AAD domain binding, and rotated key IDs.
+- Edge and API layers apply shared multi-layer WAF filtering (method allowlist, URL normalization, injection/XSS/SSRF signatures, prototype-pollution guards, and temporary IP cooldowns) plus opaque Admin routing.
 - Sensitive fields (OTPs, tokens, API keys) are redacted from logs.
 
 4. Responsible Disclosure

@@ -17,12 +17,17 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -47,6 +52,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -146,7 +152,7 @@ internal data class LiquidGlassSettings(
     val background: Color = EditorialCanvasLight,
     val plateColor: Color = Color.White,
     val logoColor: Color = BrandPurpleLight,
-    val hold: Float = 0.4f,
+    val hold: Float = 0.65f,
     val tuning: LiquidGlassTuning = LiquidGlassTuning()
 ) {
     val endTime: Float get() = tuning.present + GLASS_TAIL_SECONDS
@@ -162,7 +168,7 @@ internal data class LiquidGlassSettings(
             background = EditorialCanvasLight,
             plateColor = Color.White,
             logoColor = BrandPurpleLight,
-            hold = 0.4f,
+            hold = 0.65f,
             tuning = LiquidGlassTuning()
         )
 
@@ -176,7 +182,7 @@ internal data class LiquidGlassSettings(
             background = EditorialCanvasDark,
             plateColor = DeepGraphite,
             logoColor = BrandChartreuseDark,
-            hold = 0.4f,
+            hold = 0.65f,
             tuning = LiquidGlassTuning(
                 opticalDepth = 0.75f,
                 dispersion = 0.9f,
@@ -1606,22 +1612,47 @@ fun LiquidGlassWelcomeOverlay(
         exit = fadeOut(animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)),
         modifier = modifier
     ) {
-        LiquidGlassLogoReveal(
-            look = look,
-            background = colors.canvasEditorial,
-            loop = false,
-            replayOnTap = false,
-            label = "OPACLY welcome animation",
-            onRevealComplete = { animationFinished = true },
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("liquid_glass_welcome_overlay")
-                .clickable(
-                    enabled = isAppReady,
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismissed
-                )
-        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            LiquidGlassLogoReveal(
+                look = look,
+                background = colors.canvasEditorial,
+                loop = false,
+                replayOnTap = false,
+                label = "OPACLY welcome animation",
+                onRevealComplete = { animationFinished = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("liquid_glass_welcome_overlay")
+                    .clickable(
+                        enabled = isAppReady,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismissed
+                    )
+            )
+            if (isAppReady) {
+                Surface(
+                    shape = io.opacly.app.ui.theme.OpaclyShapes.ButtonShapeSmall,
+                    color = colors.surfaceDefault.copy(alpha = 0.82f),
+                    border = BorderStroke(1.dp, colors.borderDefault),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 12.dp, end = 16.dp)
+                        .testTag("welcome_skip_button")
+                        .clickable(onClick = onDismissed)
+                ) {
+                    Text(
+                        text = "SKIP",
+                        fontFamily = io.opacly.app.ui.theme.JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        letterSpacing = 1.2.sp,
+                        color = colors.textPrimary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
     }
 }

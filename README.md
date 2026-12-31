@@ -48,7 +48,8 @@
 ## Key Features
 
 ### Launch Experience & Visual System
-- **Native Liquid Glass Logo Reveal (`LiquidGlassLogoReveal.kt`):** Single-pass OpenGL ES 3.0 fragment shader using a pure-Kotlin TinySDF `512×512` `R16F` field of the OPACLY architectural bay emblem, Snell's-law refraction, 20-sample spectral dispersion, sheen sweep, reduced-motion handling, and Compose fallback.
+- **Native Liquid Glass Logo Reveal (`LiquidGlassLogoReveal.kt`):** Single-pass OpenGL ES 3.0 fragment shader using a pure-Kotlin TinySDF `512×512` `R16F` field of the OPACLY architectural bay emblem, Snell's-law refraction, 20-sample spectral dispersion, sheen sweep, top-right `SKIP` button once ready, reduced-motion handling, and Compose fallback.
+- **Interactive Auth Concierge (`LoginWatcher.kt`):** Stylized portrait and glass quote bubble perched above the Sign In / Register card, reacting to focus, errors, loading, and accessible `48.dp` show/hide password toggles (eyes shut when masked, subtle peek when shown).
 - **Editorial & Liquid Glass Dual Theme:**
   - **Light Mode (Default):** `#FAF8F2` canvas, `#FFFFFF` surfaces, `#4D3280` brand purple, `#D5F329` chartreuse, `#0D9488` teal.
   - **Dark Mode:** `#0A0912` / `#090B10` canvas, `#11151F` surfaces, `#6A44BF` purple, `#DCF734` chartreuse, `#10B981` emerald.
@@ -57,7 +58,7 @@
 ### Multi-Role Portals (Server-Verified)
 | Portal | Capabilities |
 | :--- | :--- |
-| **Driver** | Explore map (`Mappls SDK` + free `Photon` geocoding fallback), one-tap **Copy Coords** & **Directions**, booking setup, authoritative bookings list with serrated **Thermal Parking Receipt** (`ParkingReceiptDialog.kt`: copy ref & share), INR wallet & UPI checkout status tracking, saved vehicle garage (Snackbar undo), biometric lock, legal disclosures, and official channels (WhatsApp, Instagram, LinkedIn). |
+| **Driver** | Explore map (`Mappls SDK` + free `Photon` geocoding fallback), one-tap **Copy Coords** & **Directions**, booking setup, authoritative bookings list with serrated **Thermal Parking Receipt** (`ParkingReceiptDialog.kt`: Save PNG, Save PDF, copy ref & share, optional live entry OTP copy), INR wallet & UPI checkout status tracking, saved vehicle garage (Snackbar undo), biometric lock, legal disclosures, and official channels (WhatsApp, Instagram, LinkedIn). |
 | **Operator** | Facility listing management, live availability, booking status tracking, revenue overview, and operator-reviewed dynamic pricing recommendations (`PricingRecommendationService`). |
 | **Admin** | Feature-flag controls, user governance, facility oversight, and system telemetry/latency monitoring. |
 

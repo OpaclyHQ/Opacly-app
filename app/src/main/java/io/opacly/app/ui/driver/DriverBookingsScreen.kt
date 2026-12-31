@@ -7,15 +7,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ConfirmationNumber
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.opacly.app.data.Booking
 import io.opacly.app.data.formatInr
@@ -153,9 +158,12 @@ fun BookingCard(
     listingAddress: String? = null
 ) {
     val colors = OpaclyTheme.colors
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var showReceipt by remember(booking.id) { mutableStateOf(false) }
     val serverId = booking.serverId?.takeIf { it > 0L }
     val paid = booking.paymentStatus.equals("paid", ignoreCase = true)
+    val validEntryOtp = booking.entryOtp.trim().takeIf { it.length == 6 && it.all(Char::isDigit) }
     val statusColor = when (booking.status) {
         "PENDING" -> colors.sysWarning
         "ACTIVE" -> colors.sysSuccess
@@ -260,6 +268,61 @@ fun BookingCard(
                         color = statusColor,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
+                }
+            }
+        }
+
+        if (validEntryOtp != null && (booking.status == "PENDING" || booking.status == "ACTIVE")) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                shape = OpaclyShapes.InputShape,
+                color = colors.surfaceElevated,
+                border = BorderStroke(1.dp, colors.borderDefault),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("booking_entry_otp_${booking.id}")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "GATE ENTRY OTP",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            color = colors.textSecondary
+                        )
+                        Text(
+                            text = validEntryOtp,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 3.sp,
+                            color = colors.brandTeal
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(validEntryOtp))
+                            Toast.makeText(context, "Copied entry OTP", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.testTag("copy_entry_otp_btn_${booking.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = "Copy entry OTP",
+                            tint = colors.interactiveDefault,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Copy", fontFamily = InterFontFamily, fontSize = 12.sp, color = colors.interactiveDefault)
+                    }
                 }
             }
         }
