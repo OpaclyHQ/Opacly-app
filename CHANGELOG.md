@@ -4,6 +4,13 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.10.0] - 2026-12-31
+
+### Changes
+- feat(demo): add isolated 16-space Demo Driver preview button matching website
+
+---
+
 ## [1.9.1] - 2026-12-31
 
 ### Changes
