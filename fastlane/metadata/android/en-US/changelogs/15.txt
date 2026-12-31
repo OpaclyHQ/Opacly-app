@@ -1,0 +1,2 @@
+- fix(test): expose login_watcher testTag inside clearAndSetSemantics and fix filename test
+- feat(parity): add LoginWatcher, password toggle, PNG/PDF receipt export, OTP card & splash skip

@@ -4,6 +4,14 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.8.0] - 2026-12-31
+
+### Changes
+- fix(test): expose login_watcher testTag inside clearAndSetSemantics and fix filename test
+- feat(parity): add LoginWatcher, password toggle, PNG/PDF receipt export, OTP card & splash skip
+
+---
+
 ## [1.7.1] - 2026-12-29
 
 ### Changes
