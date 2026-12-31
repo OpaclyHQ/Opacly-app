@@ -17,6 +17,9 @@ object NetworkTelemetry {
     private val durationsMs = LongArray(MAX_SAMPLES)
     private var sampleCount = 0
     private var writeIndex = 0
+    private var redisHits = 0L
+    private var memoryHits = 0L
+    private var cacheMisses = 0L
 
     data class TraceContext(
         val traceId: String,
@@ -29,6 +32,12 @@ object NetworkTelemetry {
         val sampleCount: Int,
         val p50Ms: Long,
         val p95Ms: Long
+    )
+
+    data class CacheSnapshot(
+        val redisHits: Long,
+        val memoryHits: Long,
+        val misses: Long
     )
 
     fun newTraceContext(): TraceContext {
@@ -52,10 +61,31 @@ object NetworkTelemetry {
     }
 
     @Synchronized
+    fun recordCacheStatus(headerValue: String?) {
+        val raw = headerValue?.trim()?.lowercase().orEmpty()
+        if (raw.isEmpty()) return
+        when {
+            raw.startsWith("hit") && "redis" in raw -> redisHits++
+            raw.startsWith("hit") -> memoryHits++
+            raw.startsWith("miss") -> cacheMisses++
+        }
+    }
+
+    @Synchronized
+    fun cacheSnapshot(): CacheSnapshot = CacheSnapshot(
+        redisHits = redisHits,
+        memoryHits = memoryHits,
+        misses = cacheMisses
+    )
+
+    @Synchronized
     internal fun reset() {
         sampleCount = 0
         writeIndex = 0
         durationsMs.fill(0L)
+        redisHits = 0L
+        memoryHits = 0L
+        cacheMisses = 0L
     }
 
     @Synchronized

@@ -38,15 +38,21 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  val fullSentryDsn = (System.getenv("SENTRY_DSN") ?: "").trim()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+
   flavorDimensions += "distribution"
   productFlavors {
     create("full") {
       dimension = "distribution"
       buildConfigField("boolean", "MAPPLS_CONFIGURED", commonMappls.toString())
+      buildConfigField("String", "SENTRY_DSN", "\"$fullSentryDsn\"")
     }
     create("foss") {
       dimension = "distribution"
       buildConfigField("boolean", "MAPPLS_CONFIGURED", "false")
+      buildConfigField("String", "SENTRY_DSN", "\"\"")
     }
   }
 
@@ -184,6 +190,7 @@ dependencies {
     "fullImplementation"(platform("com.mappls.sdk:mappls-bom:2.0.3"))
     "fullImplementation"("com.mappls.sdk:mappls-android-sdk")
     "fullImplementation"(libs.play.services.location)
+    "fullImplementation"(libs.sentry.android)
   }
   implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)

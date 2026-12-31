@@ -71,4 +71,19 @@ class ResilienceAndTelemetryTest {
         assertEquals(100L, snapshot.p50Ms)
         assertEquals(190L, snapshot.p95Ms)
     }
+
+    @Test
+    fun cacheTelemetryTracksBackendRedisAndMemoryHits() {
+        NetworkTelemetry.reset()
+        NetworkTelemetry.recordCacheStatus("HIT (redis-rest)")
+        NetworkTelemetry.recordCacheStatus("HIT (redis-rest)")
+        NetworkTelemetry.recordCacheStatus("HIT (memory-ttl)")
+        NetworkTelemetry.recordCacheStatus("MISS")
+        NetworkTelemetry.recordCacheStatus(null)
+
+        val cache = NetworkTelemetry.cacheSnapshot()
+        assertEquals(2L, cache.redisHits)
+        assertEquals(1L, cache.memoryHits)
+        assertEquals(1L, cache.misses)
+    }
 }

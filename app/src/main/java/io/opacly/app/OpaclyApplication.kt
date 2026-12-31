@@ -12,6 +12,7 @@ import io.opacly.app.data.network.TlsSecurityConfig
 class OpaclyApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        CrashReporter.initialize(this)
         installCrashSafeModeGuard()
         TlsSecurityConfig.installConscryptProvider()
         MapplsInitializer.initialize(this)
@@ -35,6 +36,7 @@ class OpaclyApplication : Application() {
                         "exception_type" to throwable::class.java.simpleName
                     )
                 )
+                CrashReporter.captureException(throwable)
             } catch (_: Throwable) {
                 // Never mask the original exception while writing crash metadata.
             } finally {

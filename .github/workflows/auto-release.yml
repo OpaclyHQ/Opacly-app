@@ -105,6 +105,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           ALLOW_DEBUG_SIGNING_FOR_RELEASE: ${{ steps.signing.outputs.allow_debug }}
         run: ./gradlew assembleFullRelease assembleFossRelease
 

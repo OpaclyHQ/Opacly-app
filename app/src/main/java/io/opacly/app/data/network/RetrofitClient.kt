@@ -174,20 +174,23 @@ object RetrofitClient {
             try {
                 val response = chain.proceed(outgoing.build())
                 val durationMs = (System.nanoTime() - startedNs) / 1_000_000L
+                val cacheStatus = response.header("X-Cache")
                 NetworkTelemetry.recordLatency(durationMs)
+                NetworkTelemetry.recordCacheStatus(cacheStatus)
                 NetworkTelemetry.logJson(
                     level = if (response.code >= 500) "ERROR" else if (response.code >= 400) "WARN" else "INFO",
                     event = "http_request",
-                    fields = mapOf(
-                        "request_id" to requestId,
-                        "trace_id" to trace.traceId,
-                        "span_id" to trace.spanId,
-                        "start_epoch_ns" to trace.startEpochNs,
-                        "method" to request.method,
-                        "path" to url.encodedPath,
-                        "status" to response.code,
-                        "duration_ms" to durationMs
-                    )
+                    fields = buildMap {
+                        put("request_id", requestId)
+                        put("trace_id", trace.traceId)
+                        put("span_id", trace.spanId)
+                        put("start_epoch_ns", trace.startEpochNs)
+                        put("method", request.method)
+                        put("path", url.encodedPath)
+                        put("status", response.code)
+                        put("duration_ms", durationMs)
+                        if (!cacheStatus.isNullOrBlank()) put("cache_status", cacheStatus)
+                    }
                 )
                 response
             } catch (error: IOException) {
