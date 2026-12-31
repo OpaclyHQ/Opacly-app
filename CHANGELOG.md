@@ -4,6 +4,13 @@ All notable changes to the **OPACLY** Android application will be documented in 
 
 ---
 
+## [1.9.1] - 2026-12-31
+
+### Changes
+- test(security): verify Argon2id-only hashing in seed_accounts.py
+
+---
+
 ## [1.9.0] - 2026-12-31
 
 ### Changes

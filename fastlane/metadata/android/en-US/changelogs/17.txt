@@ -1,0 +1,1 @@
+- test(security): verify Argon2id-only hashing in seed_accounts.py
