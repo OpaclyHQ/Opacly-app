@@ -64,7 +64,7 @@ jobs:
 
       - name: Upload test and lint reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-debug-reports
           path: |
@@ -166,7 +166,7 @@ jobs:
 
       - name: Upload connected test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-connected-reports
           path: |
